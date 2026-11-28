@@ -141,8 +141,8 @@ jobs:
         run: |
           rifai check examples/phase20_modules_memory.rif
           rifai run examples/phase20_modules_memory.rif > /tmp/rifai-phase20.txt
-          python -c "from pathlib import Path; assert Path('/tmp/rifai-phase20.txt').read_text(encoding='utf-8').strip() == '25'"
-          python -c "from rifai import Compiler, VirtualMachine; r=Compiler().compile('let items: int[] = [1, 2, 3]; print(len(items));'); assert r.is_success; x=VirtualMachine(gc_threshold=1).execute(r.module); assert x.heap_statistics is not None and x.heap_statistics.allocations == 1 and x.heap_statistics.collections >= 1"
+          python -c "from pathlib import Path; actual=Path('/tmp/rifai-phase20.txt').read_text(encoding='utf-8').strip(); print('Phase 20 output:', repr(actual)); assert actual == '25'"
+          python -c "from rifai import Compiler, VirtualMachine; r=Compiler().compile('let items: int[] = [1, 2, 3]; print(len(items));'); assert r.is_success, r.diagnostics; x=VirtualMachine(gc_threshold=1).execute(r.module); print('Heap statistics:', x.heap_statistics); assert x.heap_statistics is not None and x.heap_statistics.allocations == 1 and x.heap_statistics.collections >= 1"
 
       - name: Verify interactive debugger smoke test
         run: |

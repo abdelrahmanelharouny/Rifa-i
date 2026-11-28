@@ -189,6 +189,13 @@ jobs:
           /tmp/rifai-phase24-native > /tmp/rifai-phase24-output.txt
           python -c "from pathlib import Path; assert Path('/tmp/rifai-phase24-output.txt').read_text(encoding='utf-8').strip() == '42'; c=Path('/tmp/rifai-phase24-native.c').read_text(encoding='utf-8'); assert 'rif_fn_' in c and 'rif_block_' in c"
 
+      - name: Verify Phase 25 native runtime parity
+        run: |
+          rifai check examples/phase25_native_runtime.rif
+          rifai native examples/phase25_native_runtime.rif -o /tmp/rifai-phase25-native
+          /tmp/rifai-phase25-native > /tmp/rifai-phase25-native.txt
+          python -c "from pathlib import Path; actual=Path('/tmp/rifai-phase25-native.txt').read_text(encoding='utf-8').strip().splitlines(); expected=['1234567890123456789012345678901234567900', '12', '6', 'point=16', 'Result.Success(Point{x: 7, y: 9})']; assert actual == expected, actual"
+          
       - name: Benchmark Phase 24 native execution
         run: |
           python benchmarks/benchmark_native.py --iterations 100 --repeat 1 --warmup 0 --json /tmp/rifai-phase24-native-bench.json

@@ -195,6 +195,7 @@ def _run_native_command(
     optimization: int = 2,
     emit_c_path: Path | None = None,
     optimize: bool = True,
+    allow_file_io: bool = False,
 ) -> int:
     if file_path.suffix.lower() != ".rif":
         print(f"[native] Expected a .rif source file, got: {file_path}", file=sys.stderr)
@@ -213,7 +214,10 @@ def _run_native_command(
     default_output = file_path.with_suffix(".exe" if sys.platform == "win32" else "")
     target = output_path or default_output
     try:
-        result = NativeCompiler().compile(
+        result = NativeCompiler(
+            allow_file_io=allow_file_io,
+            file_root=file_path.resolve().parent if allow_file_io else None,
+        ).compile(
             compilation.ir_module,
             target,
             compiler=compiler,
@@ -524,6 +528,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--no-optimize", action="store_true",
         help="Disable Rifa'i IR optimizations before native lowering.",
     )
+    native_parser.add_argument(
+        "--allow-file-io",
+        action="store_true",
+        help="Allow file I/O built-ins, confined to the source file's directory.",
+    )
 
     run_parser = subparsers.add_parser(
         "run",
@@ -612,6 +621,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             optimization=args.opt_level,
             emit_c_path=args.emit_c,
             optimize=not args.no_optimize,
+            allow_file_io=args.allow_file_io,
         )
     if args.command == "run":
         return _run_command(args.file, optimize=not args.no_optimize)

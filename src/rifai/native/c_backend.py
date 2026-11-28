@@ -1,14 +1,15 @@
-"""C11 native-code backend for the scalar Rifa'i IR subset.
+"""C11 native-code backend for verified Rifa'i IR.
 
-The backend lowers verified IR to structured C functions and control-flow labels,
-then invokes an installed Clang/GCC-compatible C compiler. It never shells out
-through a command string and never silently falls back to the Python VM.
+The backend lowers typed IR, scalar values, and reference-backed aggregates to
+structured C functions and control-flow labels. It invokes an installed
+Clang/GCC-compatible compiler without using a shell or falling back to the VM.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 import math
+from importlib.resources import files as package_files
 import os
 from pathlib import Path
 import shlex
@@ -58,59 +59,105 @@ class _FunctionTypes:
 _SUPPORTED_TYPES = frozenset({"int", "float", "bool", "string", "void"})
 _SUPPORTED_OPCODES = frozenset(
     {
-        Opcode.CONSTANT,
-        Opcode.POP,
-        Opcode.DUP,
-        Opcode.LOAD_LOCAL,
-        Opcode.STORE_LOCAL,
-        Opcode.LOAD_GLOBAL,
-        Opcode.STORE_GLOBAL,
-        Opcode.NEGATE,
-        Opcode.NOT,
-        Opcode.ADD,
-        Opcode.SUBTRACT,
-        Opcode.MULTIPLY,
-        Opcode.DIVIDE,
-        Opcode.MODULO,
-        Opcode.EQUAL,
-        Opcode.NOT_EQUAL,
-        Opcode.LESS,
-        Opcode.LESS_EQUAL,
-        Opcode.GREATER,
-        Opcode.GREATER_EQUAL,
-        Opcode.AND,
-        Opcode.OR,
-        Opcode.PRINT,
-        Opcode.CALL,
+        Opcode.CONSTANT, Opcode.POP, Opcode.DUP,
+        Opcode.LOAD_LOCAL, Opcode.STORE_LOCAL,
+        Opcode.LOAD_GLOBAL, Opcode.STORE_GLOBAL,
+        Opcode.NEGATE, Opcode.NOT,
+        Opcode.ADD, Opcode.SUBTRACT, Opcode.MULTIPLY, Opcode.DIVIDE, Opcode.MODULO,
+        Opcode.EQUAL, Opcode.NOT_EQUAL, Opcode.LESS, Opcode.LESS_EQUAL,
+        Opcode.GREATER, Opcode.GREATER_EQUAL, Opcode.AND, Opcode.OR,
+        Opcode.PRINT, Opcode.CALL,
+        Opcode.ARRAY_NEW_INT, Opcode.ARRAY_NEW_FLOAT, Opcode.ARRAY_NEW_BOOL,
+        Opcode.ARRAY_NEW_STRING, Opcode.ARRAY_NEW_TYPED, Opcode.ARRAY_GET,
+        Opcode.ARRAY_SET, Opcode.LENGTH, Opcode.ARRAY_PUSH, Opcode.ARRAY_POP,
+        Opcode.STRUCT_NEW, Opcode.FIELD_GET, Opcode.FIELD_SET,
+        Opcode.ENUM_NEW, Opcode.ENUM_NEW_PAYLOAD, Opcode.ENUM_IS, Opcode.ENUM_GET,
     }
 )
 _NUMERIC_TYPES = frozenset({"int", "float"})
 
 
+def _is_native_type(type_name: str, *, allow_void: bool = False) -> bool:
+    if type_name == "void":
+        return allow_void
+    if type_name in {"int", "float", "bool", "string"}:
+        return True
+    if not isinstance(type_name, str) or not type_name or type_name == "<error>":
+        return False
+    if type_name.endswith("[]"):
+        return _is_native_type(type_name[:-2])
+    if not (type_name[0].isalpha() or type_name[0] == "_"):
+        return False
+    return all(character.isalnum() or character in "_<>, " for character in type_name)
+
+
 def _c_type(type_name: str) -> str:
     mapping = {
-        "int": "int64_t",
+        "int": "rif_bigint",
         "float": "double",
         "bool": "bool",
         "string": "const char *",
         "void": "void",
     }
-    try:
+    if type_name in mapping:
         return mapping[type_name]
-    except KeyError as exc:
-        raise NativeBackendUnsupported(
-            f"Native C11 backend does not support type '{type_name}'."
-        ) from exc
+    if _is_native_type(type_name):
+        return "rif_object *"
+    raise NativeBackendUnsupported(
+        f"Native C11 backend does not support type '{type_name}'."
+    )
 
 
 def _zero(type_name: str) -> str:
     return {
-        "int": "INT64_C(0)",
+        "int": "rif_i_zero()",
         "float": "0.0",
         "bool": "false",
         "string": '""',
         "void": "0",
-    }[type_name]
+    }.get(type_name, "NULL")
+
+
+def _box_expression(type_name: str, expression: str) -> str:
+    helper = {
+        "int": "rif_box_int",
+        "float": "rif_box_float",
+        "bool": "rif_box_bool",
+        "string": "rif_box_string",
+    }.get(type_name)
+    return f"{helper}({expression})" if helper else f"rif_box_object({expression})"
+
+
+def _unbox_expression(type_name: str, expression: str) -> str:
+    helper = {
+        "int": "rif_value_int",
+        "float": "rif_value_float",
+        "bool": "rif_value_bool",
+        "string": "rif_value_string",
+    }.get(type_name)
+    return f"{helper}({expression})" if helper else f"rif_value_object({expression})"
+
+
+def _split_top_level(value: str) -> tuple[str, ...]:
+    if not value:
+        return ()
+    parts: list[str] = []
+    start = 0
+    angle = square = 0
+    for index, character in enumerate(value):
+        if character == "<":
+            angle += 1
+        elif character == ">":
+            angle = max(0, angle - 1)
+        elif character == "[":
+            square += 1
+        elif character == "]":
+            square = max(0, square - 1)
+        elif character == "," and angle == 0 and square == 0:
+            parts.append(value[start:index])
+            start = index + 1
+    parts.append(value[start:])
+    return tuple(part for part in parts if part)
 
 
 def _identifier(prefix: str, source_name: str) -> str:
@@ -150,16 +197,7 @@ def _c_string(value: str) -> str:
 
 
 def _c_int(value: int) -> str:
-    if value < -(1 << 63) or value > (1 << 63) - 1:
-        raise NativeBackendUnsupported(
-            "Native C11 backend uses signed 64-bit integers; "
-            f"constant {value} is outside that range."
-        )
-    if value == -(1 << 63):
-        return "(INT64_MIN)"
-    if value < 0:
-        return f"(-INT64_C({-value}))"
-    return f"INT64_C({value})"
+    return f"rif_i_from_decimal({_c_string(str(value))})"
 
 
 def _c_float(value: float) -> str:
@@ -189,336 +227,38 @@ def _c_constant(value: int | float | bool | str) -> str:
     )
 
 
-_C_RUNTIME = r"""
-#include <stdbool.h>
-#include <stddef.h>
-#include <stdint.h>
-#include <inttypes.h>
-#include <limits.h>
-#include <math.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
+_C_RUNTIME = package_files(__package__).joinpath("runtime.c").read_text(encoding="utf-8")
 
-#define RIF_NATIVE_MAX_ALLOC_BYTES ((size_t)67108864)
-#define RIF_NATIVE_MAX_STRING_BYTES ((size_t)16777216)
 
-static void rif_fail(const char *message);
-static size_t rif_call_depth = 0;
-
-static void rif_enter_function(void) {
-    if (rif_call_depth >= 1023) {
-        rif_fail("function call-depth limit (1024) exceeded");
-    }
-    ++rif_call_depth;
-}
-
-static void rif_leave_function(void) {
-    if (rif_call_depth == 0) {
-        rif_fail("invalid native call-frame state");
-    }
-    --rif_call_depth;
-}
-
-static void **rif_allocations = NULL;
-static size_t rif_allocation_count = 0;
-static size_t rif_allocation_capacity = 0;
-static size_t rif_allocated_bytes = 0;
-
-static void rif_fail(const char *message) {
-    fprintf(stderr, "Rifa'i native runtime error: %s\n", message);
-    exit(70);
-}
-
-static void rif_cleanup(void) {
-    for (size_t index = 0; index < rif_allocation_count; ++index) {
-        free(rif_allocations[index]);
-    }
-    free(rif_allocations);
-    rif_allocations = NULL;
-    rif_allocation_count = 0;
-    rif_allocation_capacity = 0;
-    rif_allocated_bytes = 0;
-}
-
-static void *rif_alloc(size_t size) {
-    if (size == 0) {
-        size = 1;
-    }
-    if (size > RIF_NATIVE_MAX_ALLOC_BYTES - rif_allocated_bytes) {
-        rif_fail("native string allocation limit exceeded");
-    }
-    void *memory = malloc(size);
-    if (memory == NULL) {
-        rif_fail("native memory allocation failed");
-    }
-    if (rif_allocation_count == rif_allocation_capacity) {
-        size_t next_capacity = rif_allocation_capacity == 0
-            ? 16
-            : rif_allocation_capacity * 2;
-        if (next_capacity < rif_allocation_capacity ||
-            next_capacity > SIZE_MAX / sizeof(void *)) {
-            free(memory);
-            rif_fail("native allocation registry overflow");
-        }
-        void **next = (void **)realloc(
-            rif_allocations,
-            next_capacity * sizeof(void *)
-        );
-        if (next == NULL) {
-            free(memory);
-            rif_fail("native allocation registry exhausted");
-        }
-        rif_allocations = next;
-        rif_allocation_capacity = next_capacity;
-    }
-    rif_allocations[rif_allocation_count++] = memory;
-    rif_allocated_bytes += size;
-    return memory;
-}
-
-static int64_t rif_i_add(int64_t left, int64_t right) {
-    if ((right > 0 && left > INT64_MAX - right) ||
-        (right < 0 && left < INT64_MIN - right)) {
-        rif_fail("integer addition overflowed signed 64-bit range");
-    }
-    return left + right;
-}
-
-static int64_t rif_i_sub(int64_t left, int64_t right) {
-    if ((right < 0 && left > INT64_MAX + right) ||
-        (right > 0 && left < INT64_MIN + right)) {
-        rif_fail("integer subtraction overflowed signed 64-bit range");
-    }
-    return left - right;
-}
-
-static int64_t rif_i_mul(int64_t left, int64_t right) {
-#if defined(__GNUC__) || defined(__clang__)
-    int64_t result;
-    if (__builtin_mul_overflow(left, right, &result)) {
-        rif_fail("integer multiplication overflowed signed 64-bit range");
-    }
-    return result;
-#else
-    if (left == 0 || right == 0) {
-        return 0;
-    }
-    if ((left == -1 && right == INT64_MIN) ||
-        (right == -1 && left == INT64_MIN)) {
-        rif_fail("integer multiplication overflowed signed 64-bit range");
-    }
-    if (left > 0) {
-        if ((right > 0 && left > INT64_MAX / right) ||
-            (right < 0 && right < INT64_MIN / left)) {
-            rif_fail("integer multiplication overflowed signed 64-bit range");
-        }
-    } else {
-        if ((right > 0 && left < INT64_MIN / right) ||
-            (right < 0 && left < INT64_MAX / right)) {
-            rif_fail("integer multiplication overflowed signed 64-bit range");
-        }
-    }
-    return left * right;
-#endif
-}
-
-static int64_t rif_i_div(int64_t left, int64_t right) {
-    if (right == 0) {
-        rif_fail("division by zero");
-    }
-    if (left == INT64_MIN && right == -1) {
-        rif_fail("integer division overflowed signed 64-bit range");
-    }
-    return left / right;
-}
-
-static int64_t rif_i_mod(int64_t left, int64_t right) {
-    if (right == 0) {
-        rif_fail("modulo by zero");
-    }
-    if (left == INT64_MIN && right == -1) {
-        return 0;
-    }
-    int64_t remainder = left % right;
-    if (remainder != 0 && ((remainder < 0) != (right < 0))) {
-        remainder += right;
-    }
-    return remainder;
-}
-
-static int64_t rif_i_neg(int64_t value) {
-    if (value == INT64_MIN) {
-        rif_fail("integer negation overflowed signed 64-bit range");
-    }
-    return -value;
-}
-
-static int64_t rif_i_abs(int64_t value) {
-    if (value == INT64_MIN) {
-        rif_fail("absolute value overflowed signed 64-bit range");
-    }
-    return value < 0 ? -value : value;
-}
-
-static double rif_f_result(double value) {
-    if (!isfinite(value)) {
-        rif_fail("floating-point result is not finite");
-    }
-    return value;
-}
-
-static double rif_f_div(double left, double right) {
-    if (right == 0.0) {
-        rif_fail("division by zero");
-    }
-    return rif_f_result(left / right);
-}
-
-static int64_t rif_double_to_i64(double value) {
-    if (!isfinite(value) || value < -0x1p63 || value >= 0x1p63) {
-        rif_fail("float-to-int conversion is outside signed 64-bit range");
-    }
-    return (int64_t)value;
-}
-
-static int64_t rif_round_to_i64(double value) {
-    if (!isfinite(value)) {
-        rif_fail("round expects a finite float");
-    }
-    return rif_double_to_i64(nearbyint(value));
-}
-
-static double rif_sqrt(double value) {
-    if (value < 0.0) {
-        rif_fail("sqrt expects a non-negative value");
-    }
-    return rif_f_result(sqrt(value));
-}
-
-static const char *rif_str_concat(const char *left, const char *right) {
-    size_t left_length = strlen(left);
-    size_t right_length = strlen(right);
-    if (right_length > SIZE_MAX - left_length - 1) {
-        rif_fail("string concatenation length overflow");
-    }
-    size_t string_length = left_length + right_length;
-    if (string_length > RIF_NATIVE_MAX_STRING_BYTES) {
-        rif_fail("string length limit (16777216 bytes) exceeded");
-    }
-    size_t length = string_length + 1;
-    char *result = (char *)rif_alloc(length);
-    memcpy(result, left, left_length);
-    memcpy(result + left_length, right, right_length + 1);
-    return result;
-}
-
-static const char *rif_to_string_i64(int64_t value) {
-    int length = snprintf(NULL, 0, "%" PRId64, value);
-    if (length < 0) {
-        rif_fail("could not format integer as string");
-    }
-    char *result = (char *)rif_alloc((size_t)length + 1);
-    (void)snprintf(result, (size_t)length + 1, "%" PRId64, value);
-    return result;
-}
-
-static const char *rif_to_string_f64(double value) {
-    if (!isfinite(value)) {
-        rif_fail("cannot format a non-finite float");
-    }
-    char buffer[64];
-    int length = snprintf(buffer, sizeof(buffer), "%.17g", value);
-    if (length < 0 || (size_t)length >= sizeof(buffer)) {
-        rif_fail("could not format float as string");
-    }
-    bool has_fraction = false;
-    for (int index = 0; index < length; ++index) {
-        if (buffer[index] == '.' || buffer[index] == 'e' || buffer[index] == 'E') {
-            has_fraction = true;
-            break;
-        }
-    }
-    if (!has_fraction) {
-        buffer[length++] = '.';
-        buffer[length++] = '0';
-        buffer[length] = '\0';
-    }
-    char *result = (char *)rif_alloc((size_t)length + 1);
-    memcpy(result, buffer, (size_t)length + 1);
-    return result;
-}
-
-static const char *rif_to_string_bool(bool value) {
-    return value ? "true" : "false";
-}
-
-static bool rif_contains(const char *source, const char *needle) {
-    return strstr(source, needle) != NULL;
-}
-
-static bool rif_starts_with(const char *source, const char *prefix) {
-    size_t length = strlen(prefix);
-    return strncmp(source, prefix, length) == 0;
-}
-
-static bool rif_ends_with(const char *source, const char *suffix) {
-    size_t source_length = strlen(source);
-    size_t suffix_length = strlen(suffix);
-    return suffix_length <= source_length &&
-        memcmp(source + source_length - suffix_length, suffix, suffix_length) == 0;
-}
-
-static void rif_print_i64(int64_t value) {
-    (void)printf("%" PRId64 "\n", value);
-}
-
-static void rif_print_f64(double value) {
-    if (!isfinite(value)) {
-        rif_fail("cannot print a non-finite float");
-    }
-    char buffer[64];
-    int length = snprintf(buffer, sizeof(buffer), "%.17g", value);
-    if (length < 0 || (size_t)length >= sizeof(buffer)) {
-        rif_fail("could not format float for output");
-    }
-    bool has_fraction = false;
-    for (int index = 0; index < length; ++index) {
-        if (buffer[index] == '.' || buffer[index] == 'e' || buffer[index] == 'E') {
-            has_fraction = true;
-            break;
-        }
-    }
-    if (has_fraction) {
-        (void)printf("%s\n", buffer);
-    } else {
-        (void)printf("%s.0\n", buffer);
-    }
-}
-
-static void rif_print_bool(bool value) {
-    (void)printf("%s\n", value ? "true" : "false");
-}
-
-static void rif_print_string(const char *value) {
-    (void)printf("%s\n", value);
-}
-"""
 
 
 class NativeCompiler:
-    """Emit C11 from scalar IR and compile it to a standalone native executable.
+    """Emit verified typed IR as a standalone C11 executable."""
 
-    Native integers are signed 64-bit values. The implementation traps overflow
-    instead of inheriting C's undefined signed-overflow behavior. Arrays, nominal
-    values, payload enums, and file-I/O capabilities remain VM-only in this
-    initial target and produce explicit unsupported-feature diagnostics.
-    """
-
-    def __init__(self, *, compile_timeout: int = 120) -> None:
+    def __init__(
+        self,
+        *,
+        compile_timeout: int = 120,
+        allow_file_io: bool = False,
+        file_root: str | Path | None = None,
+        max_file_bytes: int = 1_048_576,
+    ) -> None:
         if type(compile_timeout) is not int or compile_timeout < 1:
             raise ValueError("compile_timeout must be a positive integer.")
+        if type(allow_file_io) is not bool:
+            raise ValueError("allow_file_io must be a boolean.")
+        if type(max_file_bytes) is not int or max_file_bytes < 1:
+            raise ValueError("max_file_bytes must be a positive integer.")
+        if allow_file_io and file_root is None:
+            raise ValueError("file_root is required when native file I/O is enabled.")
+        if not allow_file_io and file_root is not None:
+            raise ValueError("file_root requires allow_file_io=True.")
         self.compile_timeout = compile_timeout
+        self.allow_file_io = allow_file_io
+        self.file_root = Path(file_root).resolve() if file_root is not None else None
+        self.max_file_bytes = max_file_bytes
+        if self.file_root is not None and not self.file_root.is_dir():
+            raise ValueError("file_root must be an existing directory.")
 
     def emit_c(self, module: IRModule) -> str:
         """Validate and lower an IR module to portable C11 source."""
@@ -570,13 +310,19 @@ class NativeCompiler:
 
         source: list[str] = [
             "/* Generated by Rifa'i Native C11 Backend. Do not edit. */",
+            f"#define RIF_NATIVE_ALLOW_FILE_IO {1 if self.allow_file_io else 0}",
+            f"#define RIF_NATIVE_FILE_ROOT {_c_string(str(self.file_root) if self.file_root is not None else '.')}",
+            f"#define RIF_NATIVE_MAX_FILE_BYTES ((size_t){self.max_file_bytes})",
             _C_RUNTIME,
         ]
         for name in sorted(globals_):
-            source.append(
-                f"static {_c_type(globals_[name])} {global_names[name]} = "
-                f"{_zero(globals_[name])};"
-            )
+            if globals_[name] == "int":
+                source.append(f"static {_c_type(globals_[name])} {global_names[name]};")
+            else:
+                source.append(
+                    f"static {_c_type(globals_[name])} {global_names[name]} = "
+                    f"{_zero(globals_[name])};"
+                )
         if globals_:
             source.append("")
 
@@ -775,7 +521,7 @@ class NativeCompiler:
         type_name: str,
         subject: str,
     ) -> None:
-        if type_name not in _SUPPORTED_TYPES - {"void"}:
+        if not _is_native_type(type_name):
             raise NativeBackendUnsupported(
                 f"Native C11 backend does not support {subject} '{name}' "
                 f"with type '{type_name}'."
@@ -793,7 +539,7 @@ class NativeCompiler:
         module: IRModule,
         function: IRFunction,
     ) -> _FunctionTypes:
-        if function.return_type not in _SUPPORTED_TYPES:
+        if not _is_native_type(function.return_type, allow_void=True):
             raise NativeBackendUnsupported(
                 f"Native C11 backend does not support return type "
                 f"'{function.return_type}' in '{function.name}'."
@@ -802,7 +548,7 @@ class NativeCompiler:
             raise NativeBackendError(
                 f"Function '{function.name}' has inconsistent parameter metadata."
             )
-        if any(item not in _SUPPORTED_TYPES - {"void"} for item in function.parameter_types):
+        if any(not _is_native_type(item) for item in function.parameter_types):
             raise NativeBackendUnsupported(
                 f"Native C11 backend does not support parameter types in '{function.name}'."
             )
@@ -811,7 +557,7 @@ class NativeCompiler:
         locals_: dict[int, str] = {}
 
         def add_value(value_id: int, type_name: str | None) -> None:
-            if type_name not in _SUPPORTED_TYPES - {"void"}:
+            if not _is_native_type(type_name):
                 raise NativeBackendUnsupported(
                     f"Native C11 backend cannot infer scalar type for value "
                     f"%{value_id} in '{function.name}'."
@@ -963,7 +709,8 @@ class NativeCompiler:
 
         supported_builtins = {
             "abs", "min", "max", "sqrt", "round", "to_int", "to_float",
-            "to_string", "contains", "starts_with", "ends_with",
+            "to_string", "contains", "starts_with", "ends_with", "substring",
+            "read_text", "write_text", "file_exists",
         }
         if name not in supported_builtins or name not in BUILTIN_ARITIES:
             raise NativeBackendUnsupported(
@@ -977,6 +724,20 @@ class NativeCompiler:
             if any(value_types.get(item) != "string" for item in operation.inputs):
                 raise NativeBackendUnsupported(
                     f"Native builtin '{name}' currently accepts strings only."
+                )
+        if name == "substring" and (
+            value_types.get(operation.inputs[0]) != "string"
+            or any(value_types.get(item) != "int" for item in operation.inputs[1:])
+        ):
+            raise NativeBackendUnsupported("Native substring expects (string, int, int).")
+        if name in {"read_text", "file_exists", "write_text"}:
+            if not self.allow_file_io:
+                raise NativeBackendUnsupported(
+                    "Native file I/O requires NativeCompiler(allow_file_io=True, file_root=...)."
+                )
+            if any(value_types.get(item) != "string" for item in operation.inputs):
+                raise NativeBackendUnsupported(
+                    f"Native builtin '{name}' expects string arguments."
                 )
 
     def _emit_function(
@@ -1173,8 +934,7 @@ class NativeCompiler:
         output_type = value_types.get(output_id) if output_id is not None else None
 
         if opcode is Opcode.CONSTANT:
-            value = constants[operation.operand]
-            return [f"v{output_id} = {_c_constant(value)};"]
+            return [f"v{output_id} = {_c_constant(constants[operation.operand])};"]
         if opcode is Opcode.POP:
             return ["(void)0;"]
         if opcode is Opcode.DUP:
@@ -1189,25 +949,22 @@ class NativeCompiler:
             return [f"{globals_[str(operation.operand)]} = v{inputs[0]};"]
         if opcode is Opcode.PRINT:
             source_type = value_types[inputs[0]]
-            helper = {
-                "int": "rif_print_i64",
-                "float": "rif_print_f64",
-                "bool": "rif_print_bool",
-                "string": "rif_print_string",
-            }[source_type]
-            return [f"{helper}(v{inputs[0]});"]
+            boxed = _box_expression(source_type, f"v{inputs[0]}")
+            return [f"rif_print_value({boxed});"]
         if opcode is Opcode.NEGATE:
             if output_type == "int":
-                return [f"v{output_id} = rif_i_neg(v{inputs[0]});"]
-            return [f"v{output_id} = rif_f_result(-v{inputs[0]});"]
+                expression = f"rif_i_neg(v{inputs[0]})"
+            elif output_type == "float":
+                expression = f"rif_f_result(-v{inputs[0]})"
+            else:
+                raise NativeBackendUnsupported(f"Native negation does not support '{output_type}'.")
+            return [f"v{output_id} = {expression};"]
         if opcode is Opcode.NOT:
             return [f"v{output_id} = !v{inputs[0]};"]
+
         if opcode in (
-            Opcode.ADD,
-            Opcode.SUBTRACT,
-            Opcode.MULTIPLY,
-            Opcode.DIVIDE,
-            Opcode.MODULO,
+            Opcode.ADD, Opcode.SUBTRACT, Opcode.MULTIPLY,
+            Opcode.DIVIDE, Opcode.MODULO,
         ):
             left_type = value_types[inputs[0]]
             right_type = value_types[inputs[1]]
@@ -1229,7 +986,7 @@ class NativeCompiler:
             elif left_type == "int" and opcode is Opcode.MULTIPLY:
                 expression = f"rif_i_mul({left}, {right})"
             elif left_type == "int" and opcode is Opcode.DIVIDE:
-                expression = f"rif_f_div((double){left}, (double){right})"
+                expression = f"rif_i_div_to_float({left}, {right})"
             elif left_type == "int" and opcode is Opcode.MODULO:
                 expression = f"rif_i_mod({left}, {right})"
             elif left_type == "float" and opcode is Opcode.ADD:
@@ -1245,54 +1002,156 @@ class NativeCompiler:
                     f"Native backend does not support {opcode.value} for '{left_type}'."
                 )
             return [f"v{output_id} = {expression};"]
+
         if opcode in (
-            Opcode.EQUAL,
-            Opcode.NOT_EQUAL,
-            Opcode.LESS,
-            Opcode.LESS_EQUAL,
-            Opcode.GREATER,
-            Opcode.GREATER_EQUAL,
+            Opcode.EQUAL, Opcode.NOT_EQUAL, Opcode.LESS,
+            Opcode.LESS_EQUAL, Opcode.GREATER, Opcode.GREATER_EQUAL,
         ):
             left_type = value_types[inputs[0]]
             right_type = value_types[inputs[1]]
             left, right = f"v{inputs[0]}", f"v{inputs[1]}"
-            operator = {
-                Opcode.EQUAL: "==",
-                Opcode.NOT_EQUAL: "!=",
-                Opcode.LESS: "<",
-                Opcode.LESS_EQUAL: "<=",
-                Opcode.GREATER: ">",
-                Opcode.GREATER_EQUAL: ">=",
-            }[opcode]
             if left_type != right_type:
                 raise NativeBackendError(
                     f"Native comparison '{opcode.value}' has inconsistent operand types."
                 )
+            operators = {
+                Opcode.EQUAL: "==", Opcode.NOT_EQUAL: "!=",
+                Opcode.LESS: "<", Opcode.LESS_EQUAL: "<=",
+                Opcode.GREATER: ">", Opcode.GREATER_EQUAL: ">=",
+            }
             if left_type == "string":
                 if opcode not in (Opcode.EQUAL, Opcode.NOT_EQUAL):
-                    raise NativeBackendUnsupported(
-                        "Native string ordering comparisons are not supported."
-                    )
-                expression = f"(strcmp({left}, {right}) {operator} 0)"
-            elif left_type in _NUMERIC_TYPES or left_type == "bool":
-                expression = f"({left} {operator} {right})"
+                    raise NativeBackendUnsupported("Native string ordering comparisons are not supported.")
+                expression = f"(strcmp({left}, {right}) {operators[opcode]} 0)"
+            elif left_type == "int":
+                expression = f"(rif_i_cmp(&{left}, &{right}) {operators[opcode]} 0)"
+            elif left_type == "float":
+                expression = f"({left} {operators[opcode]} {right})"
+            elif left_type == "bool":
+                if opcode not in (Opcode.EQUAL, Opcode.NOT_EQUAL):
+                    raise NativeBackendUnsupported("Boolean ordering comparisons are not supported.")
+                expression = f"({left} {operators[opcode]} {right})"
+            elif opcode in (Opcode.EQUAL, Opcode.NOT_EQUAL) and not left_type.endswith("[]"):
+                left_boxed = _box_expression(left_type, left)
+                right_boxed = _box_expression(right_type, right)
+                comparison = f"rif_value_equal({left_boxed}, {right_boxed}, 0)"
+                expression = comparison if opcode is Opcode.EQUAL else f"!({comparison})"
             else:
-                raise NativeBackendUnsupported(
-                    f"Native comparison is not supported for '{left_type}'."
-                )
+                raise NativeBackendUnsupported(f"Native comparison is not supported for '{left_type}'.")
             return [f"v{output_id} = {expression};"]
+
         if opcode in (Opcode.AND, Opcode.OR):
             operator = "&&" if opcode is Opcode.AND else "||"
             return [f"v{output_id} = (v{inputs[0]} {operator} v{inputs[1]});"]
+
+        if opcode in (
+            Opcode.ARRAY_NEW_INT, Opcode.ARRAY_NEW_FLOAT, Opcode.ARRAY_NEW_BOOL,
+            Opcode.ARRAY_NEW_STRING, Opcode.ARRAY_NEW_TYPED,
+        ):
+            if output_type is None or not output_type.endswith("[]"):
+                raise NativeBackendError("Array constructor must produce an array-typed value.")
+            element_type = output_type[:-2]
+            count = len(inputs)
+            if opcode is Opcode.ARRAY_NEW_TYPED:
+                try:
+                    operand_element, count_text = str(operation.operand).rsplit("|", 1)
+                    declared_count = int(count_text)
+                except (ValueError, TypeError) as exc:
+                    raise NativeBackendError("Malformed ARRAY_NEW_TYPED operand.") from exc
+                if operand_element != element_type or declared_count != count:
+                    raise NativeBackendError("ARRAY_NEW_TYPED metadata does not match its typed inputs.")
+            elif type(operation.operand) is not int or operation.operand != count:
+                raise NativeBackendError(f"{opcode.value} has an invalid element count.")
+            lines = [f"v{output_id} = rif_array_new({_c_string(element_type)}, {count});"]
+            for index, value_id in enumerate(inputs):
+                boxed = _box_expression(value_types[value_id], f"v{value_id}")
+                lines.append(f"rif_array_set_initial(v{output_id}, {index}, {boxed});")
+            return lines
+
+        if opcode is Opcode.ARRAY_GET:
+            array_id, index_id = inputs
+            index_expression = f"rif_i_to_size(v{index_id}, {_c_string('array index out of bounds')})"
+            expression = f"rif_array_get(v{array_id}, {index_expression})"
+            return [f"v{output_id} = {_unbox_expression(output_type or '', expression)};"]
+        if opcode is Opcode.ARRAY_SET:
+            array_id, index_id, value_id = inputs
+            index_expression = f"rif_i_to_size(v{index_id}, {_c_string('array index out of bounds')})"
+            boxed = _box_expression(value_types[value_id], f"v{value_id}")
+            return [f"rif_array_set(v{array_id}, {index_expression}, {boxed});"]
+        if opcode is Opcode.LENGTH:
+            input_id = inputs[0]
+            source_type = value_types[input_id]
+            if source_type == "string":
+                expression = f"rif_i_from_size(rif_utf8_length(v{input_id}))"
+            elif source_type.endswith("[]"):
+                expression = f"rif_i_from_size(rif_array_length(v{input_id}))"
+            else:
+                raise NativeBackendUnsupported(f"Native len does not support '{source_type}'.")
+            return [f"v{output_id} = {expression};"]
+        if opcode is Opcode.ARRAY_PUSH:
+            array_id, value_id = inputs
+            boxed = _box_expression(value_types[value_id], f"v{value_id}")
+            return [f"rif_array_push(v{array_id}, {boxed});"]
+        if opcode is Opcode.ARRAY_POP:
+            array_id = inputs[0]
+            expression = f"rif_array_pop(v{array_id})"
+            return [f"v{output_id} = {_unbox_expression(output_type or '', expression)};"]
+
+        if opcode is Opcode.STRUCT_NEW:
+            try:
+                type_name, schema_text = str(operation.operand).split("|", 1)
+            except ValueError as exc:
+                raise NativeBackendError("Malformed STRUCT_NEW schema.") from exc
+            fields: list[tuple[str, str]] = []
+            for item in _split_top_level(schema_text):
+                field_name, separator, field_type = item.partition(":")
+                if not separator or not field_name or not _is_native_type(field_type):
+                    raise NativeBackendError("Malformed STRUCT_NEW field schema.")
+                fields.append((field_name, field_type))
+            names = ", ".join(_c_string(name) for name, _ in fields)
+            field_types = ", ".join(_c_string(item_type) for _, item_type in fields)
+            names_expression = f"(const char *const[]){{{names}}}" if fields else "NULL"
+            types_expression = f"(const char *const[]){{{field_types}}}" if fields else "NULL"
+            return [f"v{output_id} = rif_struct_new({_c_string(type_name)}, {len(fields)}, {names_expression}, {types_expression});"]
+        if opcode is Opcode.FIELD_GET:
+            expression = f"rif_struct_get(v{inputs[0]}, {_c_string(str(operation.operand))})"
+            return [f"v{output_id} = {_unbox_expression(output_type or '', expression)};"]
+        if opcode is Opcode.FIELD_SET:
+            boxed = _box_expression(value_types[inputs[1]], f"v{inputs[1]}")
+            return [f"rif_struct_set(v{inputs[0]}, {_c_string(str(operation.operand))}, {boxed});"]
+
+        if opcode is Opcode.ENUM_NEW:
+            try:
+                enum_name, variants_text, variant = str(operation.operand).split("|", 2)
+            except ValueError as exc:
+                raise NativeBackendError("Malformed ENUM_NEW operand.") from exc
+            variants = tuple(item for item in variants_text.split(",") if item)
+            if variant not in variants:
+                raise NativeBackendError("ENUM_NEW variant is missing from its declared variant list.")
+            return [f"v{output_id} = rif_enum_new({_c_string(enum_name)}, {_c_string(variant)}, 0, NULL, NULL);"]
+        if opcode is Opcode.ENUM_NEW_PAYLOAD:
+            try:
+                enum_name, variant, types_text = str(operation.operand).split("|", 2)
+            except ValueError as exc:
+                raise NativeBackendError("Malformed ENUM_NEW_PAYLOAD operand.") from exc
+            payload_types = _split_top_level(types_text)
+            if len(payload_types) != len(inputs):
+                raise NativeBackendError("ENUM_NEW_PAYLOAD payload metadata does not match its inputs.")
+            type_expression = f"(const char *const[]){{{', '.join(_c_string(item) for item in payload_types)}}}" if payload_types else "NULL"
+            value_expression = f"(const rif_value[]){{{', '.join(_box_expression(value_types[value_id], f'v{value_id}') for value_id in inputs)}}}" if inputs else "NULL"
+            return [f"v{output_id} = rif_enum_new({_c_string(enum_name)}, {_c_string(variant)}, {len(inputs)}, {type_expression}, {value_expression});"]
+        if opcode is Opcode.ENUM_IS:
+            enum_name, variant = str(operation.operand).split("|", 1)
+            return [f"v{output_id} = rif_enum_is(v{inputs[0]}, {_c_string(enum_name)}, {_c_string(variant)});"]
+        if opcode is Opcode.ENUM_GET:
+            enum_name, variant, index_text, payload_type = str(operation.operand).split("|", 3)
+            expression = f"rif_enum_get(v{inputs[0]}, {_c_string(enum_name)}, {_c_string(variant)}, {int(index_text)})"
+            return [f"v{output_id} = {_unbox_expression(payload_type, expression)};"]
+
         if opcode is Opcode.CALL:
-            return [
-                f"v{output_id} = {self._call_expression(operation, value_types, function_names)};"
-            ] if output_id is not None else [
-                f"(void){self._call_expression(operation, value_types, function_names)};"
-            ]
-        raise NativeBackendUnsupported(
-            f"Native C11 backend does not support opcode '{opcode.value}'."
-        )
+            expression = self._call_expression(operation, value_types, function_names)
+            return [f"v{output_id} = {expression};"] if output_id is not None else [f"(void){expression};"]
+        raise NativeBackendUnsupported(f"Native C11 backend does not support opcode '{opcode.value}'.")
 
     def _call_expression(
         self,
@@ -1306,48 +1165,40 @@ class NativeCompiler:
         if name in function_names:
             return f"{function_names[name]}({', '.join(arguments)})"
         if name == "abs":
-            return (
-                f"rif_i_abs({arguments[0]})"
-                if types[0] == "int"
-                else f"fabs({arguments[0]})"
-            )
+            return f"rif_i_abs({arguments[0]})" if types[0] == "int" else f"fabs({arguments[0]})"
         if name in ("min", "max"):
+            if types[0] == "int":
+                return f"rif_i_{name}({arguments[0]}, {arguments[1]})"
             operator = "<" if name == "min" else ">"
             return f"(({arguments[0]} {operator} {arguments[1]}) ? {arguments[0]} : {arguments[1]})"
         if name == "sqrt":
-            return f"rif_sqrt((double){arguments[0]})"
+            value = f"rif_i_to_double({arguments[0]})" if types[0] == "int" else arguments[0]
+            return f"rif_sqrt({value})"
         if name == "round":
-            return (
-                arguments[0]
-                if types[0] == "int"
-                else f"rif_round_to_i64({arguments[0]})"
-            )
+            return arguments[0] if types[0] == "int" else f"rif_i_from_double({arguments[0]}, true)"
         if name == "to_int":
-            return (
-                arguments[0]
-                if types[0] == "int"
-                else f"rif_double_to_i64({arguments[0]})"
-            )
+            return arguments[0] if types[0] == "int" else f"rif_i_from_double({arguments[0]}, false)"
         if name == "to_float":
-            return f"((double){arguments[0]})"
+            return f"rif_i_to_double({arguments[0]})" if types[0] == "int" else f"((double){arguments[0]})"
         if name == "to_string":
-            if types[0] == "string":
-                return arguments[0]
-            helper = {
-                "int": "rif_to_string_i64",
-                "float": "rif_to_string_f64",
-                "bool": "rif_to_string_bool",
-            }[types[0]]
-            return f"{helper}({arguments[0]})"
+            boxed = _box_expression(types[0], arguments[0])
+            return f"rif_value_to_string({boxed})"
         if name == "contains":
             return f"rif_contains({arguments[0]}, {arguments[1]})"
         if name == "starts_with":
             return f"rif_starts_with({arguments[0]}, {arguments[1]})"
         if name == "ends_with":
             return f"rif_ends_with({arguments[0]}, {arguments[1]})"
-        raise NativeBackendUnsupported(
-            f"Native C11 backend does not support call to '{name}'."
-        )
+        if name == "substring":
+            return f"rif_substring({arguments[0]}, {arguments[1]}, {arguments[2]})"
+        if name == "read_text":
+            return f"rif_read_text({arguments[0]})"
+        if name == "write_text":
+            return f"rif_write_text({arguments[0]}, {arguments[1]})"
+        if name == "file_exists":
+            return f"rif_file_exists({arguments[0]})"
+        raise NativeBackendUnsupported(f"Native C11 backend does not support call to '{name}'.")
+
 
 
 __all__ = [

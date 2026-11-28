@@ -87,9 +87,13 @@ A module may be imported by path, by alias, or as a package:
 ~~~rif
 import "models/user.rif";
 import "geometry" as geo;
+import "@vector-tools" as vectors;
+import "@std/math" as math;
 
 let point: geo::Point = geo::Point(3, 4);
 print(geo::area(point));
+print(vectors::magnitude_squared(point));
+print(math::square_int(7));
 ~~~
 
 A qualified name uses the form `alias::symbol`. The alias is local to the importing module. Functions, structs, enums, and module-level variables in imported modules receive deterministic internal symbol identities; their implementation details do not collide with names in other imported modules. Each module has its own declaration namespace. Imported module declarations can refer to their own declarations without qualification.
@@ -103,7 +107,11 @@ private fn normalize(value: int) -> int { return value; }
 
 A private declaration remains usable inside its declaring module but cannot be resolved through a module alias or an unqualified import. Imports without aliases remain supported and bring public declarations into the importing module's unqualified namespace. If two unaliased dependencies export the same symbol, an unqualified use is ambiguous; qualify the symbol through an alias to disambiguate it.
 
-An import path may name a .rif file, a package directory, or a path without the .rif suffix. Package resolution checks a sibling `name.rif`, then `name/__init__.rif`, then `name/mod.rif`. Resolution is relative to the importing module and all resolved paths must remain inside the root source file's directory. Parent-directory segments, absolute paths, missing files, symlink escapes, import cycles, duplicate aliases, more than 128 distinct modules, and combined module text larger than 5 MiB are rejected. Each canonical source file is loaded once and dependencies are processed before importers.
+A legacy relative import may name a .rif file, a package directory, or a path without the .rif suffix. It checks a sibling `name.rif`, then `name/__init__.rif`, then `name/mod.rif`. Relative source imports remain confined to the project root (the nearest ancestor containing `rifai.toml`, or the source directory when no manifest exists).
+
+The package manager reserves two import roots. `@package-name` resolves the package entry declared by `[package].entry` in `rifai_packages/package-name/rifai.toml`; `@package-name/submodule` resolves a file or package directory below that installed package. `@std/module-name` resolves the bundled source module under the language's standard library. These imports can be aliased and namespaced exactly like ordinary source modules. Package installation and version selection happen before compilation through `rifai pkg install`; the compiler does not download dependencies.
+
+All resolved paths must remain inside their permitted project, package, or standard-library root. Parent-directory segments, absolute paths, missing files, symlink escapes, import cycles, duplicate aliases, more than 128 distinct modules, and combined module text larger than 5 MiB are rejected. Each canonical source file is loaded once and dependencies are processed before importers.
 
 Import compilation requires a real source-file path. Calling Compiler.compile() on in-memory text containing imports without a source_name is rejected. The CLI check, compile, run, and debug workflows supply that path.
 

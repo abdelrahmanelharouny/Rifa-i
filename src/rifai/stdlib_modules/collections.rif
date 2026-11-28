@@ -1,0 +1,47 @@
+// Common operations for primitive arrays.
+pub fn contains_int(values: int[], target: int) -> bool {
+    let index: int = 0;
+    while (index < len(values)) {
+        if (values[index] == target) {
+            return true;
+        }
+        index = index + 1;
+    }
+    return false;
+}
+
+pub fn index_of_int(values: int[], target: int) -> int {
+    let index: int = 0;
+    while (index < len(values)) {
+        if (values[index] == target) {
+            return index;
+        }
+        index = index + 1;
+    }
+    return -1;
+}
+
+pub fn sum_int(values: int[]) -> int {
+    let total: int = 0;
+    let index: int = 0;
+    while (index < len(values)) {
+        total = total + values[index];
+        index = index + 1;
+    }
+    return total;
+}
+
+pub fn max_int(values: int[]) -> int {
+    if (len(values) == 0) {
+        return 0;
+    }
+    let maximum: int = values[0];
+    let index: int = 1;
+    while (index < len(values)) {
+        if (values[index] > maximum) {
+            maximum = values[index];
+        }
+        index = index + 1;
+    }
+    return maximum;
+}

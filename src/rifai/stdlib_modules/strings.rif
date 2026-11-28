@@ -1,0 +1,45 @@
+// String helpers built from the UTF-8/code-point aware intrinsics.
+pub fn is_empty(value: string) -> bool {
+    return len(value) == 0;
+}
+
+pub fn repeat(value: string, count: int) -> string {
+    let result: string = "";
+    let index: int = 0;
+    while (index < count) {
+        result = result + value;
+        index = index + 1;
+    }
+    return result;
+}
+
+pub fn join(parts: string[], separator: string) -> string {
+    let result: string = "";
+    let index: int = 0;
+    while (index < len(parts)) {
+        if (index > 0) {
+            result = result + separator;
+        }
+        result = result + parts[index];
+        index = index + 1;
+    }
+    return result;
+}
+
+pub fn replace_all(value: string, target: string, replacement: string) -> string {
+    if (len(target) == 0) {
+        return value;
+    }
+    let result: string = "";
+    let index: int = 0;
+    while (index < len(value)) {
+        if (index + len(target) <= len(value) and substring(value, index, len(target)) == target) {
+            result = result + replacement;
+            index = index + len(target);
+        } else {
+            result = result + substring(value, index, 1);
+            index = index + 1;
+        }
+    }
+    return result;
+}

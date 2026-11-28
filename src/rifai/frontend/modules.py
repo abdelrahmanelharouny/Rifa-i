@@ -6,6 +6,7 @@ from dataclasses import fields, is_dataclass, replace
 import hashlib
 from pathlib import Path
 import re
+import tomllib
 from typing import Callable
 
 from rifai.errors.diagnostics import Diagnostic, DiagnosticPhase
@@ -74,49 +75,127 @@ class ModuleResolver:
     def _is_public(declaration: object) -> bool:
         return getattr(declaration, "visibility", "public") != "private"
 
+    @staticmethod
+    def _stdlib_root() -> Path:
+        return Path(__file__).resolve().parents[1] / "stdlib_modules"
+
+    @staticmethod
+    def _project_root(directory: Path) -> Path:
+        for candidate in (directory.resolve(), *directory.resolve().parents):
+            if (candidate / "rifai.toml").is_file():
+                return candidate
+        return directory.resolve()
+
+    @classmethod
+    def _module_label(cls, path: Path, root_directory: Path) -> str:
+        try:
+            return path.relative_to(root_directory).as_posix()
+        except ValueError:
+            try:
+                return "@std/" + path.relative_to(cls._stdlib_root()).as_posix()
+            except ValueError as exc:
+                raise ValueError(f"Resolved module is outside permitted roots: {path}") from exc
+
     def _resolve_path(
         self,
         import_decl: ImportDeclaration,
         importing_path: Path,
         root_directory: Path,
     ) -> tuple[Path | None, Diagnostic | None]:
-        relative = Path(import_decl.path)
-        if relative.is_absolute() or not import_decl.path or ".." in relative.parts:
-            return None, self._diagnostic(
-                import_decl.span,
-                "Imports must use a relative .rif path without parent-directory segments.",
-            )
-        if relative.suffix and relative.suffix.lower() != ".rif":
-            return None, self._diagnostic(
-                import_decl.span,
-                "Module imports must target a .rif source file or a package directory.",
-            )
+        raw_path = import_decl.path.replace("\\", "/")
+        allowed_root = root_directory
 
-        base = (importing_path.parent / relative).resolve()
+        if raw_path.startswith("@std/"):
+            relative = Path(raw_path[5:])
+            if relative.is_absolute() or ".." in relative.parts or not relative.parts:
+                return None, self._diagnostic(
+                    import_decl.span,
+                    "Standard-library imports must use a module path below @std/.",
+                )
+            allowed_root = self._stdlib_root().resolve()
+            base = (allowed_root / relative).resolve()
+        elif raw_path.startswith("@"):
+            package_spec = raw_path[1:]
+            package_name, separator, subpath = package_spec.partition("/")
+            if not re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", package_name):
+                return None, self._diagnostic(
+                    import_decl.span,
+                    f"Invalid package import '{raw_path}'. Expected @package-name or @package-name/module.",
+                )
+            package_root = (root_directory / "rifai_packages" / package_name).resolve()
+            try:
+                package_root.relative_to(root_directory.resolve())
+            except ValueError:
+                return None, self._diagnostic(import_decl.span, "Package import escapes the project directory.")
+            if not package_root.is_dir():
+                return None, self._diagnostic(
+                    import_decl.span,
+                    f"Package '{package_name}' is not installed. Run 'rifai pkg install'.",
+                )
+            if separator:
+                relative = Path(subpath)
+                if relative.is_absolute() or ".." in relative.parts or not relative.parts:
+                    return None, self._diagnostic(
+                        import_decl.span,
+                        f"Package import '{raw_path}' contains an invalid submodule path.",
+                    )
+                base = (package_root / relative).resolve()
+            else:
+                manifest_path = package_root / "rifai.toml"
+                try:
+                    package_manifest = tomllib.loads(manifest_path.read_text(encoding="utf-8"))
+                    package_table = package_manifest.get("package", {})
+                    entry = package_table.get("entry", "src/lib.rif")
+                    if (
+                        not isinstance(entry, str)
+                        or not entry
+                        or Path(entry).is_absolute()
+                        or ".." in Path(entry.replace("\\", "/")).parts
+                    ):
+                        raise ValueError("invalid package entry path")
+                    base = (package_root / Path(entry)).resolve()
+                except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError, AttributeError, ValueError) as exc:
+                    return None, self._diagnostic(
+                        import_decl.span,
+                        f"Could not read entry point for package '{package_name}': {exc}.",
+                    )
+        else:
+            relative = Path(raw_path)
+            if relative.is_absolute() or not raw_path or ".." in relative.parts:
+                return None, self._diagnostic(
+                    import_decl.span,
+                    "Imports must use a relative .rif path without parent-directory segments.",
+                )
+            if relative.suffix and relative.suffix.lower() != ".rif":
+                return None, self._diagnostic(
+                    import_decl.span,
+                    "Module imports must target a .rif source file or a package directory.",
+                )
+            base = (importing_path.parent / relative).resolve()
+
         candidates = (
             [base]
             if base.suffix.lower() == ".rif"
             else [base.with_suffix(".rif"), base / "__init__.rif", base / "mod.rif"]
         )
-        candidate = next((item for item in candidates if item.is_file()), None)
+        candidate = next((item.resolve() for item in candidates if item.is_file()), None)
         if candidate is None:
             return None, self._diagnostic(
                 import_decl.span,
                 f"Imported source module '{import_decl.path}' does not exist (expected a .rif file or package entry point).",
             )
         try:
-            candidate.relative_to(root_directory)
+            candidate.relative_to(allowed_root.resolve())
         except ValueError:
             return None, self._diagnostic(
                 import_decl.span,
-                f"Import '{import_decl.path}' escapes the root project directory.",
+                f"Import '{import_decl.path}' escapes its permitted source root.",
             )
-        return candidate.resolve(), None
+        return candidate, None
 
-    @staticmethod
-    def _internal_name(path: Path, root_directory: Path, name: str) -> str:
-        relative = path.relative_to(root_directory).as_posix()
-        digest = hashlib.sha256(relative.encode("utf-8")).hexdigest()[:12]
+    def _internal_name(self, path: Path, root_directory: Path, name: str) -> str:
+        label = self._module_label(path, root_directory)
+        digest = hashlib.sha256(label.encode("utf-8")).hexdigest()[:12]
         return f"__m_{digest}__{name}"
 
     def _rewrite(
@@ -191,7 +270,7 @@ class ModuleResolver:
             )
 
         root_path = Path(source_name).expanduser().resolve()
-        root_directory = root_path.parent
+        root_directory = self._project_root(root_path.parent)
         modules: dict[Path, tuple[str, Program]] = {root_path: (source, program)}
         edges: dict[Path, list[tuple[ImportDeclaration, Path]]] = {}
         visiting: set[Path] = set()
@@ -336,7 +415,7 @@ class ModuleResolver:
 
         for path in ordered:
             module_source, module_program = modules[path]
-            relative_label = path.relative_to(root_directory).as_posix()
+            relative_label = self._module_label(path, root_directory)
             prefix = f"// module: {relative_label}\n"
             line_offset = composite_lines + prefix.count("\n")
             char_offset = composite_length + len(prefix)

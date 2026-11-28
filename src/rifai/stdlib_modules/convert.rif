@@ -1,0 +1,22 @@
+// Explicit conversion helpers.
+pub fn int_text(value: int) -> string {
+    return to_string(value);
+}
+
+pub fn float_text(value: float) -> string {
+    return to_string(value);
+}
+
+pub fn bool_text(value: bool) -> string {
+    if (value) {
+        return "true";
+    }
+    return "false";
+}
+
+pub fn bool_to_int(value: bool) -> int {
+    if (value) {
+        return 1;
+    }
+    return 0;
+}

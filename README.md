@@ -30,6 +30,7 @@ Rifa'i (.rif) is a custom statically typed programming language with a Python-ho
 - **Phase 24 — Native Compilation Backend (Complete):** Added direct typed-IR to C11 code generation and Clang/GCC compilation as an opt-in standalone executable target, without changing bytecode v7.
 - **Phase 25 — Native Runtime Parity (Complete):** Extended the native runtime with bounded arbitrary-precision integers, reference-backed arrays and structs, unit/payload enums, pattern matching, Unicode-aware substring operations, and opt-in root-confined file I/O. The Python VM and bytecode v7 workflows remain unchanged.
 - **Phase 26 — Native Memory and Runtime Limits (Complete):** Added liveness-aware mark-and-sweep collection for arrays and nominal values, configurable native instruction/frame/string/output/integer/file/allocation budgets, shortest-round-trip float formatting, and platform-specific POSIX/Win32 file I/O implementations.
+- **Phase 27 — Package Manager & Ecosystem (Complete):** Added TOML project manifests, SemVer dependency ranges and transitive resolution, reproducible SHA-256 lockfiles, local/HTTPS registries, package packing/publishing/search/install, package and `@std` imports, and a modular source-based standard library.
 
 ## Quick Start
 
@@ -37,6 +38,9 @@ Rifa'i (.rif) is a custom statically typed programming language with a Python-ho
 python -m venv .venv
 # Activate the environment, then:
 pip install -e ".[dev]"
+
+# Scaffold a new Rifa'i project (see docs/package-manager.md for the full workflow)
+rifai pkg new weather-app
 
 # Compile a Rifa'i program to a portable .rbc file (optimization is on by default)
 python -m rifai compile examples/phase5_optimization.rif
@@ -133,6 +137,15 @@ python -m pytest -v
 | rifai repl | Start the interactive REPL |
 | rifai format file.rif [--write] [--check] [-o output] | Format or validate source formatting |
 | rifai test [path] [-v] | Run Rifa'i language smoke/golden tests |
+| rifai pkg init / new / add / remove / install / update / publish / search / info / verify | Manage project manifests, dependencies, lockfiles, and registries |
+
+## Package Manager and Standard Library
+
+Phase 27 adds the project and package workflow without changing the compiler's existing source syntax. Create a project with `rifai pkg new my-app`; declare package metadata and SemVer dependency ranges in `rifai.toml`; resolve direct and transitive packages with `rifai pkg install`; and commit `rifai.lock` for repeatable builds. Use `rifai pkg install --locked` in CI, `rifai pkg verify` to audit the installed tree, and `rifai pkg update` only when intentionally refreshing compatible versions.
+
+Packages are immutable SemVer releases in a local or HTTPS registry. The package manager verifies archive SHA-256 before extraction and records a tree digest in the lockfile. Package code is imported using `import "@package-name" as alias;`; source modules may also import a package submodule or a standard-library module under `@std`.
+
+The standard library is organized as Rifa'i source: `@std/core`, `@std/math`, `@std/strings`, `@std/collections`, `@std/convert`, and `@std/io`. These modules pass through the ordinary parser, type checker, compiler, and runtime. See [docs/package-manager.md](docs/package-manager.md) for manifest and lockfile formats, CLI examples, registry protocol, security boundaries, and the Python API.
 
 ## Phase 5: Optimization
 

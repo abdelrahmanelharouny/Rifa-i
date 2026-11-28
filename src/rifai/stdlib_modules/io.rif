@@ -1,0 +1,15 @@
+// File helpers. Runtime file-I/O capability and sandbox rules still apply.
+pub fn read_text_or(path: string, fallback: string) -> string {
+    if (file_exists(path)) {
+        return read_text(path);
+    }
+    return fallback;
+}
+
+pub fn write_text_if_missing(path: string, contents: string) -> bool {
+    if (file_exists(path)) {
+        return false;
+    }
+    write_text(path, contents);
+    return true;
+}

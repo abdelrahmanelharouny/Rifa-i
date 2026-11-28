@@ -654,9 +654,15 @@ def build_parser() -> argparse.ArgumentParser:
     new_parser = package_commands.add_parser("new", help="Create a new Rifa'i project directory.")
     new_parser.add_argument("name", type=str, help="New project/package name.")
 
-    add_parser = package_commands.add_parser("add", help="Add and install a registry dependency.")
+    add_parser = package_commands.add_parser("add", help="Add and install a registry or local path dependency.")
     add_parser.add_argument("name", type=str)
-    add_parser.add_argument("version", nargs="?", default="*", help="SemVer range (default: latest compatible).")
+    class _ExplicitVersion(argparse.Action):
+        def __call__(self, parser, namespace, values, option_string=None):
+            setattr(namespace, self.dest, values)
+            setattr(namespace, "version_explicit", True)
+    add_parser.set_defaults(version="*", version_explicit=False, path=None)
+    add_parser.add_argument("version", nargs="?", default="*", action=_ExplicitVersion, help="SemVer range (default: latest compatible).")
+    add_parser.add_argument("--path", type=str, help="Use a local package directory instead of a registry version.")
 
     remove_parser = package_commands.add_parser("remove", help="Remove a direct dependency.")
     remove_parser.add_argument("name", type=str)
@@ -679,6 +685,21 @@ def build_parser() -> argparse.ArgumentParser:
     pack_parser.add_argument("-o", "--output", type=Path, help="Output .tar.gz path.")
 
     package_commands.add_parser("publish", help="Publish an immutable package version to the configured registry.")
+
+    workspace_parser = package_commands.add_parser("workspace", help="Inspect and validate a multi-package workspace.")
+    workspace_commands = workspace_parser.add_subparsers(dest="workspace_action", required=True)
+    workspace_commands.add_parser("list", help="List workspace packages.")
+    workspace_commands.add_parser("graph", help="Print local dependency edges.")
+    workspace_commands.add_parser("check", help="Validate members, paths, and dependency cycles.")
+
+    registry_parser = package_commands.add_parser("registry-serve", help="Run the reference Rifa'i registry server.")
+    registry_parser.add_argument("--root", type=Path, default=Path("./rifai-registry"), help="Filesystem registry root.")
+    registry_parser.add_argument("--host", default="127.0.0.1", help="Bind address (default: 127.0.0.1).")
+    registry_parser.add_argument("--port", type=int, default=8765, help="TCP port (default: 8765).")
+    registry_parser.add_argument("--read-token", help="Optional bearer token required for reads.")
+    registry_parser.add_argument("--publish-token", help="Bearer token required for publishing.")
+    registry_parser.add_argument("--storage-url", help="Optional HTTPS GET/PUT object-storage endpoint.")
+    registry_parser.add_argument("--storage-token", help="Bearer token for the upstream object store.")
     return parser
 
 

@@ -1,0 +1,3 @@
+import "@shared-math" as math;
+
+print(math::double(21));

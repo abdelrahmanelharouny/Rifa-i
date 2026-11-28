@@ -1,0 +1,8 @@
+[package]
+name = "sample-workspace"
+version = "0.1.0"
+entry = "src/main.rif"
+
+[workspace]
+members = ["packages/*"]
+exclude = ["packages/archived"]

@@ -326,3 +326,6 @@ by the repository's Linux and Windows native-runtime CI jobs.
 Native execution can be compared with the reference VM using
 python benchmarks/benchmark_native.py --iterations 100000 --repeat 5.
 Measurements include native process startup and are informational.
+
+
+Phase 28 adds local path dependencies, workspaces, and a stable registry API with a reference server. See docs/package-manager.md and docs/phase28-report.md.

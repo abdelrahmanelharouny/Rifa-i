@@ -93,8 +93,17 @@ class ModuleResolver:
         except ValueError:
             try:
                 return "@std/" + path.relative_to(cls._stdlib_root()).as_posix()
-            except ValueError as exc:
-                raise ValueError(f"Resolved module is outside permitted roots: {path}") from exc
+            except ValueError:
+                for candidate in (path.parent, *path.parent.parents):
+                    manifest_path = candidate / "rifai.toml"
+                    if manifest_path.is_file():
+                        try:
+                            package = tomllib.loads(manifest_path.read_text(encoding="utf-8")).get("package", {})
+                            package_name = package.get("name", candidate.name)
+                            return f"@local/{package_name}/" + path.relative_to(candidate).as_posix()
+                        except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError, ValueError):
+                            continue
+                raise ValueError(f"Resolved module is outside permitted roots: {path}")
 
     def _resolve_path(
         self,
@@ -122,16 +131,46 @@ class ModuleResolver:
                     import_decl.span,
                     f"Invalid package import '{raw_path}'. Expected @package-name or @package-name/module.",
                 )
-            package_root = (root_directory / "rifai_packages" / package_name).resolve()
-            try:
-                package_root.relative_to(root_directory.resolve())
-            except ValueError:
-                return None, self._diagnostic(import_decl.span, "Package import escapes the project directory.")
+            package_root: Path | None = None
+            importer_root = self._project_root(importing_path.parent)
+            dependency_spec: object = None
+            for manifest_root in (importer_root, root_directory):
+                candidate_manifest = manifest_root / "rifai.toml"
+                if not candidate_manifest.is_file():
+                    continue
+                try:
+                    candidate_raw = tomllib.loads(candidate_manifest.read_text(encoding="utf-8"))
+                    candidate_dependencies = candidate_raw.get("dependencies", {})
+                    if isinstance(candidate_dependencies, dict) and package_name in candidate_dependencies:
+                        dependency_spec = candidate_dependencies[package_name]
+                        break
+                except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError):
+                    continue
+            if isinstance(dependency_spec, dict) and set(dependency_spec) == {"path"} and isinstance(dependency_spec.get("path"), str):
+                local_path = Path(dependency_spec["path"])
+                if local_path.is_absolute() or re.match(r"^[A-Za-z]:", dependency_spec["path"]) or "\\" in dependency_spec["path"]:
+                    return None, self._diagnostic(import_decl.span, f"Local dependency '{package_name}' must use a relative path.")
+                package_root = (importer_root / local_path).resolve()
+                if not (package_root / "rifai.toml").is_file():
+                    return None, self._diagnostic(import_decl.span, f"Local dependency '{package_name}' has no rifai.toml manifest.")
+                allowed_root = package_root
+            else:
+                package_root = (root_directory / "rifai_packages" / package_name).resolve()
+                try:
+                    package_root.relative_to(root_directory.resolve())
+                except ValueError:
+                    return None, self._diagnostic(import_decl.span, "Package import escapes the project directory.")
             if not package_root.is_dir():
                 return None, self._diagnostic(
                     import_decl.span,
                     f"Package '{package_name}' is not installed. Run 'rifai pkg install'.",
                 )
+            try:
+                package_metadata = tomllib.loads((package_root / "rifai.toml").read_text(encoding="utf-8"))
+                if package_metadata.get("package", {}).get("name") != package_name:
+                    raise ValueError("package manifest name does not match dependency name")
+            except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError, AttributeError, ValueError) as exc:
+                return None, self._diagnostic(import_decl.span, f"Invalid package manifest for '{package_name}': {exc}.")
             if separator:
                 relative = Path(subpath)
                 if relative.is_absolute() or ".." in relative.parts or not relative.parts:
@@ -151,9 +190,11 @@ class ModuleResolver:
                         or not entry
                         or Path(entry).is_absolute()
                         or ".." in Path(entry.replace("\\", "/")).parts
+                        or re.match(r"^[A-Za-z]:", entry)
                     ):
                         raise ValueError("invalid package entry path")
                     base = (package_root / Path(entry)).resolve()
+                    base.relative_to(package_root)
                 except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError, AttributeError, ValueError) as exc:
                     return None, self._diagnostic(
                         import_decl.span,

@@ -1,0 +1,7 @@
+[package]
+name = "shared-math"
+version = "0.1.0"
+description = "Shared workspace math helpers"
+entry = "src/lib.rif"
+
+[dependencies]

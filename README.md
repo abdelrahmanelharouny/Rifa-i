@@ -71,6 +71,9 @@ rifai run examples/phase18_generics.rif
 # Run the Phase 19 generic nominal types and recursive collections example
 rifai run examples/phase19_generic_types.rif
 
+# Run the Phase 20 aliased module/package example
+rifai run examples/phase20_modules_memory.rif
+
 # Run the complete test suite
 python -m pytest -v
 ```

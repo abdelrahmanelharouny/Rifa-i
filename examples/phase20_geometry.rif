@@ -1,0 +1,9 @@
+pub struct Point { x: int, y: int }
+
+private fn square(value: int) -> int {
+    return value * value;
+}
+
+pub fn distance_squared(point: Point) -> int {
+    return square(point.x) + square(point.y);
+}

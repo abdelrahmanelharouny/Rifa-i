@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Final
 
 from rifai.errors.diagnostics import Diagnostic, DiagnosticPhase
@@ -189,6 +189,13 @@ class Parser:
     def _parse_declaration(self) -> Statement | None:
         saved_index = self._index
         try:
+            if self._check(TokenType.IDENTIFIER) and self._peek().lexeme in {"pub", "public", "private"}:
+                modifier = self._advance()
+                declaration = self._parse_declaration()
+                if declaration is None or not hasattr(declaration, "visibility"):
+                    raise self._error(modifier, "Visibility modifiers apply only to top-level functions, types, and variables.")
+                visibility = "private" if modifier.lexeme == "private" else "public"
+                return replace(declaration, visibility=visibility)
             if self._check(TokenType.IMPORT):
                 return self._parse_import_declaration()
             if self._check(TokenType.STRUCT):
@@ -208,11 +215,16 @@ class Parser:
     def _parse_import_declaration(self) -> ImportDeclaration:
         keyword = self._consume(TokenType.IMPORT, "Expected 'import'.")
         path = self._consume(TokenType.STRING, "Expected a quoted relative module path.")
+        alias = None
+        if self._check(TokenType.IDENTIFIER) and self._peek().lexeme == "as":
+            self._advance()
+            alias = self._consume(TokenType.IDENTIFIER, "Expected a module alias after 'as'.").lexeme
         semi = self._consume(TokenType.SEMICOLON, "Expected ';' after import.")
         return ImportDeclaration(
             path=str(path.literal),
             path_token=path,
             span=SourceSpan.between(keyword, semi),
+            alias=alias,
         )
 
     def _parse_struct_declaration(self) -> StructDeclaration:
@@ -380,6 +392,10 @@ class Parser:
         self._advance()
         name = token.lexeme
         end: Token | SourceSpan = token
+        if token.token_type is TokenType.IDENTIFIER and self._match(TokenType.DOUBLE_COLON) is not None:
+            qualified_part = self._consume(TokenType.IDENTIFIER, "Expected type name after '::'.")
+            name += "::" + qualified_part.lexeme
+            end = qualified_part
         if self._match(TokenType.LESS) is not None:
             arguments: list[TypeAnnotation] = []
             while True:
@@ -787,10 +803,15 @@ class Parser:
                 span=SourceSpan.from_token(token),
             )
         elif (ident := self._match(TokenType.IDENTIFIER)) is not None:
+            qualified_name = ident.lexeme
+            end_token = ident
+            while self._match(TokenType.DOUBLE_COLON) is not None:
+                end_token = self._consume(TokenType.IDENTIFIER, "Expected identifier after '::'.")
+                qualified_name += "::" + end_token.lexeme
             expression = VariableExpression(
-                name=ident.lexeme,
+                name=qualified_name,
                 token=ident,
-                span=SourceSpan.from_token(ident),
+                span=SourceSpan.between(ident, end_token),
             )
         elif (open_paren := self._match(TokenType.LEFT_PAREN)) is not None:
             inner = self._parse_expression()
@@ -930,6 +951,9 @@ class Parser:
             else:
                 enum_token = self._consume(TokenType.IDENTIFIER, "Expected enum pattern or '_'.")
                 enum_name = enum_token.lexeme
+                if self._match(TokenType.DOUBLE_COLON) is not None:
+                    qualified_part = self._consume(TokenType.IDENTIFIER, "Expected enum name after '::'.")
+                    enum_name += "::" + qualified_part.lexeme
                 if self._looks_like_type_application_suffix():
                     type_arguments = self._parse_type_arguments()
                 self._consume(TokenType.DOT, "Expected '.' in enum variant pattern.")

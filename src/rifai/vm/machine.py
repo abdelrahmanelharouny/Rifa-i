@@ -15,6 +15,7 @@ from rifai.bytecode.instructions import Instruction, Opcode
 from rifai.bytecode.module import BytecodeModule
 from rifai.bytecode.verifier import BytecodeVerifier
 from rifai.stdlib import BUILTIN_ARITIES, FILE_IO_FUNCTIONS
+from rifai.vm.heap import ManagedHeap
 from rifai.vm.runtime import (
     ArrayValue,
     StructValue,
@@ -99,6 +100,8 @@ class VirtualMachine:
         allow_file_io: bool = False,
         file_root: str | Path | None = None,
         max_file_bytes: int = 1_048_576,
+        gc_threshold: int = 512,
+        gc_enabled: bool = True,
     ) -> None:
         limits = {
             "max_steps": max_steps,
@@ -127,6 +130,12 @@ class VirtualMachine:
         if allow_file_io and self.file_root is None:
             raise ValueError("file_root is required when file I/O is enabled.")
         self.max_file_bytes = max_file_bytes
+        if type(gc_threshold) is not int or gc_threshold < 1:
+            raise ValueError("gc_threshold must be a positive integer.")
+        if type(gc_enabled) is not bool:
+            raise ValueError("gc_enabled must be a boolean.")
+        self.gc_threshold = gc_threshold
+        self.gc_enabled = gc_enabled
 
     @staticmethod
     def _valid_runtime_type_name(type_name: str) -> bool:
@@ -255,6 +264,17 @@ class VirtualMachine:
             )
         ]
         executed = 0
+        heap = ManagedHeap(threshold=self.gc_threshold, enabled=self.gc_enabled)
+
+        def runtime_roots():
+            yield from globals_.values()
+            yield from stack
+            for active_frame in frames:
+                for local_value in active_frame.locals:
+                    if local_value is not _UNINITIALIZED:
+                        yield local_value
+
+        heap.seed(runtime_roots())
 
         def fault(message: str, instruction: Instruction) -> VMRuntimeError:
             location = instruction.location
@@ -303,6 +323,7 @@ class VirtualMachine:
                     instruction,
                 )
             stack.append(value)
+            heap.track(value, runtime_roots())
 
         while frames:
             frame = frames[-1]
@@ -850,9 +871,11 @@ class VirtualMachine:
 
             frame.ip = next_ip
 
+        heap.collect(runtime_roots())
         return ExecutionResult(
             output=tuple(output),
             globals=globals_,
             instructions_executed=executed,
             final_stack=tuple(stack),
+            heap_statistics=heap.statistics(),
         )

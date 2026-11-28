@@ -78,11 +78,12 @@ class Program(ASTNode):
 
 @dataclass(frozen=True, slots=True)
 class ImportDeclaration(Statement):
-    """A relative source-module import, resolved by the compiler."""
+    """A relative source-module import, optionally bound to a local module alias."""
 
     path: str
     path_token: Token
     span: SourceSpan
+    alias: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -105,6 +106,7 @@ class StructDeclaration(Statement):
     span: SourceSpan
     type_parameters: tuple[Token, ...] = ()
     type_parameter_bounds: tuple[tuple[str, ...], ...] = ()
+    visibility: str = "public"
 
 
 @dataclass(frozen=True, slots=True)
@@ -127,6 +129,7 @@ class EnumDeclaration(Statement):
     span: SourceSpan
     type_parameters: tuple[Token, ...] = ()
     type_parameter_bounds: tuple[tuple[str, ...], ...] = ()
+    visibility: str = "public"
 
 
 @dataclass(frozen=True, slots=True)
@@ -149,6 +152,7 @@ class FunctionDeclaration(Statement):
     span: SourceSpan
     type_parameters: tuple[Token, ...] = ()
     type_parameter_bounds: tuple[tuple[str, ...], ...] = ()
+    visibility: str = "public"
 
 
 @dataclass(frozen=True, slots=True)
@@ -160,6 +164,7 @@ class VariableDeclaration(Statement):
     type_annotation: TypeAnnotation | None
     initializer: Expression
     span: SourceSpan
+    visibility: str = "public"
 
 
 @dataclass(frozen=True, slots=True)
@@ -399,7 +404,7 @@ def _node_label(node: ASTNode) -> str:
     if isinstance(node, Program):
         return "Program"
     if isinstance(node, ImportDeclaration):
-        return f"Import {node.path}"
+        return f"Import {node.path}" + (f" as {node.alias}" if node.alias else "")
     if isinstance(node, StructDeclaration):
         generic = "<" + ", ".join(item.lexeme for item in node.type_parameters) + ">" if node.type_parameters else ""
         return f"StructDeclaration {node.name}{generic}"

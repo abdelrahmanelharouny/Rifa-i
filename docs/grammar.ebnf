@@ -1,5 +1,5 @@
 (* ============================================================================
- * Rifa'i Programming Language — Formal EBNF Grammar (Version 4.0 / Phase 19)
+ * Rifa'i Programming Language — Formal EBNF Grammar (Version 5.0 / Phase 20)
  * ============================================================================
  *
  * Phase 15 adds relative imports, nominal structs/enums, inferred locals, and
@@ -8,6 +8,8 @@
  * Phase 18 adds generic functions and compile-time function specialization.
  * Phase 19 adds generic structs/enums, bounded type parameters, explicit type
  * arguments, recursive arrays, and arrays containing nominal or array values.
+ * Phase 20 adds aliased package imports, qualified names, and visibility
+ * modifiers for module-level declarations.
  *
  * Generic bounds use the built-in capabilities Numeric, Integral, Addable,
  * Comparable, Ordered, Equatable, Display, Printable, ArrayElement, and Copy.
@@ -17,12 +19,17 @@
 program              ::= declaration* EOF ;
 
 declaration          ::= import_decl
+                       | visibility_decl
                        | struct_decl
                        | enum_decl
                        | fn_decl
                        | statement ;
 
-import_decl          ::= "import" STRING ";" ;
+visibility_decl      ::= visibility_modifier
+                         ( struct_decl | enum_decl | fn_decl | var_decl ) ;
+visibility_modifier  ::= "pub" | "public" | "private" ;
+
+import_decl          ::= "import" STRING ( "as" IDENTIFIER )? ";" ;
 
 struct_decl          ::= "struct" IDENTIFIER generic_params? "{"
                          struct_field ( ( "," | ";" ) struct_field )*
@@ -49,7 +56,8 @@ constraint           ::= "Numeric" | "Integral" | "Addable"
 
 type_arguments       ::= "<" type_spec ( "," type_spec )* ">" ;
 type_spec            ::= primitive_type array_suffix*
-                       | IDENTIFIER type_arguments? array_suffix* ;
+                       | qualified_identifier type_arguments? array_suffix* ;
+qualified_identifier ::= IDENTIFIER ( "::" IDENTIFIER )* ;
 array_suffix         ::= "[" "]" ;
 
 param_list           ::= param ( "," param )* ;
@@ -109,7 +117,7 @@ primary              ::= INTEGER
                        | "true"
                        | "false"
                        | match_expr
-                       | IDENTIFIER
+                       | qualified_identifier
                        | "(" expression ")"
                        | array_literal ;
 
@@ -117,7 +125,7 @@ match_expr           ::= "match" "(" expression ")" "{"
                          match_arm ( "," match_arm )* ","? "}" ;
 match_arm            ::= pattern "=>" expression ;
 pattern              ::= "_"
-                       | IDENTIFIER type_arguments? "." IDENTIFIER
+                       | qualified_identifier type_arguments? "." IDENTIFIER
                          ( "(" binding_list? ")" )? ;
 binding_list         ::= IDENTIFIER ( "," IDENTIFIER )* ;
 

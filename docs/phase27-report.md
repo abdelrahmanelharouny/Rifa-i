@@ -1,6 +1,6 @@
 # Phase 27 — Package Manager & Ecosystem
 
-**Status: Complete implementation on the Phase 27 branch, pending CI verification and merge.**
+**Status: Complete; PR #27 CI passed on commit `099db5f`.**
 
 ## Scope delivered
 
@@ -44,4 +44,4 @@ Use `--project DIR` to select a project and `--registry URL_OR_PATH` to override
 
 ## Validation coverage
 
-The Phase 27 tests cover SemVer ordering/ranges, project initialization, local package publishing and installing, transitive resolution, lockfile verification/recovery, archive checksum and path traversal rejection, package imports, source standard-library imports, and CLI argument wiring. The complete CI result and exact test totals are recorded after the workflow run.
+The Phase 27 tests cover SemVer ordering/ranges, project initialization, local package publishing and installing, transitive resolution, lockfile verification/recovery, archive checksum and path traversal rejection, package imports, source standard-library imports, and CLI argument wiring. Validation on the Phase 27 PR: **463 Python tests passed** (6.66s), the Phase 27 CLI/stdlib example passed with the expected seven output lines, and **15 Windows native runtime tests passed** (1.72s). All existing phase smoke checks and the native benchmark smoke step also passed. See [PR #27](https://github.com/abdelrahmanelharouny/Rifa-i/pull/27) and [CI run #505](https://github.com/abdelrahmanelharouny/Rifa-i/actions/runs/46192671698).

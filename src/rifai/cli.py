@@ -664,8 +664,7 @@ def build_parser() -> argparse.ArgumentParser:
     install_parser = package_commands.add_parser("install", help="Install dependencies from rifai.lock when possible.")
     install_parser.add_argument("--locked", action="store_true", help="Require an existing, unchanged lockfile.")
 
-    update_parser = package_commands.add_parser("update", help="Resolve the newest versions satisfying manifest ranges.")
-    update_parser.add_argument("name", nargs="?", help="Optional direct dependency name to update.")
+    package_commands.add_parser("update", help="Refresh every dependency to the newest versions satisfying manifest ranges.")
 
     package_commands.add_parser("list", help="List direct and transitive locked dependencies.")
     package_commands.add_parser("verify", help="Verify installed package files against the lockfile.")

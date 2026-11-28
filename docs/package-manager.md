@@ -50,7 +50,7 @@ The package commands operate on the nearest project manifest, or on the path sup
 | `rifai pkg remove NAME` | Remove a direct dependency and re-resolve |
 | `rifai pkg install` | Install the current lock, or resolve when no matching lock exists |
 | `rifai pkg install --locked` | Require the existing manifest-matched lockfile; never update versions |
-| `rifai pkg update [NAME]` | Re-resolve compatible dependency versions |
+| `rifai pkg update` | Re-resolve compatible dependency versions |
 | `rifai pkg list` | List direct and transitive locked packages |
 | `rifai pkg verify` | Verify installed package identity and content hashes |
 | `rifai pkg search QUERY` | Search the configured registry catalog |

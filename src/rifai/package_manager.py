@@ -926,7 +926,7 @@ class PackageManager:
     def add(self, name: str, version: str) -> list[dict[str, Any]]:
         name = validate_package_name(name)
         if name in self.manifest.dependencies:
-            raise PackageError(f"Dependency {name!r} already exists; use 'rifai pkg update {name}'.")
+            raise PackageError(f"Dependency {name!r} already exists; use 'rifai pkg update' to refresh compatible versions.")
         SemanticVersion.parse(version) if _VERSION.fullmatch(version) else None
         dependencies = dict(self.manifest.dependencies)
         dependencies[name] = version
@@ -955,11 +955,8 @@ class PackageManager:
             self.manifest = load_manifest(self.root)
             raise
 
-    def update(self, name: str | None = None) -> list[dict[str, Any]]:
-        if name is not None:
-            validate_package_name(name)
-            if name not in self.manifest.dependencies:
-                raise PackageError(f"Dependency {name!r} is not a direct dependency.")
+    def update(self) -> list[dict[str, Any]]:
+        """Re-resolve every declared range and intentionally refresh the lockfile."""
         return self.install(force_update=True)
 
     def verify(self) -> list[dict[str, Any]]:

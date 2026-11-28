@@ -838,6 +838,17 @@ class NativeCompiler:
                 f"Function '{function.name}' has invalid or missing entry blocks."
             )
 
+        # Reject unsupported operations before examining their output types.
+        # VM-only values such as arrays and nominal objects must produce a
+        # precise unsupported-opcode diagnostic, not a generic scalar-type error.
+        for block in function.blocks:
+            for operation in block.operations:
+                if operation.opcode not in _SUPPORTED_OPCODES:
+                    raise NativeBackendUnsupported(
+                        f"Native C11 backend does not yet support opcode "
+                        f"'{operation.opcode.value}' in '{function.name}'."
+                    )
+
         # Collect every SSA definition first. Values may be defined in a block
         # that is encountered after a dominated use in the stored block order.
         for block in function.blocks:

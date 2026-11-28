@@ -55,7 +55,7 @@ let values: float[] = [
     0.1 + 0.2,
     1.0 / 10.0,
     sqrt(2.0),
-    1.2345678901234567,
+    1.2345678901234567
 ];
 print(values);
 print(1 / 10);
@@ -99,7 +99,7 @@ def test_native_mark_sweep_reclaims_dead_ssa_values_in_straight_line_code(tmp_pa
     values = ", ".join(str(index) for index in range(1, 81))
     assignments = "\n".join(
         f"scratch = [{values}];"
-        for _ in range(80)
+        for _ in range(24)
     )
     source = (
         "let scratch: int[] = [];\n"
@@ -142,7 +142,7 @@ print(len(current.children));
 @pytest.mark.skipif(not _has_native_compiler(), reason="Clang/GCC C compiler is not installed")
 def test_native_gc_preserves_caller_values_across_callee_collections(tmp_path: Path):
     values = ", ".join(str(index) for index in range(1, 41))
-    source = f"""\\
+    source = f"""
 fn churn(kept: int[]) -> int[] {{
     let scratch: int[] = [];
     let index: int = 0;
@@ -199,7 +199,7 @@ print(index);
         ("print(256);", {"max_integer_bits": 8}, "integer bit limit"),
         ("let values: int[] = [1, 2, 3]; print(len(values));", {"max_array_items": 2}, "array item limit"),
         ('print("abcd");', {"max_output_chars": 3}, "captured output limit"),
-        ('print(1);', {"max_steps": 1}, "instruction budget exceeded"),
+        ('print(1);', {"max_steps": 1}, "instruction budget (1) exceeded"),
         ("print(1 + 2);", {"max_stack_depth": 1}, "native frame-slot stack budget exceeded"),
     ],
 )

@@ -1,0 +1,31 @@
+struct Point {
+    x: int,
+    y: int,
+}
+
+enum Result {
+    Success(Point),
+    Error(string),
+}
+
+fn describe(result: Result) -> string {
+    return match (result) {
+        Result.Success(point) => "point=" + to_string(point.x + point.y),
+        Result.Error(message) => "error=" + message,
+    };
+}
+
+let huge: int = 1234567890123456789012345678901234567890;
+print(huge + 10);
+
+let values: int[] = [3, 4];
+let alias: int[] = values;
+alias[0] = 12;
+push(values, 6);
+print(values[0]);
+print(pop(alias));
+
+let point = Point(7, 9);
+let result = Result.Success(point);
+print(describe(result));
+print(to_string(result));

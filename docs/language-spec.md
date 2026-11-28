@@ -258,25 +258,30 @@ Ordinary binary operands are evaluated eagerly from left to right. Logical and/o
 
 ## 10. Native compilation target
 
-The optional `rifai native` command compiles the verified scalar subset of the
-typed IR to C11 and invokes Clang/GCC to produce a standalone native executable.
-It is an explicit target; `rifai compile` and `rifai run` continue to use the
-versioned bytecode and Python-hosted VM.
+The optional `rifai native` command compiles verified typed IR to C11 and
+produces a standalone executable. It supports primitive values, arbitrary
+precision integers, typed and nested arrays, structs, unit and payload enums,
+enum matching, user functions, control flow, strings, and the supported
+standard-library functions. See `docs/native-backend.md` for the full
+feature list, API, limits, and runtime details.
 
-The native target currently supports `int`, `float`, `bool`, and `string`
-values; scalar local/global variables; user functions and recursion; control
-flow; scalar arithmetic and comparisons; printing; and the supported
-scalar/string built-ins documented in `docs/native-backend.md`.
+Native `int` uses dynamically sized base-2^32 limbs with a one-million-bit
+limit, matching the default VM integer limit. Integer modulo follows the sign
+rules of Python. Native `float` is C `double` and may render its final
+decimal digits differently from Python. Native strings use UTF-8 and support
+Unicode-aware character length and substring operations, but do not support
+embedded NUL bytes.
 
-Native `int` values use signed 64-bit representation and trap on overflow.
-Modulo follows Rifa'i/Python sign semantics rather than C remainder semantics.
-This is a target restriction: the reference VM uses Python arbitrary-precision
-integers. Native floats are C `double`; float formatting can differ from
-Python's decimal representation in the final digits. Native strings are UTF-8
-C strings and the supported search/concatenation operations are byte-oriented.
-The backend applies a 1024-call-frame limit, a 16 MiB individual string limit,
-and a 64 MiB cumulative allocation limit for generated strings.
+Arrays and structs are reference values and preserve aliasing. Enums are
+immutable values; enum matching lowers to native branches and typed payload
+reads. The native runtime has a 256 MiB cumulative allocation cap, a 16 MiB
+individual string cap, a one-million-item array cap, and a 1024-call-frame
+limit. Unlike the Python VM, allocations are retained until process exit and
+there is no configurable instruction, stack, or output budget.
 
-Arrays, structs, enums, pattern matching, file I/O, collection built-ins, and
-string substring indexing remain VM-only. Native compilation rejects these
-constructs explicitly; it never silently falls back to the VM.
+Native file I/O is disabled by default. The CLI's `--allow-file-io` flag
+explicitly grants access within the source file's directory. Relative paths,
+root confinement, symlink escape checks, UTF-8 text validation, atomic writes,
+and a 1 MiB file limit are enforced. The native file-I/O implementation uses
+POSIX APIs. These restrictions do not change bytecode v7 or the default
+`rifai compile` / `rifai run` VM workflows.

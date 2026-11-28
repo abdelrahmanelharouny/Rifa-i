@@ -27,7 +27,8 @@ Rifa'i (.rif) is a custom statically typed programming language with a Python-ho
 - **Phase 21 — Developer Toolchain (Complete):** Interactive REPL, source formatter, LSP formatting/quick fixes/semantic rename, safe debugger watch expressions, and a golden-output language test runner.
 - **Phase 22 — Compiler Performance Engineering (Complete):** Reduced VM scalar-push overhead by skipping managed-heap tracking for primitive values; added reproducible compiler/VM benchmarks for scalar loops, function calls, array growth, struct access, instruction throughput, and managed-heap modes.
 - **Phase 23 — Runtime Execution Architecture (Complete):** Added private runtime superinstructions for hot integer-local updates and compare/branch sequences, reduced user-function frame allocation/copying, preserved debugger instruction visibility and exact logical instruction accounting, and benchmarked optimized versus canonical dispatch without changing bytecode v7.
-- **Phase 24 — Native Compilation Backend (Complete):** Added direct typed-IR to C11 code generation and Clang/GCC compilation for scalar programs, globals, functions, recursion, control flow, and supported scalar built-ins; added explicit diagnostics for VM-only features, native overflow traps, executable output, and optional emitted C source without changing bytecode v7.
+- **Phase 24 — Native Compilation Backend (Complete):** Added direct typed-IR to C11 code generation and Clang/GCC compilation as an opt-in standalone executable target, without changing bytecode v7.
+- **Phase 25 — Native Runtime Parity (Complete):** Extended the native runtime with bounded arbitrary-precision integers, reference-backed arrays and structs, unit/payload enums, pattern matching, Unicode-aware substring operations, and opt-in root-confined file I/O. The Python VM and bytecode v7 workflows remain unchanged.
 
 ## Quick Start
 
@@ -41,6 +42,9 @@ python -m rifai compile examples/phase5_optimization.rif
 
 # Build a standalone native executable (requires Clang or GCC)
 rifai native examples/phase24_native_backend.rif -o phase24-native --emit-c phase24-native.c
+
+# Enable sandboxed text-file functions explicitly (source-directory root)
+rifai native examples/file-io.rif --allow-file-io -o file-io
 
 # Run the native executable directly
 ./phase24-native
@@ -116,7 +120,7 @@ python -m pytest -v
 | rifai ast file.rif | Print the AST |
 | rifai check file.rif | Run semantic validation |
 | rifai compile file.rif [-o out.rbc] [--no-optimize] | Compile source into bytecode |
-| rifai native file.rif [-o executable] [--compiler CC] [-O 0..3] [--emit-c source.c] | Compile supported scalar IR into a standalone C11 native executable |
+| rifai native file.rif [-o executable] [--compiler CC] [-O 0..3] [--emit-c source.c] [--allow-file-io] | Compile supported language IR into a standalone C11 native executable |
 | rifai run file.rif [--no-optimize] | Compile and execute source |
 | rifai run file.rbc | Execute an existing bytecode module |
 | rifai disasm file.rbc | Verify and disassemble bytecode |
@@ -291,14 +295,20 @@ The LSP supports whole-document formatting, a parser quick fix for missing semic
 
 ## Native C11 Backend
 
-The native target is selected explicitly with `rifai native`; the existing
-`compile` and `run` commands continue to use the verified bytecode/VM path.
-The backend emits C11 from verified typed IR and invokes Clang, GCC, or a
-compatible `cc` command without using a shell. See
-[`docs/native-backend.md`](docs/native-backend.md) for the supported language
-subset, integer/float behavior, resource limits, and VM-only features.
+The native target compiles verified typed IR directly to C11 and produces a
+standalone executable. It supports arbitrary-precision integers, typed and
+nested arrays, structs, unit and payload enums, enum pattern matching,
+functions, control flow, Unicode-aware string slicing, and the language's
+supported standard-library operations. It never falls back to the Python VM.
+See [`docs/native-backend.md`](docs/native-backend.md) for implementation
+details, API usage, compatibility notes, and resource limits.
 
+File I/O is disabled by default. Use `rifai native program.rif
+--allow-file-io` to grant the native program access only within its source
+directory. The generated runtime currently uses process-lifetime allocations
+with a 256 MiB cap, a one-million-item array limit, a 16 MiB string limit, and
+a 1024-frame call-depth limit.
 
-Native execution can also be compared with the reference VM using
+Native execution can be compared with the reference VM using
 `python benchmarks/benchmark_native.py --iterations 100000 --repeat 5`.
-The measurements include native process startup and are informational.
+Measurements include native process startup and are informational.

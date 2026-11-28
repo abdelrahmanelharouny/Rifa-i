@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 from rifai import Compiler
-from rifai.native import NativeBackendError, NativeBackendUnsupported, NativeCompiler
+from rifai.native import NativeBackendError, NativeCompiler
 
 
 def _native_compiler_available() -> bool:
@@ -94,7 +94,7 @@ def test_native_backend_supports_recursion_short_circuit_and_strings(tmp_path: P
 
 
 @pytest.mark.skipif(not _native_compiler_available(), reason="Clang/GCC C compiler is not installed")
-def test_native_backend_emits_c_source_and_traps_signed_integer_overflow(tmp_path: Path):
+def test_native_backend_emits_c_source_and_supports_big_integers(tmp_path: Path):
     source = (
         "let maximum: int = 9223372036854775807;\n"
         "print(maximum + 1);\n"
@@ -119,18 +119,28 @@ def test_native_backend_emits_c_source_and_traps_signed_integer_overflow(tmp_pat
         text=True,
         encoding="utf-8",
     )
-    assert result.returncode == 70
-    assert "integer addition overflowed signed 64-bit range" in result.stderr
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.splitlines() == ["9223372036854775808"]
 
 
-def test_native_backend_rejects_vm_only_array_operations():
-    compiled = Compiler().compile(
-        "let values: int[] = [1, 2, 3];\n"
-        "print(len(values));\n"
+@pytest.mark.skipif(not _native_compiler_available(), reason="Clang/GCC C compiler is not installed")
+def test_native_backend_compiles_array_operations(tmp_path: Path):
+    source = """
+let values: int[] = [1, 2, 3];
+let alias: int[] = values;
+alias[1] = 9;
+push(values, 4);
+print(pop(alias));
+print(len(values));
+print(values[1]);
+"""
+    executable = tmp_path / "native-array"
+    _build(source, executable)
+    result = subprocess.run(
+        [str(executable)], check=False, capture_output=True, text=True, encoding="utf-8"
     )
-    assert compiled.is_success and compiled.ir_module is not None
-    with pytest.raises(NativeBackendUnsupported, match="ARRAY_NEW_INT|LENGTH"):
-        NativeCompiler().emit_c(compiled.ir_module)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.splitlines() == ["4", "3", "9"]
 
 
 def test_native_backend_reports_missing_compiler():

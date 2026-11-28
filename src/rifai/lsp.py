@@ -9,7 +9,8 @@ from dataclasses import dataclass, fields
 from typing import Any, BinaryIO
 
 from rifai import __version__
-from rifai.frontend.ast_nodes import ASTNode, AssignmentStatement, FunctionCallExpression, FunctionDeclaration, Parameter, VariableDeclaration, VariableExpression
+from rifai.formatter import FormatError, format_source
+from rifai.frontend.ast_nodes import ASTNode, AssignmentStatement, EnumDeclaration, FunctionCallExpression, FunctionDeclaration, Parameter, StructDeclaration, VariableDeclaration, VariableExpression
 from rifai.frontend.lexer import LexResult, Lexer
 from rifai.frontend.parser import Parser
 from rifai.frontend.semantic import SemanticAnalyzer
@@ -20,7 +21,7 @@ from rifai.frontend.tokens import Token, TokenType
 MAX_MESSAGE_BYTES = 16 *  1024 * 1024
 MAX_HEADER_BYTES = 8192
 KEYWORDS = ("fn", "let", "return", "if", "else", "while", "for", "break", "continue", "match", "print", "import", "struct", "enum", "true", "false", "and", "or", "not", "len", "push", "pop")
-TYPES = ("int", "float", "bool", "string", "int[]", "float[]", "bool[]", "string[]", "void")
+TYPES = ("int", "float", "bool", "string", "int[]", "float[]", "bool[]", "string[]", "int[][]", "float[][]", "bool[][]", "string[][]", "void")
 
 
 class ProtocolError(Exception):
@@ -274,6 +275,9 @@ class LanguageServer:
                 "completionProvider": {"resolveProvider": False, "triggerCharacters": list("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_")},
                 "hoverProvider": True, "definitionProvider": True, "referencesProvider": True,
                 "documentSymbolProvider": True,
+                "codeActionProvider": {"codeActionKinds": ["quickfix"], "resolveProvider": False},
+                "renameProvider": {"prepareProvider": True},
+                "documentFormattingProvider": True,
                 "signatureHelpProvider": {"triggerCharacters": ["(", ","], "retriggerCharacters": [","]},
             }, "serverInfo": {"name": "Rifa'i Language Server", "version": __version__}}
         if method == "shutdown":
@@ -289,6 +293,14 @@ class LanguageServer:
             return self._references(self._document(params), params)
         if method == "textDocument/documentSymbol":
             return self._document_symbols(self._document(params))
+        if method == "textDocument/codeAction":
+            return self._code_actions(self._document(params), params)
+        if method == "textDocument/prepareRename":
+            return self._prepare_rename(self._document(params), params)
+        if method == "textDocument/rename":
+            return self._rename(self._document(params), params)
+        if method == "textDocument/formatting":
+            return self._formatting(self._document(params))
         if method == "textDocument/signatureHelp":
             return self._signature_help(self._document(params), params)
         raise RpcError(-32601, f"Method not found: {method}")
@@ -326,6 +338,22 @@ class LanguageServer:
             else:
                 items.append({"label": name, "kind": 6, "detail": _symbol_detail(symbol),
                               "insertText": name, "sortText": "0" + name})
+        if analysis.program is not None:
+            for declaration in analysis.program.declarations:
+                if isinstance(declaration, StructDeclaration):
+                    label = declaration.name
+                    if declaration.type_parameters:
+                        label += "<" + ", ".join(item.lexeme for item in declaration.type_parameters) + ">"
+                    items.append({"label": label, "filterText": declaration.name, "kind": 7,
+                                  "detail": "struct type", "insertText": declaration.name,
+                                  "sortText": "0" + declaration.name})
+                elif isinstance(declaration, EnumDeclaration):
+                    label = declaration.name
+                    if declaration.type_parameters:
+                        label += "<" + ", ".join(item.lexeme for item in declaration.type_parameters) + ">"
+                    items.append({"label": label, "filterText": declaration.name, "kind": 13,
+                                  "detail": "enum type", "insertText": declaration.name,
+                                  "sortText": "0" + declaration.name})
         if prefix:
             items = [item for item in items if item.get("filterText", item["label"]).startswith(prefix)]
         return {"isIncomplete": False, "items": items}
@@ -370,6 +398,56 @@ class LanguageServer:
                 for item in _occurrences(doc.analysis)
                 if item.symbol is occurrence.symbol and (include_decl or not item.declaration)]
 
+
+    def _prepare_rename(self, doc: Document, params: dict[str, Any]) -> dict[str, Any] | None:
+        occurrence = self._occurrence_at(doc, params)
+        if occurrence is None:
+            return None
+        return {"range": _token_range(doc.source, occurrence.token), "placeholder": occurrence.token.lexeme}
+
+    def _rename(self, doc: Document, params: dict[str, Any]) -> dict[str, Any]:
+        new_name = params.get("newName")
+        reserved = set(KEYWORDS) | set(TYPES) | {"as", "pub", "public", "private"}
+        if (not isinstance(new_name, str) or not new_name.isascii() or
+                not new_name.isidentifier() or new_name in reserved):
+            raise RpcError(-32602, "The new name must be a non-keyword Rifa'i identifier.")
+        occurrence = self._occurrence_at(doc, params)
+        if occurrence is None:
+            raise RpcError(-32602, "The selected position is not a renameable symbol.")
+        matches = [item for item in _occurrences(doc.analysis) if item.symbol is occurrence.symbol]
+        edits = [{"range": _token_range(doc.source, item.token), "newText": new_name} for item in matches]
+        candidate = doc.source
+        for item in sorted(matches, key=lambda value: value.token.start_offset, reverse=True):
+            candidate = candidate[:item.token.start_offset] + new_name + candidate[item.token.end_offset:]
+        validated = _analyze(candidate)
+        if validated.program is None or validated.semantic is None or validated.diagnostics:
+            raise RpcError(-32602, "Rename would make the document invalid or introduce a name collision.")
+        return {"changes": {doc.uri: edits}}
+
+    def _code_actions(self, doc: Document, params: dict[str, Any]) -> list[dict[str, Any]]:
+        context = params.get("context") or {}
+        actions: list[dict[str, Any]] = []
+        for diagnostic in context.get("diagnostics") or []:
+            if not isinstance(diagnostic, dict) or "Expected ';'" not in diagnostic.get("message", ""):
+                continue
+            start = (diagnostic.get("range") or {}).get("start")
+            if not isinstance(start, dict):
+                continue
+            edit = {"range": {"start": start, "end": start}, "newText": ";"}
+            actions.append({
+                "title": "Insert missing semicolon", "kind": "quickfix", "isPreferred": True,
+                "diagnostics": [diagnostic], "edit": {"changes": {doc.uri: [edit]}},
+            })
+        return actions
+
+    def _formatting(self, doc: Document) -> list[dict[str, Any]]:
+        try:
+            formatted = format_source(doc.source)
+        except FormatError:
+            return []
+        if formatted == doc.source:
+            return []
+        return [{"range": _range(doc.source, 0, len(doc.source)), "newText": formatted}]
     def _document_symbols(self, doc: Document) -> list[dict[str, Any]]:
         analysis = doc.analysis
         if analysis.program is None or analysis.semantic is None:

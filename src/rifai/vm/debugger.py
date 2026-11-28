@@ -8,6 +8,7 @@ from rifai.bytecode.instructions import Instruction
 from rifai.bytecode.module import BytecodeModule
 from rifai.vm.machine import InstructionSnapshot, VirtualMachine
 from rifai.vm.runtime import ExecutionResult, format_value
+from rifai.vm.inspection import InspectionError, resolve_inspection
 
 
 @dataclass(frozen=True, slots=True)
@@ -77,6 +78,7 @@ class InteractiveDebugger:
         self.source_name = source_name
         self.debug_symbols = debug_symbols or {}
         self.breakpoints = set(breakpoints)
+        self.watches: list[str] = []
         if any(type(line) is not int or line < 1 for line in self.breakpoints):
             raise ValueError("Breakpoint lines must be positive integers.")
         if type(list_context) is not int or list_context < 0:
@@ -167,6 +169,7 @@ class InteractiveDebugger:
         marker = f"{self.source_name}:{line}" if line is not None else self.source_name
         self.output_fn(f"\nPaused ({reason}) — {marker}")
         self.output_fn(_instruction_label(snapshot))
+        self._show_watches(snapshot)
         self.output_fn(
             f"Call depth: {len(snapshot.frames)} | "
             f"Executed: {snapshot.instructions_executed} instruction(s)"
@@ -222,6 +225,15 @@ class InteractiveDebugger:
             if command in {"breakpoints", "bl"}:
                 self._show_breakpoints()
                 continue
+            if command == "watch":
+                self._add_watch(arguments, snapshot)
+                continue
+            if command in {"watches", "watch-list"}:
+                self._show_watches(snapshot)
+                continue
+            if command in {"unwatch", "remove-watch"}:
+                self._remove_watch(arguments)
+                continue
             if command in {"locals", "l"}:
                 self._show_locals(snapshot)
                 continue
@@ -244,6 +256,44 @@ class InteractiveDebugger:
                 self._show_help()
                 continue
             self.output_fn(f"Unknown command: {command!r}. Type 'help' for commands.")
+
+
+    def _add_watch(self, arguments: list[str], snapshot: InstructionSnapshot) -> None:
+        if len(arguments) != 1:
+            self.output_fn("Usage: watch <name|field.path|array[index]>")
+            return
+        expression = arguments[0]
+        try:
+            value, type_name = resolve_inspection(expression, snapshot.frames[-1].locals, dict(snapshot.globals))
+        except InspectionError as exc:
+            self.output_fn(str(exc))
+            return
+        if expression not in self.watches:
+            self.watches.append(expression)
+        self.output_fn(f"Watching {expression}: {format_value(value)} ({type_name})")
+
+    def _remove_watch(self, arguments: list[str]) -> None:
+        if len(arguments) != 1:
+            self.output_fn("Usage: unwatch <expression>")
+            return
+        expression = arguments[0]
+        if expression in self.watches:
+            self.watches.remove(expression)
+            self.output_fn(f"Stopped watching {expression}.")
+        else:
+            self.output_fn(f"No watch exists for {expression}.")
+
+    def _show_watches(self, snapshot: InstructionSnapshot) -> None:
+        if not self.watches:
+            return
+        self.output_fn("Watches:")
+        for expression in self.watches:
+            try:
+                value, type_name = resolve_inspection(expression, snapshot.frames[-1].locals, dict(snapshot.globals))
+                rendered = f"{format_value(value)} ({type_name})"
+            except InspectionError as exc:
+                rendered = f"<unavailable: {exc}>"
+            self.output_fn(f"  {expression} = {rendered}")
 
     def _add_breakpoint(self, arguments: list[str]) -> None:
         if len(arguments) != 1 or not arguments[0].isdigit() or int(arguments[0]) < 1:
@@ -332,8 +382,9 @@ class InteractiveDebugger:
 
     def _show_help(self) -> None:
         self.output_fn("Execution: continue (c), step (s), next (n), out/finish, stepi, quit (q)")
-        self.output_fn("Inspection: locals, stack, globals, backtrace (bt), list, where")
+        self.output_fn("Inspection: locals, stack, globals, backtrace (bt), list, where, watch")
         self.output_fn("Breakpoints: break <line>, delete <line>, breakpoints")
+        self.output_fn("Watches: watch <path>, unwatch <path>, watches")
 
     def run(self) -> DebuggerResult:
         """Run the program under interactive control and return its outcome."""

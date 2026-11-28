@@ -144,6 +144,19 @@ jobs:
           python -c "from pathlib import Path; actual=Path('/tmp/rifai-phase20.txt').read_text(encoding='utf-8').strip(); print('Phase 20 output:', repr(actual)); assert actual == '25'"
           python -c "from rifai import Compiler, VirtualMachine; r=Compiler().compile('let items: int[] = [1, 2, 3]; print(len(items));'); assert r.is_success, r.diagnostics; x=VirtualMachine(gc_threshold=1).execute(r.module); print('Heap statistics:', x.heap_statistics); assert x.heap_statistics is not None and x.heap_statistics.allocations >= 1 and x.heap_statistics.collections >= 1"
 
+      - name: Validate Phase 21 developer toolchain
+        run: |
+          rifai check examples/phase21_toolchain.rif
+          rifai run examples/phase21_toolchain.rif > /tmp/rifai-phase21-example.txt
+          python -c "from pathlib import Path; actual=Path('/tmp/rifai-phase21-example.txt').read_text(encoding='utf-8').strip().splitlines(); assert actual == ['16', '3']"
+          rifai format examples/phase21_toolchain.rif --output /tmp/rifai-phase21-formatted.rif
+          rifai format /tmp/rifai-phase21-formatted.rif --check
+          rifai test tests/language --verbose
+          printf '%s\n' 'let total: int = 2;' 'print(total * 3);' ':quit' | rifai repl > /tmp/rifai-repl.txt
+          python -c "from pathlib import Path; assert '6' in Path('/tmp/rifai-repl.txt').read_text(encoding='utf-8')"
+          rifai-repl --help
+          rifai-fmt --help
+          rifai-test --help
       - name: Verify interactive debugger smoke test
         run: |
           printf '%s\n' continue continue | rifai debug examples/phase7_debugger.rif --breakpoint 4 > /tmp/rifai-debug.txt

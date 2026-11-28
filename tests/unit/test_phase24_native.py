@@ -125,7 +125,7 @@ def test_native_backend_emits_c_source_and_supports_big_integers(tmp_path: Path)
 
 @pytest.mark.skipif(not _native_compiler_available(), reason="Clang/GCC C compiler is not installed")
 def test_native_backend_compiles_array_operations(tmp_path: Path):
-    source = """\\
+    source = """
 let values: int[] = [1, 2, 3];
 let alias: int[] = values;
 alias[1] = 9;

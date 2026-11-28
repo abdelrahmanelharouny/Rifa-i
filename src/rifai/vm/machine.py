@@ -323,7 +323,11 @@ class VirtualMachine:
                     instruction,
                 )
             stack.append(value)
-            heap.track(value, runtime_roots())
+            # Primitive values do not belong to the managed object heap.
+            # Avoid a Python method call (and root-generator allocation) for
+            # the overwhelmingly common scalar push path.
+            if isinstance(value, (ArrayValue, StructValue)):
+                heap.track(value, runtime_roots() if self.gc_enabled else ())
 
         while frames:
             frame = frames[-1]

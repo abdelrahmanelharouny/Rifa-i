@@ -8,13 +8,11 @@ from rifai.vm.runtime import ArrayValue, EnumValue, HeapStatistics, RuntimeValue
 
 
 class ManagedHeap:
-    """Track VM compound objects and release unreachable heap roots at safe points.
+    """Track VM compound objects once by identity and collect unreachable roots.
 
-    Rifa'i's reference implementation is hosted by Python. This manager provides
-    VM-level reachability, allocation accounting, and bounded collection points;
-    physical object storage and cycle reclamation are delegated to the host
-    runtime's garbage collector. The same root/edge contract is intended for a
-    future native backend.
+    Rifa'i's reference implementation is hosted in Python. The tracker provides
+    VM-level reachability and unique compound-allocation accounting; the Python
+    runtime remains responsible for physical storage and cycle reclamation.
     """
 
     def __init__(self, *, threshold: int = 512, enabled: bool = True) -> None:
@@ -57,7 +55,7 @@ class ManagedHeap:
         return marked
 
     def seed(self, roots: Iterable[RuntimeValue]) -> None:
-        """Register pre-existing host values supplied as VM roots."""
+        """Register pre-existing host values without counting them as VM allocations."""
         pending = list(roots)
         seen: set[int] = set()
         while pending:
@@ -74,10 +72,18 @@ class ManagedHeap:
         self._peak = max(self._peak, len(self._objects))
 
     def track(self, value: RuntimeValue, roots: Iterable[RuntimeValue]) -> None:
-        """Record a newly allocated compound object and collect at a safe point."""
+        """Track one compound identity once and collect when the threshold is reached.
+
+        Re-pushing or loading an existing array/struct only moves a reference; it
+        does not create a new allocation and therefore must not increment the
+        allocation counter or retrigger threshold collection.
+        """
         if not isinstance(value, (ArrayValue, StructValue)):
             return
-        self._objects[id(value)] = value
+        identity = id(value)
+        if identity in self._objects:
+            return
+        self._objects[identity] = value
         self._allocations += 1
         self._peak = max(self._peak, len(self._objects))
         if self.enabled and len(self._objects) >= self.threshold:
@@ -100,7 +106,7 @@ class ManagedHeap:
         return reclaimed
 
     def statistics(self) -> HeapStatistics:
-        """Return an immutable snapshot of this execution's heap counters."""
+        """Return an immutable snapshot of unique allocation and collection counters."""
         return HeapStatistics(
             allocations=self._allocations,
             collections=self._collections,

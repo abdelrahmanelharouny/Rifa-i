@@ -25,6 +25,7 @@ Rifa'i (.rif) is a custom statically typed programming language implemented in P
 - **Phase 19 — Full Generic Types & Recursive Collections (Complete):** Generic structs and enums, explicit and inferred type arguments, built-in type capability bounds, recursive nested arrays, arrays of nominal values, generic nominal arrays, recursive type substitution, and bytecode v7 typed-array construction with v1–v6 compatibility.
 - **Phase 20 — Advanced Module System & Managed Runtime (Complete):** Aliased and namespaced imports, visibility, module scopes and package resolution; explicit reference semantics, VM heap reachability tracking, and runtime memory statistics.
 - **Phase 21 — Developer Toolchain (Complete):** Interactive REPL, source formatter, LSP formatting/quick fixes/semantic rename, safe debugger watch expressions, and a golden-output language test runner.
+- **Phase 22 — Compiler Performance Engineering (Complete):** Reduced VM scalar-push overhead by skipping managed-heap tracking for primitive values; added reproducible compiler/VM benchmarks for scalar loops, function calls, array growth, struct access, instruction throughput, and managed-heap modes.
 
 ## Quick Start
 
@@ -84,6 +85,12 @@ rifai format examples/phase21_toolchain.rif --write
 
 # Run language-level golden tests
 rifai test tests/language --verbose
+
+# Run the multi-workload performance suite
+python benchmarks/benchmark_pipeline.py --iterations 5000 --repeat 5
+
+# Save machine-readable benchmark results
+python benchmarks/benchmark_pipeline.py --json benchmark-results.json
 
 # Run the complete test suite
 python -m pytest -v

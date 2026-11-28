@@ -1,0 +1,13 @@
+import "@std/core" as core;
+import "@std/math" as math;
+import "@std/strings" as strings;
+import "@std/collections" as collections;
+
+let values: int[] = [3, 6, 9, 12];
+print(math::square_int(6));
+print(math::gcd(54, 24));
+print(math::mean_int(values));
+print(collections::contains_int(values, 9));
+print(collections::max_int(values));
+print(strings::repeat("ri", 2));
+print(core::identity(42));

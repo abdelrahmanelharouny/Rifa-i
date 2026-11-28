@@ -1,0 +1,60 @@
+// Numeric helpers built from Rifa'i intrinsics.
+pub fn square_int(value: int) -> int {
+    return value * value;
+}
+
+pub fn cube_int(value: int) -> int {
+    return value * value * value;
+}
+
+pub fn abs_int(value: int) -> int {
+    if (value < 0) {
+        return -value;
+    }
+    return value;
+}
+
+pub fn clamp_int(value: int, minimum: int, maximum: int) -> int {
+    if (minimum > maximum) {
+        return value;
+    }
+    if (value < minimum) {
+        return minimum;
+    }
+    if (value > maximum) {
+        return maximum;
+    }
+    return value;
+}
+
+pub fn sum_int(values: int[]) -> int {
+    let total: int = 0;
+    let index: int = 0;
+    while (index < len(values)) {
+        total = total + values[index];
+        index = index + 1;
+    }
+    return total;
+}
+
+pub fn mean_int(values: int[]) -> float {
+    if (len(values) == 0) {
+        return 0.0;
+    }
+    return to_float(sum_int(values)) / to_float(len(values));
+}
+
+pub fn gcd(left: int, right: int) -> int {
+    left = abs_int(left);
+    right = abs_int(right);
+    while (right != 0) {
+        let remainder: int = left % right;
+        left = right;
+        right = remainder;
+    }
+    return left;
+}
+
+pub fn sqrt_value(value: float) -> float {
+    return sqrt(value);
+}

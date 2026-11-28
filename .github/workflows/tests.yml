@@ -40,6 +40,12 @@ jobs:
           rifai inspect examples/hello.rif --output /tmp/rifai-inspect.json
           python -c "import json; p=json.load(open('/tmp/rifai-inspect.json', encoding='utf-8')); b=p['stages']['bytecode']; assert p['success'] and b['format_version'] == 7 and b['control_flow']['<main>']['block_count'] > 0"
 
+      - name: Validate Phase 27 package manager and standard library
+        run: |
+          rifai check examples/phase27_package_manager.rif
+          rifai run examples/phase27_package_manager.rif > /tmp/rifai-phase27.txt
+          python -c "from pathlib import Path; actual=Path('/tmp/rifai-phase27.txt').read_text(encoding='utf-8').strip().splitlines(); expected=['36', '6', '7.5', 'true', '12', 'riri', '42']; print('Phase 27 output:', actual); assert actual == expected"
+          python -m pip show rifai
       - name: Validate debugger example
         run: rifai check examples/phase7_debugger.rif
 

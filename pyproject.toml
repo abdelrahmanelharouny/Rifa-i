@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "rifai"
-version = "0.27.0"
+version = "0.28.0"
 description = "Rifa'i programming language compiler, bytecode VM, and native C11 backend"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -29,3 +29,4 @@ pythonpath = ["src"]
 
 [tool.setuptools.package-data]
 "rifai.native" = ["runtime.c"]
+"rifai" = ["stdlib_modules/*.rif"]

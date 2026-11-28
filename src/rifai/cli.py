@@ -632,6 +632,54 @@ def build_parser() -> argparse.ArgumentParser:
 
     subparsers.add_parser("debug-adapter", help="Start the Rifa'i Debug Adapter Protocol server over stdio.")
     subparsers.add_parser("lsp", help="Start the Rifa'i Language Server over stdio.")
+
+    package_parser = subparsers.add_parser(
+        "pkg",
+        help="Manage Rifa'i projects, dependencies, lockfiles, and package registries.",
+    )
+    package_parser.add_argument(
+        "--project", type=Path, default=Path("."),
+        help="Project directory or rifai.toml path (default: current directory).",
+    )
+    package_parser.add_argument(
+        "--registry", type=str,
+        help="Registry URL or local directory; overrides [registries].default.",
+    )
+    package_commands = package_parser.add_subparsers(dest="pkg_action", required=True)
+
+    init_parser = package_commands.add_parser("init", help="Initialize a Rifa'i package in a directory.")
+    init_parser.add_argument("path", nargs="?", type=Path, default=Path("."))
+    init_parser.add_argument("--name", type=str, help="Package name (defaults to the directory name).")
+
+    new_parser = package_commands.add_parser("new", help="Create a new Rifa'i project directory.")
+    new_parser.add_argument("name", type=str, help="New project/package name.")
+
+    add_parser = package_commands.add_parser("add", help="Add and install a registry dependency.")
+    add_parser.add_argument("name", type=str)
+    add_parser.add_argument("version", nargs="?", default="*", help="SemVer range (default: latest compatible).")
+
+    remove_parser = package_commands.add_parser("remove", help="Remove a direct dependency.")
+    remove_parser.add_argument("name", type=str)
+
+    install_parser = package_commands.add_parser("install", help="Install dependencies from rifai.lock when possible.")
+    install_parser.add_argument("--locked", action="store_true", help="Require an existing, unchanged lockfile.")
+
+    update_parser = package_commands.add_parser("update", help="Resolve the newest versions satisfying manifest ranges.")
+    update_parser.add_argument("name", nargs="?", help="Optional direct dependency name to update.")
+
+    package_commands.add_parser("list", help="List direct and transitive locked dependencies.")
+    package_commands.add_parser("verify", help="Verify installed package files against the lockfile.")
+
+    search_parser = package_commands.add_parser("search", help="Search the configured registry catalog.")
+    search_parser.add_argument("query", type=str)
+
+    info_parser = package_commands.add_parser("info", help="Show published versions for a package.")
+    info_parser.add_argument("name", type=str)
+
+    pack_parser = package_commands.add_parser("pack", help="Build a source package archive.")
+    pack_parser.add_argument("-o", "--output", type=Path, help="Output .tar.gz path.")
+
+    package_commands.add_parser("publish", help="Publish an immutable package version to the configured registry.")
     return parser
 
 
@@ -639,6 +687,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     """Entrypoint for the Rifa'i CLI."""
     parser = build_parser()
     args = parser.parse_args(list(argv) if argv is not None else None)
+
+    if args.command == "pkg":
+        from rifai.package_manager import run_package_command
+        return run_package_command(args)
 
     if args.command == "compile":
         return _run_compile_command(

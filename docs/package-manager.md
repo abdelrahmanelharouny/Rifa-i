@@ -1,0 +1,193 @@
+# Rifa'i Package Manager and Ecosystem
+
+Phase 27 adds project manifests, semantic dependency resolution, reproducible lockfiles, package registries, source-package publishing, and an importable standard library. It is an ecosystem layer over the existing compiler and module system; ordinary single-file `.rif` programs and relative imports keep working.
+
+## Project layout
+
+Initialize a project in the current directory, or create a new project directory:
+
+```bash
+rifai pkg init
+rifai pkg new weather-app
+```
+
+The generated project has this shape:
+
+```text
+weather-app/
+  rifai.toml
+  .gitignore
+  src/
+    main.rif
+```
+
+A manifest is UTF-8 TOML:
+
+```toml
+[package]
+name = "weather-app"
+version = "0.1.0"
+description = "A Rifa'i application"
+entry = "src/main.rif"
+
+[dependencies]
+
+[registries]
+default = "../rifai-registry"
+```
+
+Required metadata is the package name and a valid SemVer version. Names use lowercase ASCII letters, digits, and hyphens. The entry path must be relative and remain inside the package root. The default entry is `src/main.rif`.
+
+## CLI
+
+The package commands operate on the nearest project manifest, or on the path supplied with `--project`. A registry override is supplied with `--registry`:
+
+| Command | Purpose |
+|---|---|
+| `rifai pkg init [path] [--name NAME]` | Initialize a project in a directory |
+| `rifai pkg new NAME` | Create a project directory and initialize it |
+| `rifai pkg add NAME [RANGE]` | Add a direct dependency and resolve/install the graph |
+| `rifai pkg remove NAME` | Remove a direct dependency and re-resolve |
+| `rifai pkg install` | Install the current lock, or resolve when no matching lock exists |
+| `rifai pkg install --locked` | Require the existing manifest-matched lockfile; never update versions |
+| `rifai pkg update [NAME]` | Re-resolve compatible dependency versions |
+| `rifai pkg list` | List direct and transitive locked packages |
+| `rifai pkg verify` | Verify installed package identity and content hashes |
+| `rifai pkg search QUERY` | Search the configured registry catalog |
+| `rifai pkg info NAME` | List published versions and metadata |
+| `rifai pkg pack [-o FILE]` | Build a source-only `.tar.gz` archive |
+| `rifai pkg publish` | Publish the immutable package version |
+
+Examples:
+
+```bash
+# Add a compatible dependency
+rifai pkg add json-tools "^1.2.0"
+
+# Reinstall exactly what was resolved and committed
+rifai pkg install --locked
+rifai pkg verify
+
+# Intentionally refresh versions within manifest ranges
+rifai pkg update
+
+# Inspect and publish the current package
+rifai pkg info json-tools
+rifai pkg pack
+rifai pkg publish
+```
+
+The `--project` and `--registry` options are placed immediately after `pkg`, before the action, for example:
+
+```bash
+rifai pkg --project ./weather-app --registry ./registry install
+```
+
+## Semantic versions and dependency resolution
+
+Dependencies are declared under `[dependencies]` as package-name to version-range strings:
+
+```toml
+[dependencies]
+json-tools = "^1.2.0"
+csv-reader = "~2.4.1"
+terminal-colors = ">=1.0.0 <2.0.0"
+```
+
+Supported range syntax includes exact and partial versions, wildcards (`1.x`, `1.2.*`), caret (`^1.2.3`), tilde (`~1.2.3`), comparison operators (`>=`, `<=`, `>`, `<`, `=`), whitespace/comma conjunctions, and `||` alternatives. Standard SemVer prerelease ordering is used; prerelease candidates are considered only when a range explicitly mentions a prerelease.
+
+The resolver includes transitive dependencies, sorts candidates deterministically from newest compatible stable versions, and backtracks when a selected version causes a downstream conflict. If no graph satisfies all constraints, installation fails with a dependency conflict rather than silently picking incompatible versions. Registry packages may declare registry dependencies; local `path = "..."` dependencies are not supported by this release.
+
+## Lockfile and installed packages
+
+`rifai.lock` is generated automatically. It records:
+
+- Lockfile schema version and SHA-256 of the exact `rifai.toml` bytes.
+- The selected version of every direct and transitive package.
+- Registry location, archive path, archive SHA-256, package dependency metadata, and installed-tree SHA-256.
+
+Commit both `rifai.toml` and `rifai.lock` to version control. Do not commit `rifai_packages/`: it is reproducibly materialized by `rifai pkg install --locked`. If the manifest differs from the lockfile, locked installation fails. If installed files were edited, `rifai pkg verify` reports the mismatch; reinstalling from the lock restores the verified contents.
+
+Installation stages and verifies the complete dependency tree before replacing the existing vendor directory. Archive and download sizes, file counts, and unpacked size are bounded. Archives may contain regular files only; traversal paths, drive-qualified paths, links, and special files are rejected. Archive checksums are checked before extraction.
+
+## Imports
+
+The existing relative module syntax is unchanged. Installed packages and standard-library modules can be imported using reserved module roots:
+
+```rif
+import "@json-tools" as json;
+import "@std/math" as math;
+import "@std/strings" as strings;
+
+print(math::square_int(7));
+print(strings::repeat("rif", 2));
+```
+
+A package import without a subpath resolves the `entry` declared in that package's manifest. A submodule import such as `import "@json-tools/parser" as parser;` resolves the requested path inside the package root. All regular package modules still use Rifa'i's namespacing and public/private export rules. A missing package produces a diagnostic that points to `rifai pkg install`.
+
+The compiler also supports `@std/<module>` imports. These files ship with the Python package and are included in built distributions.
+
+## Standard library modules
+
+The standard library is organized as ordinary Rifa'i source modules under `src/rifai/stdlib_modules`:
+
+| Module | Main helpers |
+|---|---|
+| `@std/core` | Generic `identity` and `choose` |
+| `@std/math` | Integer square/cube, absolute value, clamp, sum/mean, GCD, square root |
+| `@std/strings` | Empty checks, repeat, join, replace-all |
+| `@std/collections` | Integer array contains/index lookup/sum/maximum |
+| `@std/convert` | Explicit integer/float/bool formatting and bool-to-int |
+| `@std/io` | File read/write convenience helpers |
+
+The standard modules call the existing typed language functions and intrinsics. They do not bypass type checking, runtime limits, the VM's file-I/O capability, or the native backend's file-I/O opt-in and sandbox.
+
+## Registry format and publishing
+
+A registry is a directory or an HTTPS base URL. The registry serves the following UTF-8 JSON index/catalog resources and immutable gzip tar archives:
+
+```text
+catalog.json
+index/<package-name>.json
+packages/<package-name>/<version>.tar.gz
+```
+
+An index contains a package name and a `versions` object. Each version entry declares its archive path relative to the registry, archive SHA-256, dependency ranges, and description. The catalog lists package names, descriptions, and latest versions.
+
+For local development:
+
+```bash
+# From a package directory:
+rifai pkg --registry ../registry publish
+
+# From a consumer project:
+rifai pkg --registry ../registry search "json"
+rifai pkg --registry ../registry add json-tools "^1.0.0"
+rifai pkg --registry ../registry install --locked
+```
+
+Remote registries must use HTTPS. Reads use GET; publishing writes the archive first, then updates the index and catalog through PUT. A remote server must implement that small object-store contract. Supply an optional bearer credential through `RIFAI_REGISTRY_TOKEN`; do not place credentials in the URL or manifest. Package versions are immutable: publishing an existing name/version pair is rejected.
+
+`rifai pkg pack` includes the manifest, Rifa'i source files, and common README/license files. It omits Git metadata, virtual environments, build outputs, lockfiles, and installed dependencies. The archive is deterministic with normalized tar member metadata.
+
+## Python API
+
+The package manager can also be used programmatically:
+
+```python
+from rifai.package_manager import (
+    PackageManager,
+    SemanticVersion,
+    initialize_project,
+    version_satisfies,
+)
+
+initialize_project("./weather-app")
+manager = PackageManager("./weather-app", registry="./registry")
+manager.add("json-tools", "^1.0.0")
+manager.verify()
+
+assert version_satisfies("1.4.0", "^1.0.0")
+```
+
+The package manager has no new third-party runtime dependencies and requires the existing Python 3.11+ runtime.

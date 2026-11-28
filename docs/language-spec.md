@@ -292,7 +292,7 @@ File I/O is disabled by default and explicitly granted with
 `--allow-file-io`. Access is confined to the source directory, relative path
 traversal and symlink escapes are rejected, reads/writes are bounded, and
 writes are atomic. The runtime uses POSIX APIs on Linux/macOS and Win32 APIs
-on Windows; Windows execution still requires dedicated CI validation.
+on Windows; both implementations are exercised by native-runtime CI jobs.
 
 These native-target changes do not modify bytecode v7 or the default
 `rifai compile` / `rifai run` VM workflows.

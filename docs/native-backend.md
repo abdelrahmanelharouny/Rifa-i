@@ -136,10 +136,10 @@ resolutions outside the root are rejected. Reads and writes use a configurable
 1 MiB default file limit. Reads validate UTF-8 and writes use an atomic
 temporary-file replacement.
 
-The file capability now has platform-specific implementations: POSIX file
-APIs on Linux/macOS and Win32 file APIs on Windows. The repository's native
-runtime CI currently exercises the POSIX branch; the Win32 branch is included
-but still needs a Windows-hosted CI run before claiming platform validation.
+The file capability has platform-specific implementations: POSIX file APIs
+on Linux/macOS and Win32 file APIs on Windows. Both paths are exercised by
+dedicated Linux and Windows native-runtime CI jobs, including root confinement,
+file-size limits, and file content parity.
 
 The Python API must supply the capability and its root explicitly:
 

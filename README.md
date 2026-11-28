@@ -307,8 +307,8 @@ implementation details, limits, API usage, and compatibility notes.
 
 File I/O is disabled by default. Use rifai native program.rif
 --allow-file-io to grant the native program access only within its source
-directory. The runtime has POSIX and Win32 file API branches; the Win32 branch
-still requires dedicated Windows CI validation.
+directory. The runtime has POSIX and Win32 file API branches, both exercised
+by the repository's Linux and Windows native-runtime CI jobs.
 
 Native execution can be compared with the reference VM using
 python benchmarks/benchmark_native.py --iterations 100000 --repeat 5.

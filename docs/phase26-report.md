@@ -56,8 +56,9 @@ representation from the bytecode VM.
 
 ## Remaining platform validation
 
-The POSIX file I/O path is exercised by the Linux CI tests. A Win32 implementation
-is included, but a Windows-hosted test run is still required before calling
-Windows file I/O fully validated. Float formatting is shortest-roundtrip for
-the tested binary64 values; platform math-library functions such as sqrt
-can still differ in the final unit in the last place.
+The POSIX and Win32 file I/O paths are exercised by separate Linux and Windows
+CI jobs. The Windows job verifies compilation and execution of the native
+runtime tests, including file access, root confinement, file-size limits, and
+VM parity. Float formatting is shortest-roundtrip for the tested binary64
+values; platform math-library functions such as sqrt can still differ in the
+final unit in the last place.

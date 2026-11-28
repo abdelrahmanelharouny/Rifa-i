@@ -14,7 +14,7 @@ performance threshold.
 from __future__ import annotations
 
 import argparse
-from dataclasses import asdict, dataclass
+from dataclasses import dataclass
 import json
 import platform
 import statistics
@@ -159,7 +159,6 @@ def main(argv: list[str] | None = None) -> int:
 
     for workload in workloads:
         variants = {}
-        compiled_modules = {}
         print("\n[" + workload.name + "]")
         for optimized in (False, True):
             label = "optimized" if optimized else "unoptimized"
@@ -177,7 +176,6 @@ def main(argv: list[str] | None = None) -> int:
                     "Failed to compile " + workload.name + " (" + label + "): "
                     + repr(result.diagnostics)
                 )
-            compiled_modules[label] = result.module
             vm = VirtualMachine(
                 max_steps=max(1_000_000, args.iterations * 100),
                 gc_enabled=True,

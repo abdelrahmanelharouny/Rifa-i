@@ -13,6 +13,13 @@ tracker immediately rejected primitive values, but that still incurred a
 Python method call on every scalar push. The VM now performs the compound-value
 check at the push site and invokes tracking only for ArrayValue and StructValue.
 
+The tracker now counts each compound object identity once. Loading or pushing
+another reference to an already tracked array/struct does not create a new
+allocation count or rerun a threshold collection. Host-supplied objects seeded
+through initial globals are existing allocations and are not counted as
+VM-created allocations. The VM continues to build roots and trace nested object
+edges when a real collection is due.
+
 When collection is disabled, compound objects are still registered for the
 documented allocation statistics, but no runtime-root generator is constructed
 for a collection that cannot run.
@@ -20,7 +27,7 @@ for a collection that cannot run.
 The optimization preserves:
 - Exact program output and runtime errors.
 - Operand-stack limits and scalar validation.
-- Array and struct allocation accounting.
+- Unique ArrayValue and StructValue allocation accounting.
 - Reachability roots, collection threshold behavior, and heap statistics.
 - Enum payload behavior and reference/aliasing semantics.
 - Bytecode format v7 and all existing serialized modules.
@@ -41,7 +48,7 @@ For optimized and unoptimized compilation it records:
 - VM execution median, best, mean, and maximum time.
 - Generated main-chunk bytecode instruction count.
 - Runtime VM instruction count and instructions per second.
-- Managed compound-allocation count.
+- Unique managed compound-allocation count.
 - Array workload timings with managed collection enabled and disabled.
 
 Every measured variant is executed first and must match its exact expected
@@ -62,7 +69,8 @@ should be compared on the same machine and Python build.
 ## Verification
 
 New unit tests verify that primitive pushes never call ManagedHeap.track,
-compound ArrayValue and StructValue allocations still use the tracker, and
-disabling managed collection preserves output and allocation accounting.
-The Phase 22 CI step runs all benchmark workloads at a small size and validates
-the JSON report structure in addition to the complete pytest suite.
+compound ArrayValue and StructValue allocations are counted once despite
+repeated reference pushes, and disabling managed collection preserves output
+and unique allocation accounting. The Phase 22 CI step runs all benchmark
+workloads at a small size and validates the JSON report structure in addition
+to the complete pytest suite.

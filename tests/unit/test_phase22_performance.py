@@ -25,7 +25,7 @@ def test_vm_primitive_stack_values_bypass_managed_heap_tracking(monkeypatch) -> 
     assert tracked == []
 
 
-def test_vm_heap_fast_path_still_tracks_compound_allocations(monkeypatch) -> None:
+def test_vm_heap_fast_path_tracks_unique_compound_objects(monkeypatch) -> None:
     tracked: list[object] = []
     original = ManagedHeap.track
 
@@ -43,13 +43,14 @@ def test_vm_heap_fast_path_still_tracks_compound_allocations(monkeypatch) -> Non
     assert compiled.is_success and compiled.module is not None
     result = VirtualMachine().execute(compiled.module)
     assert result.output == ("4",)
-    assert len(tracked) == 2
+    assert len(tracked) > 2  # Existing references are pushed more than once.
     assert all(isinstance(value, (ArrayValue, StructValue)) for value in tracked)
+    assert len({id(value) for value in tracked}) == 2
     assert result.heap_statistics is not None
     assert result.heap_statistics.allocations == 2
 
 
-def test_heap_disabled_path_preserves_output_and_allocation_accounting() -> None:
+def test_heap_disabled_path_preserves_output_and_unique_allocation_accounting() -> None:
     source = (
         "let values: int[] = [];\n"
         "push(values, 10);\n"

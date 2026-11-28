@@ -1041,6 +1041,7 @@ class PackageManager:
                 raise PackageError("A local dependency path must be non-empty and relative.")
         else:
             raise PackageError("A local dependency must use a path declaration.")
+        original_manifest = self.manifest.path.read_bytes()
         dependencies = dict(self.manifest.dependencies)
         dependencies[name] = version
         _write_dependencies(self.manifest.path, dependencies)
@@ -1048,7 +1049,7 @@ class PackageManager:
             self.manifest = load_manifest(self.root)
             return self.install(force_update=True)
         except Exception:
-            _write_dependencies(self.manifest.path, {key: value for key, value in dependencies.items() if key != name})
+            _atomic_write(self.manifest.path, original_manifest)
             self.manifest = load_manifest(self.root)
             raise
 
@@ -1056,15 +1057,15 @@ class PackageManager:
         name = validate_package_name(name)
         if name not in self.manifest.dependencies:
             raise PackageError(f"Dependency {name!r} is not declared in {MANIFEST_NAME}.")
-        previous = dict(self.manifest.dependencies)
-        dependencies = dict(previous)
+        original_manifest = self.manifest.path.read_bytes()
+        dependencies = dict(self.manifest.dependencies)
         del dependencies[name]
         _write_dependencies(self.manifest.path, dependencies)
-        self.manifest = load_manifest(self.root)
         try:
+            self.manifest = load_manifest(self.root)
             return self.install(force_update=True)
         except Exception:
-            _write_dependencies(self.manifest.path, previous)
+            _atomic_write(self.manifest.path, original_manifest)
             self.manifest = load_manifest(self.root)
             raise
 

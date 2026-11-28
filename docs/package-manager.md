@@ -248,3 +248,15 @@ The reference server uses a root-confined filesystem adapter, bounded uploads, a
 Set RIFAI_REGISTRY_READ_TOKEN to require a separate read credential. Read requests accept either the read token or publishing token. Every write requires the publishing token, and publishing is disabled when no publish token is configured. Bind to loopback for development. For public deployment, terminate TLS at a trusted reverse proxy and expose an HTTPS endpoint; non-local remote registries must continue to use HTTPS.
 
 The filesystem backend is the reference adapter. External storage gateways can integrate by implementing the same path-based GET/PUT object contract or by placing a compatible gateway/reverse proxy in front of their storage. This preserves the original protocol while providing a versioned REST surface.
+
+
+### External object storage backend
+
+The reference server can also proxy an upstream object service that implements the same legacy object-path GET/PUT contract. This is a concrete adapter layer for private object gateways and compatible storage services:
+
+    export RIFAI_REGISTRY_PUBLISH_TOKEN="registry-publish-secret"
+    export RIFAI_REGISTRY_STORAGE_URL="https://objects.example.net/rifai"
+    export RIFAI_REGISTRY_STORAGE_TOKEN="object-store-secret"
+    rifai pkg registry-serve --host 127.0.0.1 --port 8765
+
+Or pass --storage-url and --storage-token to registry-serve. The upstream endpoint receives catalog.json, index/{name}.json, and packages/{name}/{version}.tar.gz requests. The adapter applies HTTPS validation, bearer authentication, object size limits, path confinement, immutable archive checks, and immutable index-version checks. The upstream PUT implementation should provide atomic object replacement and private access controls; TLS termination and public access to the Rifa'i registry should remain behind a trusted HTTPS reverse proxy.

@@ -1219,7 +1219,13 @@ def run_package_command(args: Any) -> int:
             return 0
         if command == "registry-serve":
             from rifai.registry_server import serve
-            serve(args.root, args.host, args.port, read_token=args.read_token, publish_token=args.publish_token)
+            serve(
+                args.root, args.host, args.port,
+                read_token=args.read_token,
+                publish_token=args.publish_token,
+                storage_url=args.storage_url,
+                storage_token=args.storage_token,
+            )
             return 0
         if command == "init":
             path = initialize_project(args.path, args.name)

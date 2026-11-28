@@ -26,3 +26,5 @@
 - Existing Phase 27 manifests and lock version 1 remain supported.
 - Bytecode remains version 7.
 - No third-party runtime dependency is introduced.
+
+- Added a pluggable storage-adapter protocol and an HTTP GET/PUT upstream adapter with bearer auth, HTTPS validation, bounded reads/writes, and immutable object checks. End-to-end proxy publishing is covered by tests.

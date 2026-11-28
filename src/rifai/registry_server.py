@@ -8,8 +8,10 @@ import os
 from pathlib import Path, PurePosixPath
 import re
 import threading
-from typing import Any
-from urllib.parse import unquote, urlsplit
+from typing import Any, Protocol
+from urllib.error import HTTPError, URLError
+from urllib.parse import quote, unquote, urlsplit
+from urllib.request import Request, urlopen
 
 MAX_BODY = 64 * 1024 * 1024
 _PACKAGE = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*\Z")
@@ -78,11 +80,110 @@ class FilesystemRegistryAdapter:
                 except FileNotFoundError:
                     pass
 
+class RegistryStorageAdapter(Protocol):
+    """Storage contract used by the HTTP registry front end."""
+    def read(self, resource: str) -> bytes: ...
+    def write(self, resource: str, data: bytes) -> None: ...
+
+
+class HttpObjectStorageAdapter:
+    """Bridge the registry to an external GET/PUT object store.
+
+    The upstream accepts the Phase 27 object paths (catalog.json, index/*,
+    packages/*). A bearer token may be supplied for private storage services.
+    """
+    def __init__(self, base_url: str, token: str | None = None, *, timeout: float = 20.0):
+        parsed = urlsplit(base_url)
+        if parsed.scheme not in {"http", "https"} or not parsed.hostname or parsed.username or parsed.password or parsed.query or parsed.fragment:
+            raise RegistryServerError("Upstream storage URL must be an HTTP(S) origin/path without credentials, query, or fragment.")
+        if parsed.scheme == "http" and parsed.hostname not in {"localhost", "127.0.0.1", "::1"}:
+            raise RegistryServerError("External upstream storage must use HTTPS.")
+        if timeout <= 0:
+            raise RegistryServerError("Upstream storage timeout must be positive.")
+        self.base_url = base_url.rstrip("/")
+        self.token = token
+        self.timeout = timeout
+
+    def _url(self, resource: str) -> str:
+        path = PurePosixPath(resource)
+        if not resource or "\\" in resource or path.is_absolute() or any(part in {"", ".", ".."} for part in path.parts):
+            raise RegistryServerError("Invalid upstream object path.")
+        return self.base_url + "/" + quote(path.as_posix(), safe="/")
+
+    def _headers(self) -> dict[str, str]:
+        headers = {"Accept": "application/octet-stream, application/json"}
+        if self.token:
+            headers["Authorization"] = f"Bearer {self.token}"
+        return headers
+
+    def read(self, resource: str) -> bytes:
+        request = Request(self._url(resource), headers=self._headers(), method="GET")
+        try:
+            with urlopen(request, timeout=self.timeout) as response:
+                data = response.read(MAX_BODY + 1)
+        except HTTPError as exc:
+            if exc.code == 404:
+                raise FileNotFoundError(resource) from exc
+            raise RegistryServerError(f"Upstream object read failed with HTTP {exc.code}.") from exc
+        except URLError as exc:
+            raise RegistryServerError(f"Upstream object storage is unavailable: {exc.reason}") from exc
+        if len(data) > MAX_BODY:
+            raise RegistryServerError("Upstream object exceeds the maximum size.")
+        return data
+
+    def write(self, resource: str, data: bytes) -> None:
+        url = self._url(resource)
+        if len(data) > MAX_BODY:
+            raise RegistryServerError("Upstream object exceeds the upload limit.")
+        if resource.startswith("packages/"):
+            try:
+                existing = self.read(resource)
+            except FileNotFoundError:
+                existing = None
+            if existing is not None:
+                if existing == data:
+                    return
+                raise FileExistsError("Published package archives are immutable.")
+        elif resource.startswith("index/"):
+            try:
+                old_data = self.read(resource)
+            except FileNotFoundError:
+                old_data = None
+            if old_data is not None:
+                try:
+                    old = json.loads(old_data.decode("utf-8"))
+                    new = json.loads(data.decode("utf-8"))
+                    old_versions = old.get("versions", {}) if isinstance(old, dict) else {}
+                    new_versions = new.get("versions", {}) if isinstance(new, dict) else {}
+                except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+                    raise RegistryServerError("Upstream package index is invalid JSON.") from exc
+                for version, metadata in old_versions.items():
+                    if new_versions.get(version) != metadata:
+                        raise FileExistsError(f"Published version metadata is immutable: {version}.")
+                if not set(old_versions).issubset(new_versions):
+                    raise RegistryServerError("Index updates cannot remove published versions.")
+        headers = self._headers()
+        headers["Content-Type"] = "application/octet-stream"
+        request = Request(url, data=data, headers=headers, method="PUT")
+        try:
+            with urlopen(request, timeout=self.timeout) as response:
+                if response.status < 200 or response.status >= 300:
+                    raise RegistryServerError(f"Upstream object write failed with HTTP {response.status}.")
+                if response.read(4096):
+                    pass
+        except HTTPError as exc:
+            if exc.code == 409:
+                raise FileExistsError("Upstream object store rejected an immutable write.") from exc
+            raise RegistryServerError(f"Upstream object write failed with HTTP {exc.code}.") from exc
+        except URLError as exc:
+            raise RegistryServerError(f"Upstream object storage is unavailable: {exc.reason}") from exc
+
+
 class RegistryRequestHandler(BaseHTTPRequestHandler):
     server_version = "RifaiRegistry/1"
     protocol_version = "HTTP/1.1"
     @property
-    def adapter(self) -> FilesystemRegistryAdapter:
+    def adapter(self) -> RegistryStorageAdapter:
         return self.server.adapter  # type: ignore[attr-defined]
     @property
     def read_token(self) -> str | None:
@@ -227,16 +328,22 @@ class RegistryRequestHandler(BaseHTTPRequestHandler):
 class RegistryHTTPServer(ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = True
-    def __init__(self, address: tuple[str, int], adapter: FilesystemRegistryAdapter, *, read_token: str | None = None, publish_token: str | None = None):
+    def __init__(self, address: tuple[str, int], adapter: RegistryStorageAdapter, *, read_token: str | None = None, publish_token: str | None = None):
         super().__init__(address, RegistryRequestHandler)
         self.adapter = adapter
         self.read_token = read_token
         self.publish_token = publish_token
 
-def serve(root: str | Path = "./rifai-registry", host: str = "127.0.0.1", port: int = 8765, *, read_token: str | None = None, publish_token: str | None = None) -> None:
-    """Run the reference server. Publishing is disabled without a publish token."""
+def serve(root: str | Path = "./rifai-registry", host: str = "127.0.0.1", port: int = 8765, *, read_token: str | None = None, publish_token: str | None = None, storage_url: str | None = None, storage_token: str | None = None) -> None:
+    """Run the reference server using local disk or a remote HTTP object store."""
+    upstream_url = storage_url or os.environ.get("RIFAI_REGISTRY_STORAGE_URL")
+    upstream_token = storage_token or os.environ.get("RIFAI_REGISTRY_STORAGE_TOKEN")
+    adapter: RegistryStorageAdapter = (
+        HttpObjectStorageAdapter(upstream_url, upstream_token)
+        if upstream_url else FilesystemRegistryAdapter(root)
+    )
     server = RegistryHTTPServer(
-        (host, port), FilesystemRegistryAdapter(root),
+        (host, port), adapter,
         read_token=read_token or os.environ.get("RIFAI_REGISTRY_READ_TOKEN"),
         publish_token=publish_token or os.environ.get("RIFAI_REGISTRY_PUBLISH_TOKEN"),
     )

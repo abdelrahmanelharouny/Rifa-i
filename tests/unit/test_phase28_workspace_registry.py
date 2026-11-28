@@ -10,7 +10,7 @@ import pytest
 
 from rifai.compiler import Compiler
 from rifai.package_manager import PackageError, PackageManager, initialize_project
-from rifai.registry_server import FilesystemRegistryAdapter, RegistryHTTPServer
+from rifai.registry_server import FilesystemRegistryAdapter, HttpObjectStorageAdapter, RegistryHTTPServer
 from rifai.vm.machine import VirtualMachine
 from rifai.workspace import Workspace, WorkspaceError
 
@@ -158,3 +158,41 @@ def test_registry_adapter_rejects_traversal_and_mutable_archives(tmp_path: Path)
     adapter.write("packages/demo/1.0.0.tar.gz", b"first")
     with pytest.raises(FileExistsError, match="immutable"):
         adapter.write("packages/demo/1.0.0.tar.gz", b"changed")
+
+
+
+def test_http_object_storage_adapter_bridges_an_external_object_service(tmp_path: Path, monkeypatch):
+    upstream = RegistryHTTPServer(
+        ("127.0.0.1", 0),
+        FilesystemRegistryAdapter(tmp_path / "upstream-store"),
+        publish_token="upstream-secret",
+    )
+    upstream_thread = threading.Thread(target=upstream.serve_forever, daemon=True)
+    upstream_thread.start()
+    upstream_url = f"http://127.0.0.1:{upstream.server_port}/"
+    proxy = RegistryHTTPServer(
+        ("127.0.0.1", 0),
+        HttpObjectStorageAdapter(upstream_url, "upstream-secret"),
+        read_token="read-secret",
+        publish_token="proxy-publish-secret",
+    )
+    proxy_thread = threading.Thread(target=proxy.serve_forever, daemon=True)
+    proxy_thread.start()
+    proxy_url = f"http://127.0.0.1:{proxy.server_port}/"
+    try:
+        publisher = tmp_path / "proxy-publisher"
+        _write_package(publisher, "bridged-lib", "pub fn answer() -> int { return 42; }\n")
+        monkeypatch.setenv("RIFAI_REGISTRY_TOKEN", "proxy-publish-secret")
+        published = PackageManager(publisher, registry=proxy_url).publish()
+        assert published["name"] == "bridged-lib"
+        assert (tmp_path / "upstream-store" / "index" / "bridged-lib.json").is_file()
+        with urlopen(Request(proxy_url + "v1/packages/bridged-lib", headers={"Authorization": "Bearer read-secret"}), timeout=3) as response:
+            index = json.loads(response.read())
+        assert index["latest"] == "0.1.0"
+    finally:
+        proxy.shutdown()
+        proxy.server_close()
+        proxy_thread.join(timeout=3)
+        upstream.shutdown()
+        upstream.server_close()
+        upstream_thread.join(timeout=3)

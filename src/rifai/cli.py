@@ -698,6 +698,8 @@ def build_parser() -> argparse.ArgumentParser:
     registry_parser.add_argument("--port", type=int, default=8765, help="TCP port (default: 8765).")
     registry_parser.add_argument("--read-token", help="Optional bearer token required for reads.")
     registry_parser.add_argument("--publish-token", help="Bearer token required for publishing.")
+    registry_parser.add_argument("--storage-url", help="Optional HTTPS GET/PUT object-storage endpoint.")
+    registry_parser.add_argument("--storage-token", help="Bearer token for the upstream object store.")
     return parser
 
 

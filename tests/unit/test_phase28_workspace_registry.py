@@ -135,13 +135,14 @@ def test_reference_registry_server_supports_v1_routes_auth_and_package_client(tm
         monkeypatch.setenv("RIFAI_REGISTRY_TOKEN", "publish-secret")
         published = PackageManager(publisher, registry=base).publish()
         assert published["name"] == "server-lib"
-        with urlopen(base + "v1/packages/server-lib", timeout=3) as response:
+        read_headers = {"Authorization": "Bearer read-secret"}
+        with urlopen(Request(base + "v1/packages/server-lib", headers=read_headers), timeout=3) as response:
             index = json.loads(response.read())
         assert index["latest"] == "0.1.0"
-        with urlopen(base + "v1/packages/server-lib/0.1.0", timeout=3) as response:
+        with urlopen(Request(base + "v1/packages/server-lib/0.1.0", headers=read_headers), timeout=3) as response:
             version = json.loads(response.read())
         assert version["version"] == "0.1.0"
-        with urlopen(base + "v1/packages/server-lib/0.1.0/archive", timeout=3) as response:
+        with urlopen(Request(base + "v1/packages/server-lib/0.1.0/archive", headers=read_headers), timeout=3) as response:
             assert response.headers["Content-Type"] == "application/gzip"
             assert response.read()
     finally:

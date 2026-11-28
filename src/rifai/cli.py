@@ -372,6 +372,46 @@ def _run_inspect_command(file_path: Path, output_path: Path | None, *, optimize:
     return 0 if snapshot["success"] else 1
 
 
+
+def _run_format_command(file_path: Path, *, check: bool = False, write: bool = False, output_path: Path | None = None) -> int:
+    if file_path.suffix.lower() != ".rif":
+        print(f"[format] Expected a .rif source file, got: {file_path}", file=sys.stderr)
+        return 2
+    source = _read_source(file_path)
+    if source is None:
+        return 1
+    from rifai.formatter import FormatError, format_source
+    try:
+        formatted = format_source(source)
+    except FormatError as exc:
+        _print_diagnostics(exc.diagnostics, file_path)
+        return 1
+    if check:
+        if formatted != source:
+            print(f"Formatting required: {file_path}", file=sys.stderr)
+            return 1
+        print(f"Already formatted: {file_path}")
+        return 0
+    destination = file_path if write else output_path
+    if destination is None:
+        sys.stdout.write(formatted)
+        return 0
+    try:
+        destination.write_text(formatted, encoding="utf-8", newline="\n")
+    except OSError as exc:
+        print(f"[io] Could not write {destination}: {exc}", file=sys.stderr)
+        return 1
+    print(f"Formatted: {destination}")
+    return 0
+
+def _run_language_tests(path: Path, *, verbose: bool = False) -> int:
+    from rifai.testing import run_tests
+    return run_tests(path, verbose=verbose)
+
+def _run_repl_command(*, optimize: bool = True) -> int:
+    from rifai.repl import run_repl
+    return run_repl(optimize=optimize)
+
 def build_parser() -> argparse.ArgumentParser:
     """Build the top-level Rifa'i CLI argument parser."""
     parser = argparse.ArgumentParser(
@@ -461,6 +501,20 @@ def build_parser() -> argparse.ArgumentParser:
         help="Disable bytecode and IR optimization to retain the most direct source-level stepping.",
     )
 
+    repl_parser = subparsers.add_parser("repl", help="Start the interactive Rifa'i REPL.")
+    repl_parser.add_argument("--no-optimize", action="store_true", help="Disable compiler optimizations.")
+
+    format_parser = subparsers.add_parser("format", help="Format a Rifa'i source file.")
+    format_parser.add_argument("file", type=Path, help="Path to a .rif source file.")
+    format_group = format_parser.add_mutually_exclusive_group()
+    format_group.add_argument("--check", action="store_true", help="Check formatting without changing the file.")
+    format_group.add_argument("--write", action="store_true", help="Rewrite the source file in place.")
+    format_group.add_argument("-o", "--output", type=Path, help="Write formatted source to another file.")
+
+    test_parser = subparsers.add_parser("test", help="Run Rifa'i language tests.")
+    test_parser.add_argument("path", nargs="?", type=Path, default=Path("tests/language"))
+    test_parser.add_argument("-v", "--verbose", action="store_true", help="Show every passing test.")
+
     subparsers.add_parser("debug-adapter", help="Start the Rifa'i Debug Adapter Protocol server over stdio.")
     subparsers.add_parser("lsp", help="Start the Rifa'i Language Server over stdio.")
     return parser
@@ -490,6 +544,12 @@ def main(argv: Sequence[str] | None = None) -> int:
             print(f"[io] Expected a .rif source file, got: {args.file}", file=sys.stderr)
             return 2
         return _run_inspect_command(args.file, args.output, optimize=not args.no_optimize)
+    if args.command == "repl":
+        return _run_repl_command(optimize=not args.no_optimize)
+    if args.command == "format":
+        return _run_format_command(args.file, check=args.check, write=args.write, output_path=args.output)
+    if args.command == "test":
+        return _run_language_tests(args.path, verbose=args.verbose)
     if args.command == "debug-adapter":
         from rifai.vm.dap import serve
         return serve()

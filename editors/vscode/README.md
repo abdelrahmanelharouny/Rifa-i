@@ -69,3 +69,8 @@ Install the generated VSIX with **Extensions: Install from VSIX...**.
 ## Development
 
 Open this folder in VS Code and press F5 to launch an Extension Development Host. The Python language server and debug adapter use stdio framing; protocol messages are sent to stdout and diagnostics are sent to stderr.
+
+
+## Phase 21 editor features
+
+The language server provides document formatting, quick fixes for missing semicolons, and semantic rename for resolved symbols in the active document. Use **Format Document**, **Quick Fix** on a parser diagnostic, and **Rename Symbol** on a declaration or reference. Rename rejects reserved identifiers and edits that would make the document invalid. The debugger also supports safe watch/evaluate paths such as `items[2]` and `point.x`; arbitrary expressions are not executed.

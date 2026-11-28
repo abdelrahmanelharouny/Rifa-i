@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "rifai"
-version = "0.21.0"
+version = "0.22.0"
 description = "Rifa'i programming language compiler and virtual machine"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -16,6 +16,9 @@ dev = ["pytest>=8.0"]
 [project.scripts]
 rifai = "rifai.cli:main"
 rifai-lsp = "rifai.lsp:main"
+rifai-repl = "rifai.repl:main"
+rifai-fmt = "rifai.formatter:main"
+rifai-test = "rifai.testing:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]

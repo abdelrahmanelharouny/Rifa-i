@@ -23,6 +23,8 @@ Rifa'i (.rif) is a custom statically typed programming language implemented in P
 - **Phase 17 — Algebraic Data Types & Pattern Matching (Complete):** Typed enum payload variants, immutable tagged runtime values, exhaustive enum match expressions with scoped payload bindings, explicit IR decision trees, and bytecode v6 with v1–v5 compatibility.
 - **Phase 18 — Generic Functions (Complete):** Generic function declarations, inferred type arguments, deterministic compile-time monomorphization, cached specializations, recursive generic calls, and LSP diagnostics.
 - **Phase 19 — Full Generic Types & Recursive Collections (Complete):** Generic structs and enums, explicit and inferred type arguments, built-in type capability bounds, recursive nested arrays, arrays of nominal values, generic nominal arrays, recursive type substitution, and bytecode v7 typed-array construction with v1–v6 compatibility.
+- **Phase 20 — Advanced Module System & Managed Runtime (Complete):** Aliased and namespaced imports, visibility, module scopes and package resolution; explicit reference semantics, VM heap reachability tracking, and runtime memory statistics.
+- **Phase 21 — Developer Toolchain (Complete):** Interactive REPL, source formatter, LSP formatting/quick fixes/semantic rename, safe debugger watch expressions, and a golden-output language test runner.
 
 ## Quick Start
 
@@ -74,6 +76,15 @@ rifai run examples/phase19_generic_types.rif
 # Run the Phase 20 aliased module/package example
 rifai run examples/phase20_modules_memory.rif
 
+# Start the interactive shell
+rifai repl
+
+# Format a source file in place
+rifai format examples/phase21_toolchain.rif --write
+
+# Run language-level golden tests
+rifai test tests/language --verbose
+
 # Run the complete test suite
 python -m pytest -v
 ```
@@ -95,6 +106,9 @@ python -m pytest -v
 | rifai debug file.rif or file.rbc [-b line] [--no-optimize] | Start the interactive debugger |
 | rifai debug-adapter | Start the VS Code Debug Adapter Protocol server over stdio |
 | rifai lsp | Start the stdio Language Server |
+| rifai repl | Start the interactive REPL |
+| rifai format file.rif [--write] [--check] [-o output] | Format or validate source formatting |
+| rifai test [path] [-v] | Run Rifa'i language smoke/golden tests |
 
 ## Phase 5: Optimization
 
@@ -235,3 +249,22 @@ Structs use positional construction and dot-field reads/writes; they are mutable
 The standard library now includes math and conversion helpers, string search/slicing, and text file operations. File access is a VM capability: embedded hosts must explicitly enable it and set a root directory. CLI and debugger sessions restrict it to the launched program directory. Reads and writes are UTF-8 and capped at 1 MiB by default.
 
 Bytecode v5 adds STRUCT_NEW, FIELD_GET, FIELD_SET, and ENUM_NEW, and supports nominal types in function signatures/debug metadata. The serializer, verifier, and VM continue to support v1-v4 modules. See [docs/phase15-report.md](docs/phase15-report.md), [docs/language-spec.md](docs/language-spec.md), and [docs/grammar.ebnf](docs/grammar.ebnf).
+
+
+## Phase 21: Developer Toolchain
+
+### Interactive REPL
+
+Run `rifai repl` (or `rifai-repl`) for multi-line code and persistent variables/functions. The deterministic source transcript is recompiled for each submission; `:history`, `:reset`, `:help`, and `:quit` are available. File I/O is disabled in the REPL to avoid repeating external effects while replaying earlier submissions.
+
+### Source formatter
+
+Run `rifai format program.rif` to print canonical formatting, add `--write` to update the file, `-o output.rif` to write elsewhere, or `--check` for CI. Formatting first validates lexical and syntax correctness and does not rewrite invalid programs.
+
+### Language test runner
+
+Run `rifai test tests/language`. Each `.rif` case is compiled and executed in an isolated VM with file I/O disabled. Optional adjacent sidecars `program.rif.out` and `program.rif.err` assert output or expected diagnostics. Files without sidecars are compile-and-run smoke tests.
+
+### Editor and debugger improvements
+
+The LSP supports whole-document formatting, a parser quick fix for missing semicolons, and semantic rename for resolved variables/functions in the active document. Rename is validated before edits are returned. The CLI debugger supports persistent `watch` expressions such as `items[2]` and `point.x`; DAP evaluation shares the same safe path resolver. Arbitrary code is never evaluated. See [docs/phase21-report.md](docs/phase21-report.md).

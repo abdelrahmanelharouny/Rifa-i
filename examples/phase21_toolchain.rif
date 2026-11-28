@@ -1,0 +1,7 @@
+fn square(value: int) -> int {
+    return value * value;
+}
+
+let numbers: int[] = [2, 3, 4];
+print(square(numbers[2]));
+print(len(numbers));

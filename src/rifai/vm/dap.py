@@ -20,6 +20,7 @@ from rifai.bytecode.verifier import BytecodeVerifier
 from rifai.compiler import Compiler
 from rifai.vm.machine import InstructionSnapshot, VirtualMachine
 from rifai.vm.runtime import BytecodeValidationError, VMRuntimeError, format_value
+from rifai.vm.inspection import InspectionError, resolve_inspection
 
 MAX_DAP_MESSAGE_SIZE = 8 * 1024 * 1024
 _IDENTIFIER = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
@@ -426,33 +427,21 @@ class RifaIDebugAdapter:
     def _handle_evaluate(self, request: Mapping[str, Any], args: dict[str, Any]) -> None:
         expression = args.get("expression")
         snapshot = self._paused_snapshot
-        if not isinstance(expression, str) or not _IDENTIFIER.fullmatch(expression) or snapshot is None:
-            self._response(
-                request, success=False,
-                message="Only direct variable-name inspection is supported; expressions are never evaluated.",
+        if not isinstance(expression, str) or snapshot is None:
+            self._response(request, success=False, message="The VM must be paused and a safe variable path is required.")
+            return
+        try:
+            value, type_name = resolve_inspection(
+                expression, snapshot.frames[-1].locals, dict(snapshot.globals)
             )
+        except InspectionError as exc:
+            self._response(request, success=False, message=str(exc))
             return
-        active = snapshot.frames[-1]
-        local = next((item for item in active.locals if item.name == expression), None)
-        if local is not None:
-            if not local.initialized:
-                self._response(request, success=False, message=f"Local '{expression}' is not initialized.")
-                return
-            self._response(request, {
-                "result": format_value(local.value),
-                "type": local.type_name,
-                "variablesReference": 0,
-            })
-            return
-        global_value = dict(snapshot.globals).get(expression)
-        if global_value is not None or expression in dict(snapshot.globals):
-            self._response(request, {
-                "result": format_value(global_value),
-                "type": type(global_value).__name__,
-                "variablesReference": 0,
-            })
-            return
-        self._response(request, success=False, message=f"Unknown variable '{expression}'.")
+        self._response(request, {
+            "result": format_value(value),
+            "type": type_name,
+            "variablesReference": 0,
+        })
 
     def _should_pause(self, snapshot: InstructionSnapshot) -> str | None:
         if self._terminated:

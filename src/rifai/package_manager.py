@@ -154,10 +154,10 @@ def version_satisfies(version: SemanticVersion | str, constraint: str) -> bool:
                     break
             if token in {"*", "x", "X"}:
                 continue
-            if "*" in token or "x" in token.lower():
-                parts = token.split(".")
-                wildcard = next((i for i, p in enumerate(parts) if p.lower() in {"*", "x"}), len(parts))
-                if any(p.lower() in {"*", "x"} for p in parts[:wildcard]):
+            parts = token.split(".")
+            wildcard = next((i for i, part in enumerate(parts) if part.lower() in {"*", "x"}), len(parts))
+            if wildcard < len(parts):
+                if any(part.lower() not in {"*", "x"} for part in parts[wildcard:]):
                     raise PackageError(f"Invalid wildcard version constraint: {token!r}")
                 prefix = ".".join(parts[:wildcard])
                 if not prefix:
@@ -674,6 +674,9 @@ class PackageManager:
 
         index_cache: dict[str, dict[str, Any] | None] = {}
         missing_packages: set[str] = set()
+        resolution_attempts = 0
+        max_resolution_attempts = 10_000
+        max_resolved_packages = 512
 
         def index_for(name: str) -> dict[str, Any] | None:
             if name not in index_cache:
@@ -693,6 +696,16 @@ class PackageManager:
             current_metadata: dict[str, dict[str, Any]],
             requirements: dict[str, list[str]],
         ) -> tuple[dict[str, str], dict[str, dict[str, Any]]] | None:
+            nonlocal resolution_attempts
+            resolution_attempts += 1
+            if resolution_attempts > max_resolution_attempts:
+                raise PackageError(
+                    f"Dependency resolution exceeded {max_resolution_attempts} search attempts."
+                )
+            if len(requirements) > max_resolved_packages:
+                raise PackageError(
+                    f"Dependency graph exceeds the limit ({max_resolved_packages} packages)."
+                )
             for name, version in current.items():
                 if not all(version_satisfies(version, spec) for spec in requirements.get(name, [])):
                     return None

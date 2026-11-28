@@ -70,6 +70,9 @@ def test_semver_precedence_and_build_metadata():
     assert [str(item) for item in sorted(map(SemanticVersion.parse, reversed(versions)))] == versions
     assert str(SemanticVersion.parse("2.1.0+build.17")) == "2.1.0+build.17"
     assert SemanticVersion.parse("2.1.0+build.17") == SemanticVersion.parse("2.1.0+other")
+    assert version_satisfies("1.0.0-experimental", "=1.0.0-experimental")
+    with pytest.raises(PackageError, match="Invalid wildcard"):
+        version_satisfies("1.2.3", "1.*.3")
     with pytest.raises(PackageError, match="leading zeroes"):
         SemanticVersion.parse("1.0.0-rc.01")
     with pytest.raises(PackageError, match="MAJOR.MINOR.PATCH"):

@@ -262,26 +262,37 @@ The optional `rifai native` command compiles verified typed IR to C11 and
 produces a standalone executable. It supports primitive values, arbitrary
 precision integers, typed and nested arrays, structs, unit and payload enums,
 enum matching, user functions, control flow, strings, and the supported
-standard-library functions. See `docs/native-backend.md` for the full
-feature list, API, limits, and runtime details.
+standard-library functions. See `docs/native-backend.md` for the full feature
+list, runtime configuration, and compatibility contract.
 
 Native `int` uses dynamically sized base-2^32 limbs with a one-million-bit
-limit, matching the default VM integer limit. Integer modulo follows the sign
-rules of Python. Native `float` is C `double` and may render its final
-decimal digits differently from Python. Native strings use UTF-8 and support
-Unicode-aware character length and substring operations, but do not support
-embedded NUL bytes.
+default limit. Native `float` uses IEEE-754 C `double` and shortest
+round-tripping decimal formatting, with notation aligned to Python's float
+display rules; platform math-library functions can still differ in the final
+unit in the last place.
 
-Arrays and structs are reference values and preserve aliasing. Enums are
-immutable values; enum matching lowers to native branches and typed payload
-reads. The native runtime has a 256 MiB cumulative allocation cap, a 16 MiB
-individual string cap, a one-million-item array cap, and a 1024-call-frame
-limit. Unlike the Python VM, allocations are retained until process exit and
-there is no configurable instruction, stack, or output budget.
+The native runtime uses tracing mark-and-sweep collection. It roots globals,
+live SSA values and locals in active frames, then traces arrays, structs,
+enums, BigInt limbs, and strings. Liveness-aware safe points allow dead
+intermediate values and unreachable reference cycles to be reclaimed. The
+default live allocation cap is 256 MiB; collection begins after 512 tracked
+allocations or when memory use reaches 75% of that cap.
 
-Native file I/O is disabled by default. The CLI's `--allow-file-io` flag
-explicitly grants access within the source file's directory. Relative paths,
-root confinement, symlink escape checks, UTF-8 text validation, atomic writes,
-and a 1 MiB file limit are enforced. The native file-I/O implementation uses
-POSIX APIs. These restrictions do not change bytecode v7 or the default
+Native resource limits are configurable through `NativeCompiler(...)` or
+the `rifai native` CLI flags. Defaults are 1,000,000 IR steps, 100,000
+native-frame slots, 1,024 active call frames, 16 Mi Unicode code points per
+string, 16 Mi output characters, 1,000,000 integer bits, 1,000,000 array
+items, and 1 MiB per file. The native `max_stack_depth` counts reserved
+C-frame local/SSA/edge/root-descriptor slots rather than VM operand-stack
+elements; `max_steps` counts IR operations and terminators rather than C
+statements. The collector uses liveness-aware roots so dead intermediate slots
+are not retained as live objects.
+
+File I/O is disabled by default and explicitly granted with
+`--allow-file-io`. Access is confined to the source directory, relative path
+traversal and symlink escapes are rejected, reads/writes are bounded, and
+writes are atomic. The runtime uses POSIX APIs on Linux/macOS and Win32 APIs
+on Windows; Windows execution still requires dedicated CI validation.
+
+These native-target changes do not modify bytecode v7 or the default
 `rifai compile` / `rifai run` VM workflows.

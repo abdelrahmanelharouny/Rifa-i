@@ -37,9 +37,9 @@ def _assert_native_vm_parity(
         allow_file_io=allow_file_io,
         file_root=output_path.parent if allow_file_io else None,
     )
-    native.compile(compilation.ir_module, output_path, optimization=0)
+    built = native.compile(compilation.ir_module, output_path, optimization=0)
     completed = subprocess.run(
-        [str(output_path)],
+        [str(built.executable_path)],
         check=False,
         capture_output=True,
         text=True,
@@ -211,9 +211,9 @@ print(read_text("notes/data.txt"));
 
     executable = project / "file-io"
     native = NativeCompiler(allow_file_io=True, file_root=project)
-    native.compile(compilation.ir_module, executable, optimization=0)
+    built = native.compile(compilation.ir_module, executable, optimization=0)
     completed = subprocess.run(
-        [str(executable)],
+        [str(built.executable_path)],
         check=False,
         capture_output=True,
         text=True,
@@ -238,13 +238,13 @@ def test_native_file_io_rejects_parent_directory_traversal(tmp_path: Path):
     compilation = Compiler(optimize=False).compile(source)
     assert compilation.is_success and compilation.ir_module is not None
     executable = project / "escape"
-    NativeCompiler(allow_file_io=True, file_root=project).compile(
+    built = NativeCompiler(allow_file_io=True, file_root=project).compile(
         compilation.ir_module,
         executable,
         optimization=0,
     )
     completed = subprocess.run(
-        [str(executable)],
+        [str(built.executable_path)],
         check=False,
         capture_output=True,
         text=True,

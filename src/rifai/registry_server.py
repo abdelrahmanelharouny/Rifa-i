@@ -158,7 +158,10 @@ class RegistryRequestHandler(BaseHTTPRequestHandler):
             else:
                 self._send(200, data, "application/json" if representation == "json" else "application/gzip")
         except FileNotFoundError:
-            self._json(404, {"error": "Registry resource not found."})
+            if urlsplit(self.path).path in {"/catalog.json", "/v1/catalog", "/v1/catalog.json"}:
+                self._json(200, {"schema": 1, "packages": []})
+            else:
+                self._json(404, {"error": "Registry resource not found."})
         except (RegistryServerError, UnicodeDecodeError, json.JSONDecodeError, OSError) as exc:
             self._json(400, {"error": str(exc)})
     def do_PUT(self) -> None:

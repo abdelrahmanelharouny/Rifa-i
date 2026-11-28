@@ -26,6 +26,7 @@ Rifa'i (.rif) is a custom statically typed programming language implemented in P
 - **Phase 20 — Advanced Module System & Managed Runtime (Complete):** Aliased and namespaced imports, visibility, module scopes and package resolution; explicit reference semantics, VM heap reachability tracking, and runtime memory statistics.
 - **Phase 21 — Developer Toolchain (Complete):** Interactive REPL, source formatter, LSP formatting/quick fixes/semantic rename, safe debugger watch expressions, and a golden-output language test runner.
 - **Phase 22 — Compiler Performance Engineering (Complete):** Reduced VM scalar-push overhead by skipping managed-heap tracking for primitive values; added reproducible compiler/VM benchmarks for scalar loops, function calls, array growth, struct access, instruction throughput, and managed-heap modes.
+- **Phase 23 — Runtime Execution Architecture (Complete):** Added private runtime superinstructions for hot integer-local updates and compare/branch sequences, reduced user-function frame allocation/copying, preserved debugger instruction visibility and exact logical instruction accounting, and benchmarked optimized versus canonical dispatch without changing bytecode v7.
 
 ## Quick Start
 

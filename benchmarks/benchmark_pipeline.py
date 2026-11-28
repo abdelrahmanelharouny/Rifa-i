@@ -256,6 +256,47 @@ def main(argv: list[str] | None = None) -> int:
         variants["optimization_speedup"] = speedup
         print("  optimization runtime ratio: " + format(speedup, ".2f") + "x")
 
+        # Compare runtime-only superinstructions against the canonical dispatch
+        # stream using the same optimized bytecode and expected output.
+        dispatch_modes = {}
+        dispatch_results = {}
+        for enabled in (False, True):
+            mode = "enabled" if enabled else "disabled"
+            vm = VirtualMachine(
+                max_steps=max(1_000_000, args.iterations * 100),
+                gc_enabled=True,
+                enable_superinstructions=enabled,
+            )
+            execution = _run_checked(
+                vm, result.module, workload.expected_output,
+                workload.name + "/superinstructions-" + mode,
+            )
+            stats = measure(
+                lambda vm=vm, module=result.module: vm.execute(module),
+                args.repeat,
+                args.warmup,
+            )
+            dispatch_results[mode] = {
+                "timing": stats,
+                "dispatches_executed": execution.dispatches_executed,
+                "logical_instructions": execution.instructions_executed,
+                "superinstructions_executed": execution.superinstructions_executed,
+            }
+            dispatch_modes[mode] = stats
+        disabled_ms = dispatch_modes["disabled"]["median_ms"]
+        enabled_ms = dispatch_modes["enabled"]["median_ms"]
+        dispatch_results["relative_speedup"] = (
+            disabled_ms / enabled_ms if enabled_ms > 0 else 0.0
+        )
+        variants["dispatch_engine"] = dispatch_results
+        print(
+            "  superinstructions: "
+            + str(dispatch_results["enabled"]["superinstructions_executed"])
+            + " fused dispatches | runtime ratio="
+            + format(dispatch_results["relative_speedup"], ".2f")
+            + "x"
+        )
+
         # Isolate the managed-heap tracking option on the allocation workload.
         if workload.name == "array-growth":
             result = Compiler(optimize=True).compile(workload.source, source_name="array-growth.rif")

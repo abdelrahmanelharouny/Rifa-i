@@ -61,6 +61,8 @@ class ExecutionResult:
     instructions_executed: int
     final_stack: tuple[RuntimeValue, ...]
     heap_statistics: HeapStatistics | None = None
+    dispatches_executed: int = 0
+    superinstructions_executed: int = 0
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "output", tuple(self.output))

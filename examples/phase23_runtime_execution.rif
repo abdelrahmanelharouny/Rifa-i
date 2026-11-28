@@ -1,0 +1,11 @@
+fn sum_to_hundred() -> int {
+    let total: int = 0;
+    let index: int = 0;
+    while (index < 100) {
+        total = total + index;
+        index = index + 1;
+    }
+    return total;
+}
+
+print(sum_to_hundred());

@@ -48,3 +48,20 @@ path; it is reported separately and is not presented as a whole-program speedup.
 This is a hot-path overhead reduction, not a new allocator or a claim that
 Python's physical garbage collector has been replaced. The bytecode format and
 the language's observable semantics remain unchanged.
+
+
+## Phase 23 runtime dispatch
+
+The VM prepares a private execution stream for each code chunk. Eligible
+integer-local update and integer-comparison/conditional-branch sequences are
+represented as runtime-only superinstructions. Branch targets are remapped
+only in that private stream; source `.rbc` modules, opcode definitions, and
+bytecode v7 serialization are unchanged.
+
+Use `VirtualMachine(enable_superinstructions=False)` to run the canonical
+instruction-by-instruction dispatch path for parity checks and benchmarks.
+The benchmark suite records both modes, including logical instruction counts,
+actual dispatch counts, fused-operation counts, and relative wall-clock timing.
+Timing remains informational and should be compared on the same machine and
+Python build. Debugger observation automatically uses the original stream so
+each callback still corresponds to one original bytecode instruction.

@@ -36,16 +36,48 @@ _ARRAY_OPCODE_TYPES = {
 }
 
 
+@dataclass(frozen=True, slots=True)
+class _FusedLocalIntUpdate:
+    """Runtime-only fusion of LOAD_LOCAL, CONSTANT, ADD, STORE_LOCAL."""
+
+    local_slot: int
+    constant: int
+    original_start: int
+    load: Instruction
+    constant_load: Instruction
+    operation: Instruction
+
+
+@dataclass(frozen=True, slots=True)
+class _FusedLocalIntCompareBranch:
+    """Runtime-only fusion of LOAD_LOCAL, CONSTANT, integer comparison, JUMP_IF_FALSE."""
+
+    local_slot: int
+    constant: int
+    comparison: Opcode
+    target_ip: int
+    original_start: int
+    load: Instruction
+    constant_load: Instruction
+    operation: Instruction
+    branch: Instruction
+
+
+_RuntimeInstruction = Instruction | _FusedLocalIntUpdate | _FusedLocalIntCompareBranch
+
+
 @dataclass(slots=True)
 class _CallFrame:
     """Mutable execution state for one active main/function chunk."""
 
     chunk: CodeChunk
+    instructions: tuple[_RuntimeInstruction, ...]
     name: str
     locals: list[RuntimeValue | object]
     ip: int
     stack_base: int
     returns_value: bool
+    return_type: str | None = None
     is_main: bool = False
 
 
@@ -102,6 +134,7 @@ class VirtualMachine:
         max_file_bytes: int = 1_048_576,
         gc_threshold: int = 512,
         gc_enabled: bool = True,
+        enable_superinstructions: bool = True,
     ) -> None:
         limits = {
             "max_steps": max_steps,
@@ -134,8 +167,11 @@ class VirtualMachine:
             raise ValueError("gc_threshold must be a positive integer.")
         if type(gc_enabled) is not bool:
             raise ValueError("gc_enabled must be a boolean.")
+        if type(enable_superinstructions) is not bool:
+            raise ValueError("enable_superinstructions must be a boolean.")
         self.gc_threshold = gc_threshold
         self.gc_enabled = gc_enabled
+        self.enable_superinstructions = enable_superinstructions
 
     @staticmethod
     def _valid_runtime_type_name(type_name: str) -> bool:
@@ -249,12 +285,144 @@ class VirtualMachine:
         functions: dict[str, BytecodeFunction] = {
             function.name: function for function in module.functions
         }
+
+        def prepare_execution_stream(chunk: CodeChunk) -> tuple[_RuntimeInstruction, ...]:
+            """Build a private dispatch stream without changing serialized bytecode.
+
+            Debugger observation always uses the original stream. Runtime fusions
+            are considered only when no per-instruction observer is active.
+            """
+            source = chunk.instructions
+            if not self.enable_superinstructions or on_instruction is not None:
+                return source
+
+            jump_targets = {
+                item.operand
+                for item in source
+                if item.opcode in (Opcode.JUMP, Opcode.JUMP_IF_FALSE)
+            }
+            comparisons = {
+                Opcode.EQUAL,
+                Opcode.NOT_EQUAL,
+                Opcode.LESS,
+                Opcode.LESS_EQUAL,
+                Opcode.GREATER,
+                Opcode.GREATER_EQUAL,
+            }
+            prepared: list[_RuntimeInstruction] = []
+            source_to_runtime: dict[int, int] = {}
+            fused_count = 0
+            index = 0
+
+            while index < len(source):
+                if index + 3 < len(source):
+                    first, second, third, fourth = source[index:index + 4]
+                    interior_is_targeted = any(
+                        position in jump_targets for position in range(index + 1, index + 4)
+                    )
+                    if not interior_is_targeted and (
+                        first.opcode is Opcode.LOAD_LOCAL
+                        and second.opcode is Opcode.CONSTANT
+                        and type(module.constants[second.operand]) is int
+                        and third.opcode is Opcode.ADD
+                        and fourth.opcode is Opcode.STORE_LOCAL
+                        and fourth.operand == first.operand
+                    ):
+                        runtime_index = len(prepared)
+                        for offset in range(4):
+                            source_to_runtime[index + offset] = runtime_index
+                        prepared.append(
+                            _FusedLocalIntUpdate(
+                                local_slot=first.operand,
+                                constant=module.constants[second.operand],
+                                original_start=index,
+                                load=first,
+                                constant_load=second,
+                                operation=third,
+                            )
+                        )
+                        fused_count += 1
+                        index += 4
+                        continue
+
+                    if (
+                        not interior_is_targeted
+                        and first.opcode is Opcode.LOAD_LOCAL
+                        and second.opcode is Opcode.CONSTANT
+                        and type(module.constants[second.operand]) is int
+                        and third.opcode in comparisons
+                        and fourth.opcode is Opcode.JUMP_IF_FALSE
+                    ):
+                        runtime_index = len(prepared)
+                        for offset in range(4):
+                            source_to_runtime[index + offset] = runtime_index
+                        prepared.append(
+                            _FusedLocalIntCompareBranch(
+                                local_slot=first.operand,
+                                constant=module.constants[second.operand],
+                                comparison=third.opcode,
+                                target_ip=fourth.operand,
+                                original_start=index,
+                                load=first,
+                                constant_load=second,
+                                operation=third,
+                                branch=fourth,
+                            )
+                        )
+                        fused_count += 1
+                        index += 4
+                        continue
+
+                source_to_runtime[index] = len(prepared)
+                prepared.append(source[index])
+                index += 1
+
+            if fused_count == 0:
+                return source
+
+            remapped: list[_RuntimeInstruction] = []
+            for item in prepared:
+                if isinstance(item, _FusedLocalIntCompareBranch):
+                    remapped.append(
+                        _FusedLocalIntCompareBranch(
+                            local_slot=item.local_slot,
+                            constant=item.constant,
+                            comparison=item.comparison,
+                            target_ip=source_to_runtime[item.target_ip],
+                            original_start=item.original_start,
+                            load=item.load,
+                            constant_load=item.constant_load,
+                            operation=item.operation,
+                            branch=item.branch,
+                        )
+                    )
+                elif isinstance(item, Instruction) and item.opcode in (
+                    Opcode.JUMP,
+                    Opcode.JUMP_IF_FALSE,
+                ):
+                    remapped.append(
+                        Instruction(
+                            item.opcode,
+                            source_to_runtime[item.operand],
+                            item.location,
+                        )
+                    )
+                else:
+                    remapped.append(item)
+            return tuple(remapped)
+
+        main_instructions = prepare_execution_stream(module.main)
+        function_instructions = {
+            function.name: prepare_execution_stream(function.chunk)
+            for function in module.functions
+        }
         stack: list[RuntimeValue] = []
         output: list[str] = []
         output_chars = 0
         frames: list[_CallFrame] = [
             _CallFrame(
                 chunk=module.main,
+                instructions=main_instructions,
                 name="<main>",
                 locals=[_UNINITIALIZED for _ in range(module.main.local_count)],
                 ip=0,
@@ -264,6 +432,8 @@ class VirtualMachine:
             )
         ]
         executed = 0
+        dispatches = 0
+        superinstructions = 0
         heap = ManagedHeap(threshold=self.gc_threshold, enabled=self.gc_enabled)
 
         def runtime_roots():
@@ -331,17 +501,96 @@ class VirtualMachine:
 
         while frames:
             frame = frames[-1]
-            if frame.ip < 0 or frame.ip >= len(frame.chunk.instructions):
+            if frame.ip < 0 or frame.ip >= len(frame.instructions):
                 raise VMRuntimeError(
                     f"Instruction pointer escaped code chunk '{frame.name}'."
                 )
             if executed >= self.max_steps:
+                limit_instruction = frame.instructions[frame.ip]
+                if isinstance(limit_instruction, (_FusedLocalIntUpdate, _FusedLocalIntCompareBranch)):
+                    limit_instruction = limit_instruction.load
                 raise fault(
                     f"Instruction limit ({self.max_steps}) exceeded.",
-                    frame.chunk.instructions[frame.ip],
+                    limit_instruction,
                 )
 
-            instruction = frame.chunk.instructions[frame.ip]
+            instruction = frame.instructions[frame.ip]
+            if isinstance(instruction, (_FusedLocalIntUpdate, _FusedLocalIntCompareBranch)):
+                if self.max_steps - executed < 4:
+                    frame.instructions = frame.chunk.instructions
+                    frame.ip = instruction.original_start
+                    continue
+
+                value = frame.locals[instruction.local_slot]
+                if value is _UNINITIALIZED:
+                    raise fault(
+                        f"Local slot {instruction.local_slot} was read before initialization.",
+                        instruction.load,
+                    )
+                if type(value) is not int:
+                    frame.instructions = frame.chunk.instructions
+                    frame.ip = instruction.original_start
+                    continue
+
+                stack_size = len(stack)
+                if stack_size >= self.max_stack_depth:
+                    raise fault(
+                        f"Operand stack limit ({self.max_stack_depth}) exceeded.",
+                        instruction.load,
+                    )
+                if stack_size + 1 >= self.max_stack_depth:
+                    raise fault(
+                        f"Operand stack limit ({self.max_stack_depth}) exceeded.",
+                        instruction.constant_load,
+                    )
+                if value.bit_length() > self.max_integer_bits:
+                    raise fault(
+                        f"Integer bit limit ({self.max_integer_bits}) exceeded.",
+                        instruction.load,
+                    )
+                if instruction.constant.bit_length() > self.max_integer_bits:
+                    raise fault(
+                        f"Integer bit limit ({self.max_integer_bits}) exceeded.",
+                        instruction.constant_load,
+                    )
+
+                if isinstance(instruction, _FusedLocalIntUpdate):
+                    estimated_bits = max(
+                        value.bit_length(), instruction.constant.bit_length()
+                    ) + 1
+                    if estimated_bits > self.max_integer_bits:
+                        raise fault(
+                            f"Integer bit limit ({self.max_integer_bits}) exceeded.",
+                            instruction.operation,
+                        )
+                    result = value + instruction.constant
+                    if result.bit_length() > self.max_integer_bits:
+                        raise fault(
+                            f"Integer bit limit ({self.max_integer_bits}) exceeded.",
+                            instruction.operation,
+                        )
+                    frame.locals[instruction.local_slot] = result
+                    frame.ip += 1
+                else:
+                    comparison = instruction.comparison
+                    if comparison is Opcode.EQUAL:
+                        condition = value == instruction.constant
+                    elif comparison is Opcode.NOT_EQUAL:
+                        condition = value != instruction.constant
+                    elif comparison is Opcode.LESS:
+                        condition = value < instruction.constant
+                    elif comparison is Opcode.LESS_EQUAL:
+                        condition = value <= instruction.constant
+                    elif comparison is Opcode.GREATER:
+                        condition = value > instruction.constant
+                    else:
+                        condition = value >= instruction.constant
+                    frame.ip = frame.ip + 1 if condition else instruction.target_ip
+
+                executed += 4
+                dispatches += 1
+                superinstructions += 1
+                continue
             if on_instruction is not None:
                 frame_snapshots: list[DebugFrameSnapshot] = []
                 for active_frame in frames:
@@ -384,6 +633,7 @@ class VirtualMachine:
             opcode = instruction.opcode
             next_ip = frame.ip + 1
             executed += 1
+            dispatches += 1
 
             if opcode is Opcode.CONSTANT:
                 push(module.constants[instruction.operand], instruction)
@@ -814,31 +1064,31 @@ class VirtualMachine:
                 arity = target.arity
                 if len(stack) < arity:
                     raise fault("Not enough arguments on the operand stack.", instruction)
-                args = stack[-arity:] if arity else []
-                if arity:
-                    del stack[-arity:]
-                for index, (argument, expected) in enumerate(
-                    zip(args, target.parameter_types), start=1
-                ):
-                    if not self._matches_type(argument, expected):
+                argument_base = len(stack) - arity
+                # Reuse the argument slice as the callee's local array. This
+                # avoids the former argument list plus a second local allocation.
+                local_values: list[RuntimeValue | object] = stack[argument_base:]
+                for index, expected in enumerate(target.parameter_types, start=1):
+                    if not self._matches_type(local_values[index - 1], expected):
                         raise fault(
                             f"Argument {index} of '{target.name}' expected '{expected}'.",
                             instruction,
                         )
-                local_values: list[RuntimeValue | object] = [
-                    _UNINITIALIZED for _ in range(target.chunk.local_count)
-                ]
-                for index, argument in enumerate(args):
-                    local_values[index] = argument
+                local_values.extend(
+                    [_UNINITIALIZED] * (target.chunk.local_count - arity)
+                )
+                del stack[argument_base:]
                 frame.ip = next_ip
                 frames.append(
                     _CallFrame(
                         chunk=target.chunk,
+                        instructions=function_instructions[target.name],
                         name=target.name,
                         locals=local_values,
                         ip=0,
-                        stack_base=len(stack),
+                        stack_base=argument_base,
                         returns_value=target.returns_value,
+                        return_type=target.return_type,
                     )
                 )
                 continue
@@ -848,14 +1098,12 @@ class VirtualMachine:
                 returned: RuntimeValue | None = None
                 if frame.returns_value:
                     returned = pop(instruction)
-                    function_meta = functions[frame.name]
-                    if not self._matches_type(returned, function_meta.return_type):
+                    if frame.return_type is None or not self._matches_type(returned, frame.return_type):
                         raise fault(
                             f"Function '{frame.name}' returned a value with the wrong type.",
                             instruction,
                         )
-                expected_stack_size = frame.stack_base + (1 if frame.returns_value else 0)
-                if len(stack) + (1 if frame.returns_value else 0) != expected_stack_size:
+                if len(stack) != frame.stack_base:
                     raise fault(
                         f"Function '{frame.name}' left an invalid operand stack state.",
                         instruction,
@@ -882,4 +1130,6 @@ class VirtualMachine:
             instructions_executed=executed,
             final_stack=tuple(stack),
             heap_statistics=heap.statistics(),
+            dispatches_executed=dispatches,
+            superinstructions_executed=superinstructions,
         )

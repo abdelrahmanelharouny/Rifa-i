@@ -171,4 +171,4 @@ jobs:
         run: |
           rifai --version
           python benchmarks/benchmark_pipeline.py --iterations 100 --repeat 1 --warmup 0 --json /tmp/rifai-phase22-bench.json
-          python -c "import json; p=json.load(open('/tmp/rifai-phase22-bench.json', encoding='utf-8')); w=p['workloads']; assert set(w) == {'scalar-loop', 'function-calls', 'array-growth', 'struct-field'}; assert all(w[n]['optimized']['vm_instructions_executed'] > 0 and w[n]['unoptimized']['vm_instructions_executed'] > 0 for n in w); assert set(w['array-growth']['heap_tracking']) == {'enabled', 'disabled'}"
+          python -c "import json; p=json.load(open('/tmp/rifai-phase22-bench.json', encoding='utf-8')); w=p['workloads']; assert set(w) == {'scalar-loop', 'function-calls', 'array-growth', 'struct-field'}; assert all(w[n]['optimized']['vm_instructions_executed'] > 0 and w[n]['unoptimized']['vm_instructions_executed'] > 0 for n in w); assert set(w['array-growth']['heap_tracking']) == {'enabled', 'disabled'}; h=p['scalar_push_hot_path']; assert h['legacy_track_every_scalar']['median_ms'] >= 0 and h['guarded_compound_only']['median_ms'] >= 0"

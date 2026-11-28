@@ -115,6 +115,41 @@ def measure(call: Callable[[], object], repeat: int, warmup: int) -> dict[str, f
     }
 
 
+def measure_scalar_push_heap_hook(iterations: int, repeat: int, warmup: int) -> dict[str, object]:
+    """Compare the former per-scalar heap call with the new guarded path.
+
+    This isolates the removed method-call/root-generator overhead. It is a
+    microbenchmark, not a claim about whole-program end-to-end speedup.
+    """
+    from rifai.vm.heap import ManagedHeap
+    from rifai.vm.runtime import ArrayValue, StructValue
+
+    legacy_heap = ManagedHeap(enabled=False)
+    guarded_heap = ManagedHeap(enabled=False)
+
+    def empty_roots():
+        yield from ()
+
+    def legacy_path() -> None:
+        for _ in range(iterations):
+            legacy_heap.track(1, empty_roots())
+
+    def guarded_path() -> None:
+        for _ in range(iterations):
+            value = 1
+            if isinstance(value, (ArrayValue, StructValue)):
+                guarded_heap.track(value, empty_roots())
+
+    legacy = measure(legacy_path, repeat, warmup)
+    guarded = measure(guarded_path, repeat, warmup)
+    speedup = legacy["median_ms"] / guarded["median_ms"] if guarded["median_ms"] > 0 else 0.0
+    return {
+        "iterations": iterations,
+        "legacy_track_every_scalar": legacy,
+        "guarded_compound_only": guarded,
+        "relative_speedup": speedup,
+    }
+
 def _run_checked(vm: VirtualMachine, module, expected: tuple[str, ...], label: str):
     result = vm.execute(module)
     if result.output != expected:
@@ -146,6 +181,7 @@ def main(argv: list[str] | None = None) -> int:
             "warmup": args.warmup,
         },
         "workloads": {},
+        "scalar_push_hot_path": {},
     }
     workload_results: dict[str, object] = {}
     print(
@@ -249,6 +285,20 @@ def main(argv: list[str] | None = None) -> int:
         workload_results[workload.name] = variants
 
     report["workloads"] = workload_results
+    scalar_push_stats = measure_scalar_push_heap_hook(
+        max(10_000, args.iterations * 100), args.repeat, args.warmup
+    )
+    report["scalar_push_hot_path"] = scalar_push_stats
+    print(
+        "\nScalar-push heap hook microbenchmark: legacy="
+        + format(scalar_push_stats["legacy_track_every_scalar"]["median_ms"], ".3f")
+        + " ms | guarded="
+        + format(scalar_push_stats["guarded_compound_only"]["median_ms"], ".3f")
+        + " ms | relative="
+        + format(scalar_push_stats["relative_speedup"], ".2f")
+        + "x"
+    )
+    print("This isolates dispatch overhead; it is not a whole-program speedup claim.")
     print("\nTiming is informational; compare runs on the same machine and Python build.")
     if args.json is not None:
         try:

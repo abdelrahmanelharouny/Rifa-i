@@ -51,6 +51,12 @@ For optimized and unoptimized compilation it records:
 - Unique managed compound-allocation count.
 - Array workload timings with managed collection enabled and disabled.
 
+The report also includes an isolated scalar-push microbenchmark that compares
+the former per-scalar heap hook and roots-generator creation with the guarded
+compound-only path. This is separated from whole-program timings and is not
+used as an end-to-end speedup claim.
+
+
 Every measured variant is executed first and must match its exact expected
 output. The runner supports warmups, repeated samples, environment metadata,
 and optional JSON output for comparisons over time. CI has a small benchmark

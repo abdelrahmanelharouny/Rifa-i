@@ -204,6 +204,10 @@ class Lexer:
             )
             return
 
+        if ch == ":" and self._match(":"):
+            self._emit_token(TokenType.DOUBLE_COLON, start_offset, start_line, start_column)
+            return
+
         single_type = _SINGLE_CHAR_TOKENS.get(ch)
         if single_type is not None:
             self._emit_token(single_type, start_offset, start_line, start_column)

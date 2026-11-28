@@ -42,6 +42,17 @@ RuntimeValue = int | float | bool | str | ArrayValue | StructValue | EnumValue
 
 
 @dataclass(frozen=True, slots=True)
+class HeapStatistics:
+    """Immutable memory-manager counters for one VM execution."""
+
+    allocations: int = 0
+    collections: int = 0
+    reclaimed_objects: int = 0
+    live_objects: int = 0
+    peak_tracked_objects: int = 0
+
+
+@dataclass(frozen=True, slots=True)
 class ExecutionResult:
     """Captured output and final observable state from one VM execution."""
 
@@ -49,6 +60,7 @@ class ExecutionResult:
     globals: Mapping[str, RuntimeValue]
     instructions_executed: int
     final_stack: tuple[RuntimeValue, ...]
+    heap_statistics: HeapStatistics | None = None
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "output", tuple(self.output))

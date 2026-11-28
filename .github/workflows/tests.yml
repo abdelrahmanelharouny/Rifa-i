@@ -137,6 +137,13 @@ jobs:
           rifai inspect examples/phase19_generic_types.rif --output /tmp/rifai-phase19.json
           python -c "import json; p=json.load(open('/tmp/rifai-phase19.json', encoding='utf-8')); g=p['stages']['generics']; assert p['success'] and g['success'] and len(g['generic_types']) >= 2 and g['type_specialization_count'] >= 3 and p['stages']['bytecode']['format_version'] == 7"
 
+      - name: Validate Phase 20 module system and managed runtime
+        run: |
+          rifai check examples/phase20_modules_memory.rif
+          rifai run examples/phase20_modules_memory.rif > /tmp/rifai-phase20.txt
+          python -c "from pathlib import Path; actual=Path('/tmp/rifai-phase20.txt').read_text(encoding='utf-8').strip(); print('Phase 20 output:', repr(actual)); assert actual == '25'"
+          python -c "from rifai import Compiler, VirtualMachine; r=Compiler().compile('let items: int[] = [1, 2, 3]; print(len(items));'); assert r.is_success, r.diagnostics; x=VirtualMachine(gc_threshold=1).execute(r.module); print('Heap statistics:', x.heap_statistics); assert x.heap_statistics is not None and x.heap_statistics.allocations >= 1 and x.heap_statistics.collections >= 1"
+
       - name: Verify interactive debugger smoke test
         run: |
           printf '%s\n' continue continue | rifai debug examples/phase7_debugger.rif --breakpoint 4 > /tmp/rifai-debug.txt

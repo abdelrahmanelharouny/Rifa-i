@@ -1,0 +1,4 @@
+import "phase20_geometry.rif" as geometry;
+
+let point: geometry::Point = geometry::Point(3, 4);
+print(geometry::distance_squared(point));

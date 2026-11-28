@@ -1,4 +1,4 @@
-# Rifa'i Language Specification (Version 4.0 — Phase 19)
+# Rifa'i Language Specification (Version 5.0 — Phase 20)
 
 Rifa'i (.rif) is a statically typed, block-structured language compiled into portable stack bytecode (.rbc) and executed by the Rifa'i VM. The language includes relative source modules, nominal records and algebraic enums, exhaustive matching, inferred local variables, bounded generics, generic structs and enums, recursive homogeneous arrays, and capability-controlled text file I/O.
 
@@ -82,15 +82,28 @@ Every declared variant must appear exactly once unless a final wildcard arm is p
 
 ## 3. Modules and imports
 
-A source file may import another source file with:
+A module may be imported by path, by alias, or as a package:
 
 ~~~rif
 import "models/user.rif";
+import "geometry" as geo;
+
+let point: geo::Point = geo::Point(3, 4);
+print(geo::area(point));
 ~~~
 
-Paths must be relative .rif paths. Parent-directory segments, absolute paths, missing files, symlink escapes, import cycles, more than 128 distinct modules, and combined module text larger than 5 MiB are rejected. Each canonical source file is loaded once per compilation.
+A qualified name uses the form `alias::symbol`. The alias is local to the importing module. Functions, structs, enums, and module-level variables in imported modules receive deterministic internal symbol identities; their implementation details do not collide with names in other imported modules. Each module has its own declaration namespace. Imported module declarations can refer to their own declarations without qualification.
 
-Imports are resolved relative to the importing file, but all paths must remain inside the root source file's directory. Imported declarations are flattened in dependency-first order and share one global namespace with the importing file. There are no import aliases or module-qualified symbol namespaces: use the declared type or function name directly. Duplicate declarations across modules are compile-time errors.
+Top-level declarations are public by default to preserve the original import behavior. Prefix a function, struct, enum, or module-level variable with `private` to hide it from importers, or with `pub` / `public` to state that it is part of the module's public interface:
+
+~~~rif
+pub fn area(point: Point) -> int { return point.x * point.y; }
+private fn normalize(value: int) -> int { return value; }
+~~~
+
+A private declaration remains usable inside its declaring module but cannot be resolved through a module alias or an unqualified import. Imports without aliases remain supported and bring public declarations into the importing module's unqualified namespace. If two unaliased dependencies export the same symbol, an unqualified use is ambiguous; qualify the symbol through an alias to disambiguate it.
+
+An import path may name a .rif file, a package directory, or a path without the .rif suffix. Package resolution checks a sibling `name.rif`, then `name/__init__.rif`, then `name/mod.rif`. Resolution is relative to the importing module and all resolved paths must remain inside the root source file's directory. Parent-directory segments, absolute paths, missing files, symlink escapes, import cycles, duplicate aliases, more than 128 distinct modules, and combined module text larger than 5 MiB are rejected. Each canonical source file is loaded once and dependencies are processed before importers.
 
 Import compilation requires a real source-file path. Calling Compiler.compile() on in-memory text containing imports without a source_name is rejected. The CLI check, compile, run, and debug workflows supply that path.
 
@@ -175,6 +188,16 @@ Function signatures are collected before function bodies, so recursion, mutual r
 Variables must be declared before use. Duplicate names in one lexical scope are rejected; nested blocks may shadow outer variables. Function parameters share the function body's outermost scope.
 
 if, while, and present for-loop conditions must be bool. A for loop uses C-style clauses: for (initializer; condition; increment) { ... }. Each clause is optional; an omitted condition is treated as true. The initializer may be a let declaration, assignment, or expression statement. A variable declared in the initializer is visible in the condition, increment, and body, but not after the loop. break and continue are allowed only inside loops and always target the innermost enclosing loop. In a for loop, continue executes the increment clause before checking the condition again. Top-level return is invalid. A void function may return without a value or fall through; a non-void function must return a matching value on all execution paths.
+
+## 4.1 Runtime memory model
+
+Primitive scalar values have value semantics. Arrays and structs are mutable reference values: assignment and parameter passing copy their references, and mutations are observable through every alias. Enum values are immutable tagged values; their payloads are preserved as part of the enum value.
+
+The VM root set consists of globals, locals in active call frames, and values on the operand stack. Array elements, struct fields, and enum payloads are graph edges. The VM tracks ArrayValue and StructValue allocations and performs reachability-based tracking collections at configurable allocation thresholds and at the end of execution. Host values passed through initial globals are seeded into the root graph. Objects no longer reachable from those roots are removed from the VM's tracking heap; the Python host runtime performs physical storage reclamation and cycle collection.
+
+The default collection threshold is 512 tracked compound objects. VirtualMachine accepts gc_threshold (positive integer) and gc_enabled (boolean). ExecutionResult.heap_statistics reports allocation count, collection count, tracked objects released, live tracked objects, and the peak tracked object count. Disabling VM collection does not disable Python's own memory manager.
+
+There is no explicit free operation, ownership transfer, borrow checker, or user-visible lifetime annotation. A future native backend must preserve the same value/reference and aliasing contract, and must implement a collector or equivalent reclamation strategy with the same roots and graph edges.
 
 ## 5. Operators
 

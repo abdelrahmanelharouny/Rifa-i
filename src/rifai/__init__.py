@@ -79,13 +79,15 @@ from rifai.vm import (
     DebugLocalSnapshot,
     DebuggerResult,
     ExecutionResult,
+    HeapStatistics,
+    ManagedHeap,
     InstructionSnapshot,
     InteractiveDebugger,
     VirtualMachine,
     VMRuntimeError,
 )
 
-__version__ = "0.20.0"
+__version__ = "0.21.0"
 
 __all__ = [
     "BasicBlock",
@@ -156,6 +158,8 @@ __all__ = [
     "DebugLocalSnapshot",
     "DebuggerResult",
     "ExecutionResult",
+    "HeapStatistics",
+    "ManagedHeap",
     "Instruction",
     "InstructionSnapshot",
     "InteractiveDebugger",

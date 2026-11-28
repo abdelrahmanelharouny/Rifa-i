@@ -1,6 +1,6 @@
 # Rifa'i Package Manager and Ecosystem
 
-Phase 27 adds project manifests, semantic dependency resolution, reproducible lockfiles, package registries, source-package publishing, and an importable standard library. It is an ecosystem layer over the existing compiler and module system; ordinary single-file `.rif` programs and relative imports keep working.
+Phase 28 extends the Phase 27 ecosystem with local path dependencies, workspace discovery and dependency-cycle validation, a stable Registry API, and a reference registry server. Existing Phase 27 manifests and lockfiles remain compatible. It is an ecosystem layer over the existing compiler and module system; ordinary single-file `.rif` programs and relative imports keep working.
 
 ## Project layout
 
@@ -57,6 +57,10 @@ The package commands operate on the nearest project manifest, or on the path sup
 | `rifai pkg info NAME` | List published versions and metadata |
 | `rifai pkg pack [-o FILE]` | Build a source-only `.tar.gz` archive |
 | `rifai pkg publish` | Publish the immutable package version |
+| `rifai pkg workspace list` | List workspace packages |
+| `rifai pkg workspace graph` | Print local dependency edges |
+| `rifai pkg workspace check` | Validate members and dependency cycles |
+| `rifai pkg registry-serve` | Run the reference registry server |
 
 Examples:
 
@@ -191,3 +195,56 @@ assert version_satisfies("1.4.0", "^1.0.0")
 ```
 
 The package manager has no new third-party runtime dependencies and requires the existing Python 3.11+ runtime.
+
+
+## Local path dependencies
+
+Declare a sibling package using a relative path:
+
+    [dependencies]
+    shared-math = { path = "../shared-math" }
+
+The path is relative to the declaring package manifest. The target must contain a valid rifai.toml, its package name must match the dependency key, and its entry file must stay inside the package root. Local package source is compiled directly from its original directory, so edits are visible without republishing or copying files into rifai_packages. The lock records the relative path, package version, dependency declarations, and source-tree SHA-256. Locked installation and verification detect local source drift; run rifai pkg update to refresh the path digest after intentional edits. Published packages cannot include path dependencies because relative paths are not portable.
+
+## Workspaces
+
+A workspace root remains a normal Rifa'i package and adds a workspace table:
+
+    [package]
+    name = "platform"
+    version = "0.1.0"
+    entry = "src/main.rif"
+
+    [workspace]
+    members = ["packages/*"]
+    exclude = ["packages/archived"]
+
+Each member has its own manifest and version. Member patterns must be relative and cannot escape the workspace root. Duplicate package names are rejected. Local dependencies between workspace members form one graph; the checker reports a full cycle path if a cycle exists.
+
+    rifai pkg workspace list
+    rifai pkg workspace graph
+    rifai pkg workspace check
+
+The root package is included when it declares a package table. Excluded patterns are omitted.
+
+## Registry protocol v1 and reference server
+
+The versioned HTTP endpoints are:
+
+- GET /v1/health
+- GET and PUT /v1/catalog
+- GET and PUT /v1/packages/{name}
+- GET /v1/packages/{name}/{version}
+- GET and PUT /v1/packages/{name}/{version}/archive
+
+Phase 27 object paths remain supported: catalog.json, index/{name}.json, and packages/{name}/{version}.tar.gz. The v1 API maps to the same object model and does not require changes to existing package-manager clients.
+
+The reference server uses a root-confined filesystem adapter, bounded uploads, atomic object replacement, package and SemVer validation, archive-before-index publication, checksum validation, and immutable archives and version metadata.
+
+    export RIFAI_REGISTRY_PUBLISH_TOKEN="replace-with-a-long-random-secret"
+    rifai pkg registry-serve --root ./registry --host 127.0.0.1 --port 8765
+    rifai pkg --registry http://127.0.0.1:8765 publish
+
+Set RIFAI_REGISTRY_READ_TOKEN to require a separate read credential. Read requests accept either the read token or publishing token. Every write requires the publishing token, and publishing is disabled when no publish token is configured. Bind to loopback for development. For public deployment, terminate TLS at a trusted reverse proxy and expose an HTTPS endpoint; non-local remote registries must continue to use HTTPS.
+
+The filesystem backend is the reference adapter. External storage gateways can integrate by implementing the same path-based GET/PUT object contract or by placing a compatible gateway/reverse proxy in front of their storage. This preserves the original protocol while providing a versioned REST surface.

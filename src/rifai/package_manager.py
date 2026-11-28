@@ -319,10 +319,11 @@ def load_manifest(root_or_file: str | Path = ".") -> ProjectManifest:
             if not spec.strip():
                 raise PackageError(f"{path}: dependency {dep_name!r} has an empty version range.")
         elif isinstance(spec, dict):
-            raise PackageError(
-                f"{path}: local path dependency {dep_name!r} is not supported by this registry-only release; "
-                "declare a SemVer range instead."
-            )
+            if set(spec) != {"path"} or not isinstance(spec.get("path"), str) or not spec["path"].strip():
+                raise PackageError(f"{path}: local dependency {dep_name!r} must contain exactly one relative path.")
+            dependency_path = Path(spec["path"])
+            if dependency_path.is_absolute() or re.match(r"^[A-Za-z]:", spec["path"]) or "\\" in spec["path"]:
+                raise PackageError(f"{path}: dependency {dep_name!r} path must be relative.")
         else:
             raise PackageError(f"{path}: unsupported dependency declaration for {dep_name!r}.")
     registries = raw.get("registries", {})
@@ -444,7 +445,7 @@ class Registry:
                 raise PackageError(f"Registry resource not found: {relative}") from exc
             except OSError as exc:
                 raise PackageError(f"Cannot read registry resource {relative}: {exc}") from exc
-        request = Request(self._url(relative), headers={"User-Agent": "rifai-package-manager/0.28"})
+        request = Request(self._url(relative), headers={"User-Agent": "rifai-package-manager/0.29"})
         if self.token:
             request.add_header("Authorization", f"Bearer {self.token}")
         try:
@@ -618,6 +619,48 @@ def _create_archive(root: Path) -> bytes:
     return data
 
 
+def _local_tree_digest(root: Path) -> str:
+    """Hash local package source, excluding generated and vendored state."""
+    digest = hashlib.sha256()
+    ignored = {".git", ".hg", ".svn", "__pycache__", ".venv", "venv", "build", "dist", PACKAGE_DIR}
+    files = sorted(item for item in root.rglob("*") if item.is_file())
+    for path in files:
+        relative = path.relative_to(root)
+        if any(part in ignored for part in relative.parts) or path.name == LOCK_NAME:
+            continue
+        if path.is_symlink():
+            raise PackageError(f"Local dependency contains a symlink: {relative.as_posix()}")
+        digest.update(relative.as_posix().encode("utf-8") + b"\\0")
+        with path.open("rb") as handle:
+            for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+                digest.update(chunk)
+        digest.update(b"\\0")
+    return digest.hexdigest()
+
+
+def _resolve_local_dependency(manifest: ProjectManifest, name: str, spec: Any) -> tuple[Path, ProjectManifest]:
+    if not isinstance(spec, dict) or set(spec) != {"path"} or not isinstance(spec.get("path"), str):
+        raise PackageError(f"Local dependency {name!r} must use a TOML path table.")
+    raw_path = spec["path"]
+    relative = Path(raw_path)
+    if not raw_path.strip() or relative.is_absolute() or re.match(r"^[A-Za-z]:", raw_path) or "\\" in raw_path:
+        raise PackageError(f"Local dependency {name!r} must use a relative path.")
+    target = (manifest.root / relative).resolve()
+    if target == manifest.root or not target.is_dir():
+        raise PackageError(f"Local dependency {name!r} does not resolve to a package directory: {target}")
+    child = load_manifest(target)
+    if child.name != name:
+        raise PackageError(f"Local dependency name mismatch: requested {name!r}, found {child.name!r}.")
+    entry = (target / child.entry).resolve()
+    try:
+        entry.relative_to(target)
+    except ValueError as exc:
+        raise PackageError(f"Entry point for local dependency {name!r} escapes its package root.") from exc
+    if not entry.is_file():
+        raise PackageError(f"Entry point for local dependency {name!r} does not exist: {entry}")
+    return target, child
+
+
 def _manifest_dependencies(root: Path) -> dict[str, str]:
     manifest = load_manifest(root)
     result: dict[str, str] = {}
@@ -660,17 +703,72 @@ class PackageManager:
         self.vendor = self.root / PACKAGE_DIR
         self.lock_path = self.root / LOCK_NAME
 
-    def _resolve(self) -> dict[str, dict[str, Any]]:
+    def _collect_path_dependencies(self) -> tuple[dict[str, dict[str, Any]], dict[str, list[str]]]:
+        local: dict[str, dict[str, Any]] = {}
         constraints: dict[str, list[str]] = {}
+        visiting: list[Path] = [self.root]
+        visited: set[Path] = set()
+
+        def walk(manifest: ProjectManifest) -> None:
+            for raw_name, spec in manifest.dependencies.items():
+                name = validate_package_name(raw_name)
+                if isinstance(spec, str):
+                    constraints.setdefault(name, []).append(spec)
+                    continue
+                target, child = _resolve_local_dependency(manifest, name, spec)
+                if target in visiting:
+                    cycle = visiting[visiting.index(target):] + [target]
+                    raise PackageError("Local dependency cycle detected: " + " -> ".join(path.name for path in cycle))
+                relative = Path(os.path.relpath(target, self.root)).as_posix()
+                record = {
+                    "name": name, "version": child.version, "source": "path", "path": relative,
+                    "tree_sha256": _local_tree_digest(target),
+                    "dependencies": {key: (dict(value) if isinstance(value, dict) else value)
+                                     for key, value in sorted(child.dependencies.items())},
+                }
+                previous = local.get(name)
+                if previous is not None and previous["path"] != relative:
+                    raise PackageError(f"Local dependency {name!r} resolves to multiple package paths.")
+                local[name] = record
+                if target not in visited:
+                    visiting.append(target)
+                    walk(child)
+                    visiting.pop()
+                    visited.add(target)
+
+        walk(self.manifest)
+        collision = sorted(set(local).intersection(constraints))
+        if collision:
+            raise PackageError("A package cannot be both a path and registry dependency: " + ", ".join(collision))
+        return local, constraints
+
+    def _validate_path_lock_entries(self, entries: Any) -> list[dict[str, Any]]:
+        if not isinstance(entries, list):
+            raise PackageError("Lockfile path_dependencies must be an array.")
+        expected, _ = self._collect_path_dependencies()
+        normalized: list[dict[str, Any]] = []
+        required = {"name", "version", "source", "path", "tree_sha256", "dependencies"}
+        for item in entries:
+            if not isinstance(item, dict) or item.get("source") != "path" or not required.issubset(item):
+                raise PackageError("Lockfile contains an incomplete local dependency entry.")
+            validate_package_name(item["name"])
+            SemanticVersion.parse(item["version"])
+            if not isinstance(item["path"], str) or not item["path"].strip():
+                raise PackageError(f"Invalid locked path for local dependency {item['name']!r}.")
+            relative = Path(item["path"])
+            if relative.is_absolute() or re.match(r"^[A-Za-z]:", str(item["path"])) or "\\" in item["path"]:
+                raise PackageError(f"Unsafe locked path for local dependency {item['name']!r}.")
+            normalized.append({key: item[key] for key in required})
+        normalized.sort(key=lambda item: item["name"])
+        current = [expected[name] for name in sorted(expected)]
+        if normalized != current:
+            raise PackageError("Local path dependency sources changed since the lockfile was created; run 'rifai pkg update'.")
+        return normalized
+
+    def _resolve(self) -> dict[str, dict[str, Any]]:
+        local_dependencies, constraints = self._collect_path_dependencies()
         selected: dict[str, str] = {}
         metadata: dict[str, dict[str, Any]] = {}
-        for name, spec in self.manifest.dependencies.items():
-            if not isinstance(spec, str):
-                raise PackageError(
-                    f"Path dependency {name!r} is supported only after the local-path workflow is enabled; "
-                    "use a registry version constraint for now."
-                )
-            constraints.setdefault(validate_package_name(name), []).append(spec)
 
         index_cache: dict[str, dict[str, Any] | None] = {}
         missing_packages: set[str] = set()
@@ -778,7 +876,9 @@ class PackageManager:
                     f"Direct constraints: {rendered}"
                 )
             raise PackageError(f"Dependency version conflict: {rendered}")
-        return result[1]
+        resolved = dict(result[1])
+        resolved.update(local_dependencies)
+        return resolved
 
     def _stage_registry_package(self, package: dict[str, Any], stage: Path) -> dict[str, Any]:
         data = Registry(package["registry"]).archive_bytes(package["archive"])
@@ -804,12 +904,13 @@ class PackageManager:
         package["tree_sha256"] = _tree_digest(target)
         return package
 
-    def _write_lock(self, packages: list[dict[str, Any]]) -> None:
+    def _write_lock(self, packages: list[dict[str, Any]], path_dependencies: list[dict[str, Any]] | None = None) -> None:
         lock = {
             "lock_version": LOCK_VERSION,
             "manifest_sha256": _sha256(self.manifest.path.read_bytes()),
             "registry": self.registry_url,
             "packages": sorted(packages, key=lambda item: item["name"]),
+            "path_dependencies": sorted(path_dependencies or [], key=lambda item: item["name"]),
         }
         _atomic_write(
             self.lock_path,
@@ -825,6 +926,7 @@ class PackageManager:
         names = [item.get("name") for item in packages]
         if len(names) != len(set(names)):
             raise PackageError("Lockfile contains duplicate package entries.")
+        path_dependencies = self._validate_path_lock_entries(lock.get("path_dependencies", []))
         stage = Path(tempfile.mkdtemp(prefix=".rifai-packages-", dir=self.root))
         try:
             verified: list[dict[str, Any]] = []
@@ -850,8 +952,8 @@ class PackageManager:
                 if item.get("tree_sha256") and current["tree_sha256"] != item["tree_sha256"]:
                     raise PackageError(f"Installed package content changed for {name}@{item['version']}.")
                 verified.append({**item, "tree_sha256": current["tree_sha256"]})
-            self._commit_install(stage, verified)
-            return verified
+            self._commit_install(stage, verified, path_dependencies)
+            return sorted([*verified, *path_dependencies], key=lambda item: item["name"])
         finally:
             if stage.exists():
                 shutil.rmtree(stage, ignore_errors=True)
@@ -860,6 +962,7 @@ class PackageManager:
         self,
         stage: Path,
         packages: list[dict[str, Any]],
+        path_dependencies: list[dict[str, Any]] | None = None,
     ) -> None:
         """Swap vendor files and lockfile as one recoverable transaction."""
         suffix = stage.name.removeprefix(".rifai-packages-")
@@ -877,7 +980,7 @@ class PackageManager:
                 moved_lock = True
             os.replace(stage, self.vendor)
             installed_vendor = True
-            self._write_lock(packages)
+            self._write_lock(packages, path_dependencies)
         except Exception:
             if installed_vendor and self.vendor.exists():
                 shutil.rmtree(self.vendor, ignore_errors=True)
@@ -910,24 +1013,29 @@ class PackageManager:
                 if "Manifest changed" not in str(exc):
                     raise
         resolved = self._resolve()
+        path_dependencies = [dict(item) for item in resolved.values() if item.get("source") == "path"]
+        registry_packages = {name: item for name, item in resolved.items() if item.get("source") != "path"}
         stage = Path(tempfile.mkdtemp(prefix=".rifai-packages-", dir=self.root))
         try:
             installed: list[dict[str, Any]] = []
-            for name in sorted(resolved):
-                item = dict(resolved[name])
+            for name in sorted(registry_packages):
+                item = dict(registry_packages[name])
                 self._stage_registry_package(item, stage)
                 installed.append({**item, "source": "registry"})
-            self._commit_install(stage, installed)
-            return installed
+            self._commit_install(stage, installed, path_dependencies)
+            return sorted([*installed, *path_dependencies], key=lambda item: item["name"])
         finally:
             if stage.exists():
                 shutil.rmtree(stage, ignore_errors=True)
 
-    def add(self, name: str, version: str) -> list[dict[str, Any]]:
+    def add(self, name: str, version: str | dict[str, str] = "*") -> list[dict[str, Any]]:
         name = validate_package_name(name)
         if name in self.manifest.dependencies:
             raise PackageError(f"Dependency {name!r} already exists; use 'rifai pkg update' to refresh compatible versions.")
-        SemanticVersion.parse(version) if _VERSION.fullmatch(version) else None
+        if isinstance(version, str):
+            SemanticVersion.parse(version) if _VERSION.fullmatch(version) else None
+        elif not isinstance(version, dict) or set(version) != {"path"} or not isinstance(version.get("path"), str):
+            raise PackageError("A local dependency must use a path declaration.")
         dependencies = dict(self.manifest.dependencies)
         dependencies[name] = version
         _write_dependencies(self.manifest.path, dependencies)
@@ -963,6 +1071,7 @@ class PackageManager:
         lock = _load_lock(self.lock_path)
         if lock.get("manifest_sha256") != _sha256(self.manifest.path.read_bytes()):
             raise PackageError("Manifest/lockfile mismatch. Run 'rifai pkg update'.")
+        path_dependencies = self._validate_path_lock_entries(lock.get("path_dependencies", []))
         packages = lock["packages"]
         for item in packages:
             name = validate_package_name(item.get("name", ""))
@@ -976,7 +1085,7 @@ class PackageManager:
             actual = _tree_digest(directory)
             if actual != item.get("tree_sha256"):
                 raise PackageError(f"Installed package files were modified: {name}@{version}.")
-        return packages
+        return sorted([*packages, *path_dependencies], key=lambda item: item["name"])
 
     def list_packages(self) -> list[dict[str, Any]]:
         if not self.lock_path.is_file():
@@ -984,7 +1093,8 @@ class PackageManager:
         lock = _load_lock(self.lock_path)
         if lock.get("manifest_sha256") != _sha256(self.manifest.path.read_bytes()):
             raise PackageError("Manifest changed; run 'rifai pkg install' to refresh dependencies.")
-        return lock["packages"]
+        path_dependencies = self._validate_path_lock_entries(lock.get("path_dependencies", []))
+        return sorted([*lock["packages"], *path_dependencies], key=lambda item: item["name"])
 
     def pack(self, output: str | Path | None = None) -> Path:
         data = _create_archive(self.root)
@@ -1091,6 +1201,26 @@ def initialize_project(path: str | Path = ".", name: str | None = None, *, creat
 def run_package_command(args: Any) -> int:
     try:
         command = args.pkg_action
+        if command == "workspace":
+            from rifai.workspace import Workspace
+            workspace = Workspace(args.project)
+            graph = workspace.check()
+            if args.workspace_action == "list":
+                for item in workspace.list_members():
+                    relative = item["path"].relative_to(workspace.root).as_posix()
+                    print(f'{item["name"]} {item["version"]} ({relative or "."})')
+            elif args.workspace_action == "graph":
+                for name, dependencies in sorted(graph.items()):
+                    print(f'{name} -> {", ".join(dependencies) if dependencies else "(no workspace dependencies)"}')
+            elif args.workspace_action == "check":
+                print(f"Workspace is valid: {len(workspace.members)} package(s), {sum(len(items) for items in graph.values())} local edge(s).")
+            else:
+                raise PackageError(f"Unknown workspace command: {args.workspace_action}")
+            return 0
+        if command == "registry-serve":
+            from rifai.registry_server import serve
+            serve(args.root, args.host, args.port, read_token=args.read_token, publish_token=args.publish_token)
+            return 0
         if command == "init":
             path = initialize_project(args.path, args.name)
             print(f"Initialized Rifa'i package: {path.parent}")
@@ -1104,8 +1234,12 @@ def run_package_command(args: Any) -> int:
 
         manager = PackageManager(args.project, args.registry)
         if command == "add":
-            packages = manager.add(args.name, args.version)
-            print(f"Added {args.name} ({args.version}); locked {len(packages)} package(s).")
+            if args.path is not None and args.version_explicit:
+                raise PackageError("Use either a SemVer range or --path, not both.")
+            requested = {"path": args.path} if args.path is not None else args.version
+            packages = manager.add(args.name, requested)
+            detail = f"path {args.path}" if args.path is not None else args.version
+            print(f"Added {args.name} ({detail}); locked {len(packages)} package(s).")
         elif command == "remove":
             packages = manager.remove(args.name)
             print(f"Removed {args.name}; {len(packages)} package(s) remain.")
@@ -1113,7 +1247,7 @@ def run_package_command(args: Any) -> int:
             packages = manager.install(locked=args.locked)
             print(f"Installed {len(packages)} package(s).")
         elif command == "update":
-            packages = manager.update(args.name)
+            packages = manager.update()
             print(f"Updated dependency lock: {len(packages)} package(s).")
         elif command == "list":
             packages = manager.list_packages()

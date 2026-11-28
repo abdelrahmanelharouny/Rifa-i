@@ -1034,13 +1034,18 @@ class PackageManager:
             raise PackageError(f"Dependency {name!r} already exists; use 'rifai pkg update' to refresh compatible versions.")
         if isinstance(version, str):
             SemanticVersion.parse(version) if _VERSION.fullmatch(version) else None
-        elif not isinstance(version, dict) or set(version) != {"path"} or not isinstance(version.get("path"), str):
+        elif isinstance(version, dict) and set(version) == {"path"} and isinstance(version.get("path"), str):
+            raw_path = version["path"]
+            path = Path(raw_path)
+            if not raw_path.strip() or path.is_absolute() or re.match(r"^[A-Za-z]:", raw_path) or "\\" in raw_path:
+                raise PackageError("A local dependency path must be non-empty and relative.")
+        else:
             raise PackageError("A local dependency must use a path declaration.")
         dependencies = dict(self.manifest.dependencies)
         dependencies[name] = version
         _write_dependencies(self.manifest.path, dependencies)
-        self.manifest = load_manifest(self.root)
         try:
+            self.manifest = load_manifest(self.root)
             return self.install(force_update=True)
         except Exception:
             _write_dependencies(self.manifest.path, {key: value for key, value in dependencies.items() if key != name})
@@ -1204,15 +1209,16 @@ def run_package_command(args: Any) -> int:
         if command == "workspace":
             from rifai.workspace import Workspace
             workspace = Workspace(args.project)
-            graph = workspace.check()
             if args.workspace_action == "list":
                 for item in workspace.list_members():
                     relative = item["path"].relative_to(workspace.root).as_posix()
                     print(f'{item["name"]} {item["version"]} ({relative or "."})')
             elif args.workspace_action == "graph":
+                graph = workspace.check()
                 for name, dependencies in sorted(graph.items()):
                     print(f'{name} -> {", ".join(dependencies) if dependencies else "(no workspace dependencies)"}')
             elif args.workspace_action == "check":
+                graph = workspace.check()
                 print(f"Workspace is valid: {len(workspace.members)} package(s), {sum(len(items) for items in graph.values())} local edge(s).")
             else:
                 raise PackageError(f"Unknown workspace command: {args.workspace_action}")

@@ -66,6 +66,18 @@ def test_local_path_dependency_is_locked_verified_and_compiled_in_place(tmp_path
     assert manager.verify()
 
 
+def test_invalid_local_path_add_rolls_back_the_manifest(tmp_path: Path):
+    project = tmp_path / "consumer"
+    initialize_project(project)
+    manager = PackageManager(project)
+    original = (project / "rifai.toml").read_text(encoding="utf-8")
+    for invalid_path in ("", "/absolute/path", "../missing-package"):
+        with pytest.raises(PackageError):
+            manager.add("missing-package", {"path": invalid_path})
+        assert "missing-package" not in manager.manifest.dependencies
+        assert (project / "rifai.toml").read_text(encoding="utf-8") == original
+
+
 def test_recursive_local_dependencies_and_cycles_are_checked(tmp_path: Path):
     leaf = tmp_path / "leaf"
     _write_package(leaf, "leaf", "pub fn value() -> int { return 40; }\n")

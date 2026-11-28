@@ -196,7 +196,41 @@ jobs:
           /tmp/rifai-phase25-native > /tmp/rifai-phase25-native.txt
           python -c "from pathlib import Path; actual=Path('/tmp/rifai-phase25-native.txt').read_text(encoding='utf-8').strip().splitlines(); expected=['1234567890123456789012345678901234567900', '12', '6', 'point=16', 'Result.Success(Point{x: 7, y: 9})']; assert actual == expected, actual"
           
+      - name: Verify Phase 26 native memory and runtime limits
+        run: |
+          rifai --version
+          rifai native examples/phase26_native_runtime.rif -o /tmp/rifai-phase26-native --gc-threshold 1
+          /tmp/rifai-phase26-native > /tmp/rifai-phase26-native.txt
+          python -c "from pathlib import Path; actual=Path('/tmp/rifai-phase26-native.txt').read_text(encoding='utf-8').strip().splitlines(); expected=['0.30000000000000004', '100', '3']; assert actual == expected, actual"
+          python -m pytest tests/unit/test_phase26_native_limits.py -q
+
       - name: Benchmark Phase 24 native execution
         run: |
           python benchmarks/benchmark_native.py --iterations 100 --repeat 1 --warmup 0 --json /tmp/rifai-phase24-native-bench.json
           python -c "import json; p=json.load(open('/tmp/rifai-phase24-native-bench.json', encoding='utf-8')); assert p['expected_output'] == ['4950']; assert p['reference_vm']['median_ms'] > 0 and p['native_process']['median_ms'] > 0; assert p['native_compiler']"
+
+  windows-native-runtime:
+    name: Windows native runtime tests
+    runs-on: windows-latest
+    env:
+      CC: gcc
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Verify Windows C toolchain
+        run: gcc --version
+
+      - name: Install project and test dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[dev]"
+
+      - name: Run native runtime parity and Win32 file capability tests
+        run: python -m pytest tests/unit/test_phase25_native_runtime.py tests/unit/test_phase26_native_limits.py -q

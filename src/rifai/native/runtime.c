@@ -7,16 +7,26 @@
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <errno.h>
 #include <string.h>
 #ifndef RIF_NATIVE_ALLOW_FILE_IO
 #define RIF_NATIVE_ALLOW_FILE_IO 0
 #endif
 #if RIF_NATIVE_ALLOW_FILE_IO
-#include <errno.h>
 #include <sys/stat.h>
+#if defined(_WIN32)
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#ifndef PATH_MAX
+#define PATH_MAX 32768
+#endif
+#else
 #include <unistd.h>
 #ifndef PATH_MAX
 #define PATH_MAX 4096
+#endif
 #endif
 #endif
 #ifndef RIF_NATIVE_FILE_ROOT
@@ -26,10 +36,39 @@
 #define RIF_NATIVE_MAX_FILE_BYTES ((size_t)1048576)
 #endif
 
+#ifndef RIF_NATIVE_MAX_ALLOC_BYTES
 #define RIF_NATIVE_MAX_ALLOC_BYTES ((size_t)268435456)
-#define RIF_NATIVE_MAX_STRING_BYTES ((size_t)16777216)
+#endif
+#ifndef RIF_NATIVE_MAX_STRING_LENGTH
+#define RIF_NATIVE_MAX_STRING_LENGTH ((size_t)16777216)
+#endif
+#ifndef RIF_NATIVE_MAX_STRING_BYTES
+#define RIF_NATIVE_MAX_STRING_BYTES (RIF_NATIVE_MAX_STRING_LENGTH * 4U)
+#endif
+#ifndef RIF_NATIVE_MAX_INTEGER_BITS
 #define RIF_NATIVE_MAX_INTEGER_BITS ((size_t)1000000)
+#endif
+#ifndef RIF_NATIVE_MAX_ARRAY_ITEMS
 #define RIF_NATIVE_MAX_ARRAY_ITEMS ((size_t)1000000)
+#endif
+#ifndef RIF_NATIVE_MAX_OUTPUT_CHARS
+#define RIF_NATIVE_MAX_OUTPUT_CHARS ((size_t)16777216)
+#endif
+#ifndef RIF_NATIVE_MAX_CALL_DEPTH
+#define RIF_NATIVE_MAX_CALL_DEPTH ((size_t)1024)
+#endif
+#ifndef RIF_NATIVE_MAX_STACK_DEPTH
+#define RIF_NATIVE_MAX_STACK_DEPTH ((size_t)100000)
+#endif
+#ifndef RIF_NATIVE_MAX_STEPS
+#define RIF_NATIVE_MAX_STEPS ((size_t)1000000)
+#endif
+#ifndef RIF_NATIVE_GC_THRESHOLD
+#define RIF_NATIVE_GC_THRESHOLD ((size_t)512)
+#endif
+#ifndef RIF_NATIVE_GC_ENABLED
+#define RIF_NATIVE_GC_ENABLED 1
+#endif
 #define RIF_NATIVE_BIG_BASE UINT64_C(4294967296)
 
 typedef struct {
@@ -97,35 +136,307 @@ struct rif_object {
     } as;
 };
 
+typedef struct {
+    const char *text;
+    rif_bigint value;
+} rif_integer_constant;
+
+typedef enum {
+    RIF_ROOT_INT = 1,
+    RIF_ROOT_FLOAT,
+    RIF_ROOT_BOOL,
+    RIF_ROOT_STRING,
+    RIF_ROOT_OBJECT
+} rif_root_kind;
+
+typedef struct {
+    void *address;
+    rif_root_kind kind;
+    bool active;
+} rif_root_slot;
+
+typedef struct rif_root_frame {
+    rif_root_slot *slots;
+    size_t count;
+    struct rif_root_frame *previous;
+} rif_root_frame;
+
+typedef struct {
+    void *memory;
+    size_t size;
+    bool marked;
+    size_t pending_next;
+} rif_allocation;
+
 static void rif_fail(const char *message);
 static size_t rif_call_depth = 0;
-static void **rif_allocations = NULL;
+static size_t rif_active_stack_slots = 0;
+static size_t rif_executed_steps = 0;
+static size_t rif_output_chars = 0;
+static size_t rif_allocations_since_gc = 0;
+static size_t rif_allocated_bytes = 0;
+static rif_root_frame *rif_root_top = NULL;
+static rif_allocation *rif_allocations = NULL;
 static size_t rif_allocation_count = 0;
 static size_t rif_allocation_capacity = 0;
-static size_t rif_allocated_bytes = 0;
+static rif_integer_constant *rif_integer_constants = NULL;
+static size_t rif_integer_constant_count = 0;
+static size_t rif_integer_constant_capacity = 0;
 
-static void rif_enter_function(void) {
-    if (rif_call_depth >= 1023) {
-        rif_fail("function call-depth limit (1024) exceeded");
-    }
-    ++rif_call_depth;
-}
-
-static void rif_leave_function(void) {
-    if (rif_call_depth == 0) {
-        rif_fail("invalid native call-frame state");
-    }
-    --rif_call_depth;
-}
+static void rif_gc_collect(void);
+static size_t rif_utf8_length(const char *text);
+static void rif_validate_string(const char *text);
 
 static void rif_fail(const char *message) {
     fprintf(stderr, "Rifa'i native runtime error: %s\n", message);
     exit(70);
 }
 
+static void rif_fail_limit(const char *name, size_t limit) {
+    char message[192];
+    int length = snprintf(message, sizeof(message), "%s (%zu) exceeded", name, limit);
+    if (length < 0 || (size_t)length >= sizeof(message)) {
+        rif_fail("configured native runtime limit exceeded");
+    }
+    rif_fail(message);
+}
+
+static int rif_allocation_compare(const void *left_pointer, const void *right_pointer) {
+    const rif_allocation *left = (const rif_allocation *)left_pointer;
+    const rif_allocation *right = (const rif_allocation *)right_pointer;
+    uintptr_t a = (uintptr_t)left->memory;
+    uintptr_t b = (uintptr_t)right->memory;
+    return a < b ? -1 : a > b ? 1 : 0;
+}
+
+static size_t rif_find_allocation(void *pointer) {
+    uintptr_t target = (uintptr_t)pointer;
+    size_t lower = 0, upper = rif_allocation_count;
+    while (lower < upper) {
+        size_t middle = lower + (upper - lower) / 2;
+        uintptr_t current = (uintptr_t)rif_allocations[middle].memory;
+        if (current == target) return middle;
+        if (current < target) lower = middle + 1;
+        else upper = middle;
+    }
+    return SIZE_MAX;
+}
+
+static bool rif_mark_pointer(void *pointer) {
+    size_t index = pointer == NULL ? SIZE_MAX : rif_find_allocation(pointer);
+    if (index == SIZE_MAX || rif_allocations[index].marked) return false;
+    rif_allocations[index].marked = true;
+    return true;
+}
+
+static size_t rif_gc_queue_head = SIZE_MAX;
+static size_t rif_gc_queue_tail = SIZE_MAX;
+
+static void rif_gc_mark_object(rif_object *object) {
+    size_t index = object == NULL ? SIZE_MAX : rif_find_allocation(object);
+    if (index == SIZE_MAX || rif_allocations[index].marked) return;
+    rif_allocations[index].marked = true;
+    rif_allocations[index].pending_next = SIZE_MAX;
+    if (rif_gc_queue_tail == SIZE_MAX) {
+        rif_gc_queue_head = index;
+    } else {
+        rif_allocations[rif_gc_queue_tail].pending_next = index;
+    }
+    rif_gc_queue_tail = index;
+}
+
+static void rif_mark_value(rif_value value) {
+    switch (value.kind) {
+        case RIF_VALUE_INT:
+            (void)rif_mark_pointer(value.as.integer.limbs);
+            break;
+        case RIF_VALUE_STRING:
+            (void)rif_mark_pointer((void *)value.as.string);
+            break;
+        case RIF_VALUE_OBJECT:
+            rif_gc_mark_object(value.as.object);
+            break;
+        case RIF_VALUE_FLOAT:
+        case RIF_VALUE_BOOL:
+            break;
+    }
+}
+
+static void rif_gc_collect(void) {
+#if RIF_NATIVE_GC_ENABLED
+    if (rif_allocation_count == 0) {
+        rif_allocations_since_gc = 0;
+        return;
+    }
+    qsort(
+        rif_allocations,
+        rif_allocation_count,
+        sizeof(rif_allocation),
+        rif_allocation_compare
+    );
+    for (size_t index = 0; index < rif_allocation_count; ++index) {
+        rif_allocations[index].marked = false;
+        rif_allocations[index].pending_next = SIZE_MAX;
+    }
+    rif_gc_queue_head = SIZE_MAX;
+    rif_gc_queue_tail = SIZE_MAX;
+
+    (void)rif_mark_pointer(rif_integer_constants);
+    for (size_t index = 0; index < rif_integer_constant_count; ++index) {
+        rif_mark_value((rif_value){
+            .kind = RIF_VALUE_INT,
+            .as.integer = rif_integer_constants[index].value
+        });
+    }
+
+    for (rif_root_frame *frame = rif_root_top; frame != NULL; frame = frame->previous) {
+        for (size_t index = 0; index < frame->count; ++index) {
+            rif_root_slot slot = frame->slots[index];
+            if (!slot.active) continue;
+            switch (slot.kind) {
+                case RIF_ROOT_INT:
+                    rif_mark_value((rif_value){
+                        .kind=RIF_VALUE_INT,
+                        .as.integer=*(rif_bigint *)slot.address
+                    });
+                    break;
+                case RIF_ROOT_FLOAT:
+                case RIF_ROOT_BOOL:
+                    break;
+                case RIF_ROOT_STRING:
+                    rif_mark_value((rif_value){
+                        .kind=RIF_VALUE_STRING,
+                        .as.string=*(const char **)slot.address
+                    });
+                    break;
+                case RIF_ROOT_OBJECT:
+                    rif_mark_value((rif_value){
+                        .kind=RIF_VALUE_OBJECT,
+                        .as.object=*(rif_object **)slot.address
+                    });
+                    break;
+            }
+        }
+    }
+
+    while (rif_gc_queue_head != SIZE_MAX) {
+        size_t object_index = rif_gc_queue_head;
+        rif_gc_queue_head = rif_allocations[object_index].pending_next;
+        if (rif_gc_queue_head == SIZE_MAX) rif_gc_queue_tail = SIZE_MAX;
+        rif_object *object = (rif_object *)rif_allocations[object_index].memory;
+        if (object->kind == RIF_OBJECT_ARRAY) {
+            (void)rif_mark_pointer(object->as.array.items);
+            for (size_t index = 0; index < object->as.array.length; ++index) {
+                rif_mark_value(object->as.array.items[index]);
+            }
+        } else if (object->kind == RIF_OBJECT_STRUCT) {
+            (void)rif_mark_pointer((void *)object->as.record.names);
+            (void)rif_mark_pointer((void *)object->as.record.types);
+            (void)rif_mark_pointer(object->as.record.values);
+            (void)rif_mark_pointer(object->as.record.initialized);
+            for (size_t index = 0; index < object->as.record.count; ++index) {
+                if (object->as.record.initialized[index]) {
+                    rif_mark_value(object->as.record.values[index]);
+                }
+            }
+        } else if (object->kind == RIF_OBJECT_ENUM) {
+            (void)rif_mark_pointer((void *)object->as.enumeration.types);
+            (void)rif_mark_pointer(object->as.enumeration.values);
+            for (size_t index = 0; index < object->as.enumeration.count; ++index) {
+                rif_mark_value(object->as.enumeration.values[index]);
+            }
+        }
+    }
+
+    size_t write_index = 0;
+    size_t live_bytes = 0;
+    for (size_t read_index = 0; read_index < rif_allocation_count; ++read_index) {
+        rif_allocation item = rif_allocations[read_index];
+        if (item.marked) {
+            rif_allocations[write_index++] = item;
+            live_bytes += item.size;
+        } else {
+            free(item.memory);
+        }
+    }
+    rif_allocation_count = write_index;
+    rif_allocated_bytes = live_bytes;
+    rif_allocations_since_gc = 0;
+#endif
+}
+
+static void rif_gc_safe_point(void) {
+#if RIF_NATIVE_GC_ENABLED
+    if (rif_allocations_since_gc >= RIF_NATIVE_GC_THRESHOLD ||
+        rif_allocated_bytes >= (RIF_NATIVE_MAX_ALLOC_BYTES * 3U) / 4U) {
+        rif_gc_collect();
+    }
+#endif
+}
+
+static void rif_step(
+    rif_root_frame *frame,
+    const size_t *active_slots,
+    size_t active_count
+) {
+    if (frame == NULL || rif_root_top != frame) {
+        rif_fail("invalid native root frame at execution safe point");
+    }
+    for (size_t index = 0; index < frame->count; ++index) {
+        frame->slots[index].active = false;
+    }
+    for (size_t index = 0; index < active_count; ++index) {
+        if (active_slots[index] >= frame->count) {
+            rif_fail("invalid native root slot index");
+        }
+        frame->slots[active_slots[index]].active = true;
+    }
+    if (rif_executed_steps >= RIF_NATIVE_MAX_STEPS) {
+        rif_fail_limit("instruction budget", RIF_NATIVE_MAX_STEPS);
+    }
+    ++rif_executed_steps;
+    rif_gc_safe_point();
+}
+
+static void rif_enter_function(
+    rif_root_frame *frame,
+    rif_root_slot *slots,
+    size_t slot_count,
+    bool is_main
+) {
+    if (is_main) {
+        if (rif_call_depth != 0 || rif_root_top != NULL) {
+            rif_fail("invalid native main-frame state");
+        }
+    } else if (rif_call_depth >= RIF_NATIVE_MAX_CALL_DEPTH) {
+        rif_fail("function call-depth limit exceeded");
+    }
+    if (slot_count > RIF_NATIVE_MAX_STACK_DEPTH - rif_active_stack_slots) {
+        rif_fail("native frame-slot stack budget exceeded");
+    }
+    frame->slots = slots;
+    frame->count = slot_count;
+    frame->previous = rif_root_top;
+    rif_root_top = frame;
+    rif_active_stack_slots += slot_count;
+    ++rif_call_depth;
+}
+
+static void rif_leave_function(rif_root_frame *frame) {
+    if (rif_call_depth == 0 || rif_root_top != frame) {
+        rif_fail("invalid native call-frame state");
+    }
+    rif_root_top = frame->previous;
+    if (rif_active_stack_slots < frame->count) {
+        rif_fail("invalid native frame-slot accounting");
+    }
+    rif_active_stack_slots -= frame->count;
+    --rif_call_depth;
+}
+
 static void rif_cleanup(void) {
     for (size_t index = 0; index < rif_allocation_count; ++index) {
-        free(rif_allocations[index]);
+        free(rif_allocations[index].memory);
     }
     free(rif_allocations);
     rif_allocations = NULL;
@@ -137,18 +448,20 @@ static void rif_cleanup(void) {
 static void *rif_alloc(size_t size) {
     if (size == 0) size = 1;
     if (size > RIF_NATIVE_MAX_ALLOC_BYTES - rif_allocated_bytes) {
-        rif_fail("native cumulative allocation limit exceeded (256 MiB)");
+        rif_fail("native live allocation limit exceeded");
     }
     void *memory = calloc(1, size);
     if (memory == NULL) rif_fail("native memory allocation failed");
     if (rif_allocation_count == rif_allocation_capacity) {
-        size_t next_capacity = rif_allocation_capacity == 0 ? 32 : rif_allocation_capacity * 2;
+        size_t next_capacity = rif_allocation_capacity == 0 ? 64 : rif_allocation_capacity * 2;
         if (next_capacity < rif_allocation_capacity ||
-            next_capacity > SIZE_MAX / sizeof(void *)) {
+            next_capacity > SIZE_MAX / sizeof(rif_allocation)) {
             free(memory);
             rif_fail("native allocation registry overflow");
         }
-        void **next = (void **)realloc(rif_allocations, next_capacity * sizeof(void *));
+        rif_allocation *next = (rif_allocation *)realloc(
+            rif_allocations, next_capacity * sizeof(rif_allocation)
+        );
         if (next == NULL) {
             free(memory);
             rif_fail("native allocation registry exhausted");
@@ -156,8 +469,9 @@ static void *rif_alloc(size_t size) {
         rif_allocations = next;
         rif_allocation_capacity = next_capacity;
     }
-    rif_allocations[rif_allocation_count++] = memory;
+    rif_allocations[rif_allocation_count++] = (rif_allocation){memory, size, false, SIZE_MAX};
     rif_allocated_bytes += size;
+    ++rif_allocations_since_gc;
     return memory;
 }
 
@@ -174,7 +488,7 @@ static size_t rif_i_bit_length(const rif_bigint *value) {
 
 static void rif_i_check_limit(const rif_bigint *value) {
     if (rif_i_bit_length(value) > RIF_NATIVE_MAX_INTEGER_BITS) {
-        rif_fail("integer bit limit (1000000) exceeded");
+        rif_fail_limit("integer bit limit", RIF_NATIVE_MAX_INTEGER_BITS);
     }
 }
 
@@ -191,15 +505,6 @@ static rif_bigint rif_i_normalize(rif_bigint value) {
     rif_i_check_limit(&value);
     return value;
 }
-
-typedef struct {
-    const char *text;
-    rif_bigint value;
-} rif_integer_constant;
-
-static rif_integer_constant *rif_integer_constants = NULL;
-static size_t rif_integer_constant_count = 0;
-static size_t rif_integer_constant_capacity = 0;
 
 static rif_bigint rif_i_parse_decimal(const char *text) {
     if (text == NULL || *text == '\0') rif_fail("invalid integer constant");
@@ -342,7 +647,7 @@ static rif_bigint rif_i_mul(rif_bigint left, rif_bigint right) {
     if (left.sign == 0 || right.sign == 0) return rif_i_zero();
     if (left.length > RIF_NATIVE_MAX_INTEGER_BITS / 32 + 1 ||
         right.length > RIF_NATIVE_MAX_INTEGER_BITS / 32 + 1) {
-        rif_fail("integer bit limit (1000000) exceeded");
+        rif_fail_limit("integer bit limit", RIF_NATIVE_MAX_INTEGER_BITS);
     }
     size_t count = left.length + right.length;
     uint32_t *limbs = (uint32_t *)rif_alloc(count * sizeof(uint32_t));
@@ -488,13 +793,17 @@ static rif_bigint rif_i_mod(rif_bigint left, rif_bigint right) {
     return remainder;
 }
 
+static char *rif_i_to_string(rif_bigint value);
+
 static double rif_i_to_double(rif_bigint value) {
-    double result = 0.0;
-    for (size_t index = value.length; index > 0; --index) {
-        result = result * 4294967296.0 + (double)value.limbs[index - 1];
+    if (value.length == 0) return value.sign < 0 ? -0.0 : 0.0;
+    char *decimal = rif_i_to_string(value);
+    errno = 0;
+    char *end = NULL;
+    double result = strtod(decimal, &end);
+    if (end == decimal || *end != '\0' || errno == ERANGE || !isfinite(result)) {
+        rif_fail("integer cannot be represented as a finite float");
     }
-    if (value.sign < 0) result = -result;
-    if (!isfinite(result)) rif_fail("integer cannot be represented as a finite float");
     return result;
 }
 
@@ -605,19 +914,7 @@ static uint64_t rif_i_top_bits(const rif_bigint *value, size_t count) {
 
 static double rif_i_div_to_float(rif_bigint left, rif_bigint right) {
     if (right.sign == 0) rif_fail("division by zero");
-    if (left.sign == 0) return 0.0;
-    size_t left_bits = rif_i_bit_length(&left);
-    size_t right_bits = rif_i_bit_length(&right);
-    size_t left_count = left_bits < 53 ? left_bits : 53;
-    size_t right_count = right_bits < 53 ? right_bits : 53;
-    uint64_t left_top = rif_i_top_bits(&left, left_count);
-    uint64_t right_top = rif_i_top_bits(&right, right_count);
-    double left_mantissa = (double)left_top / ldexp(1.0, (int)(left_count - 1));
-    double right_mantissa = (double)right_top / ldexp(1.0, (int)(right_count - 1));
-    int exponent = (int)(left_bits - 1) - (int)(right_bits - 1);
-    double result = ldexp(left_mantissa / right_mantissa, exponent);
-    if (left.sign != right.sign) result = -result;
-    return rif_f_result(result);
+    return rif_f_div(rif_i_to_double(left), rif_i_to_double(right));
 }
 
 static double rif_sqrt(double value) {
@@ -625,20 +922,123 @@ static double rif_sqrt(double value) {
     return rif_f_result(sqrt(value));
 }
 
-static const char *rif_to_string_f64(double value) {
+static bool rif_same_float(double left, double right) {
+    uint64_t left_bits = 0, right_bits = 0;
+    memcpy(&left_bits, &left, sizeof(left_bits));
+    memcpy(&right_bits, &right, sizeof(right_bits));
+    return left_bits == right_bits;
+}
+
+/* Shortest round-tripping decimal with Python repr's fixed/scientific thresholds. */
+static void rif_format_float(double value, char *output, size_t capacity) {
     if (!isfinite(value)) rif_fail("cannot format a non-finite float");
-    char buffer[64];
-    int length = snprintf(buffer, sizeof(buffer), "%.17g", value);
-    if (length < 0 || (size_t)length >= sizeof(buffer)) rif_fail("could not format float as string");
-    bool has_fraction = false;
-    for (int index = 0; index < length; ++index) {
-        if (buffer[index] == '.' || buffer[index] == 'e' || buffer[index] == 'E') {
-            has_fraction = true; break;
+    if (value == 0.0) {
+        const char *zero = signbit(value) ? "-0.0" : "0.0";
+        if (strlen(zero) + 1 > capacity) rif_fail("float formatting buffer is too small");
+        strcpy(output, zero);
+        return;
+    }
+
+    char candidate[64];
+    bool found = false;
+    for (int precision = 1; precision <= 17; ++precision) {
+        int count = snprintf(candidate, sizeof(candidate), "%.*g", precision, value);
+        if (count < 0 || (size_t)count >= sizeof(candidate)) {
+            rif_fail("could not format float as string");
+        }
+        char *end = NULL;
+        double parsed = strtod(candidate, &end);
+        if (end != candidate && *end == '\0' && rif_same_float(parsed, value)) {
+            found = true;
+            break;
         }
     }
-    if (!has_fraction) { buffer[length++] = '.'; buffer[length++] = '0'; buffer[length] = '\0'; }
-    char *result = (char *)rif_alloc((size_t)length + 1);
-    memcpy(result, buffer, (size_t)length + 1);
+    if (!found) {
+        int count = snprintf(candidate, sizeof(candidate), "%.17g", value);
+        if (count < 0 || (size_t)count >= sizeof(candidate)) rif_fail("could not format float as string");
+    }
+
+    bool negative = candidate[0] == '-';
+    const char *body = candidate + (negative ? 1 : 0);
+    const char *exponent_marker = strchr(body, 'e');
+    if (exponent_marker == NULL) exponent_marker = strchr(body, 'E');
+    int explicit_exponent = exponent_marker == NULL ? 0 : atoi(exponent_marker + 1);
+    const char *mantissa_end = exponent_marker == NULL ? body + strlen(body) : exponent_marker;
+    char digits[64];
+    size_t digit_count = 0;
+    size_t digits_before_point = 0;
+    bool point_seen = false;
+    for (const char *cursor = body; cursor < mantissa_end; ++cursor) {
+        if (*cursor == '.') { point_seen = true; continue; }
+        if (*cursor >= '0' && *cursor <= '9') {
+            if (!point_seen) ++digits_before_point;
+            digits[digit_count++] = *cursor;
+        }
+    }
+    size_t leading_zeroes = 0;
+    while (leading_zeroes < digit_count && digits[leading_zeroes] == '0') ++leading_zeroes;
+    if (leading_zeroes == digit_count) {
+        const char *zero = negative ? "-0.0" : "0.0";
+        if (strlen(zero) + 1 > capacity) rif_fail("float formatting buffer is too small");
+        strcpy(output, zero);
+        return;
+    }
+    int decimal_exponent = (int)digits_before_point + explicit_exponent
+        - (int)leading_zeroes - 1;
+    size_t first = leading_zeroes;
+    while (digit_count > first + 1 && digits[digit_count - 1] == '0') --digit_count;
+    size_t significant_count = digit_count - first;
+    size_t position = 0;
+    if (negative) output[position++] = '-';
+
+    if (decimal_exponent >= -4 && decimal_exponent < 16) {
+        int decimal_position = decimal_exponent + 1;
+        if (decimal_position <= 0) {
+            output[position++] = '0';
+            output[position++] = '.';
+            for (int index = 0; index < -decimal_position; ++index) output[position++] = '0';
+            memcpy(output + position, digits + first, significant_count);
+            position += significant_count;
+        } else if ((size_t)decimal_position >= significant_count) {
+            memcpy(output + position, digits + first, significant_count);
+            position += significant_count;
+            for (size_t index = significant_count; index < (size_t)decimal_position; ++index) output[position++] = '0';
+            output[position++] = '.';
+            output[position++] = '0';
+        } else {
+            memcpy(output + position, digits + first, (size_t)decimal_position);
+            position += (size_t)decimal_position;
+            output[position++] = '.';
+            memcpy(output + position, digits + first + decimal_position, significant_count - (size_t)decimal_position);
+            position += significant_count - (size_t)decimal_position;
+        }
+    } else {
+        output[position++] = digits[first];
+        if (significant_count > 1) {
+            output[position++] = '.';
+            memcpy(output + position, digits + first + 1, significant_count - 1);
+            position += significant_count - 1;
+        }
+        output[position++] = 'e';
+        output[position++] = decimal_exponent < 0 ? '-' : '+';
+        unsigned magnitude = (unsigned)(decimal_exponent < 0 ? -decimal_exponent : decimal_exponent);
+        if (magnitude < 10) output[position++] = '0';
+        char exponent_buffer[16];
+        int exponent_length = snprintf(exponent_buffer, sizeof(exponent_buffer), "%u", magnitude);
+        if (exponent_length < 1 || (size_t)exponent_length > sizeof(exponent_buffer)) rif_fail("float exponent formatting failed");
+        memcpy(output + position, exponent_buffer, (size_t)exponent_length);
+        position += (size_t)exponent_length;
+    }
+    if (position + 1 > capacity) rif_fail("float formatting buffer is too small");
+    output[position] = '\0';
+}
+
+static const char *rif_to_string_f64(double value) {
+    char buffer[96];
+    rif_format_float(value, buffer, sizeof(buffer));
+    size_t length = strlen(buffer);
+    char *result = (char *)rif_alloc(length + 1);
+    memcpy(result, buffer, length + 1);
     return result;
 }
 
@@ -690,10 +1090,11 @@ static const char *rif_str_concat(const char *left, const char *right) {
     size_t right_length = strlen(right);
     if (right_length > SIZE_MAX - left_length - 1) rif_fail("string concatenation length overflow");
     size_t total = left_length + right_length;
-    if (total > RIF_NATIVE_MAX_STRING_BYTES) rif_fail("string length limit (16777216 bytes) exceeded");
+    if (total > RIF_NATIVE_MAX_STRING_BYTES) rif_fail("string byte-size limit exceeded");
     char *result = (char *)rif_alloc(total + 1);
     memcpy(result, left, left_length);
     memcpy(result + left_length, right, right_length + 1);
+    rif_validate_string(result);
     return result;
 }
 
@@ -736,6 +1137,15 @@ static size_t rif_utf8_length(const char *text) {
     return count;
 }
 
+static void rif_validate_string(const char *text) {
+    if (text == NULL) rif_fail("string value is null");
+    size_t bytes = strlen(text);
+    if (bytes > RIF_NATIVE_MAX_STRING_BYTES) rif_fail("string byte-size limit exceeded");
+    if (rif_utf8_length(text) > RIF_NATIVE_MAX_STRING_LENGTH) {
+        rif_fail_limit("string length limit", RIF_NATIVE_MAX_STRING_LENGTH);
+    }
+}
+
 static const char *rif_substring(const char *text, rif_bigint start_value, rif_bigint end_value) {
     size_t start = rif_i_to_size(start_value, "substring indices are outside the string bounds");
     size_t end = rif_i_to_size(end_value, "substring indices are outside the string bounds");
@@ -753,6 +1163,7 @@ static const char *rif_substring(const char *text, rif_bigint start_value, rif_b
     char *result = (char *)rif_alloc(length + 1);
     memcpy(result, text + byte_start, length);
     result[length] = '\0';
+    rif_validate_string(result);
     return result;
 }
 
@@ -824,7 +1235,7 @@ static rif_object *rif_object_new(rif_object_kind kind, const char *type_name) {
 }
 
 static rif_object *rif_array_new(const char *element_type, size_t count) {
-    if (count > RIF_NATIVE_MAX_ARRAY_ITEMS) rif_fail("array item limit (1000000) exceeded");
+    if (count > RIF_NATIVE_MAX_ARRAY_ITEMS) rif_fail_limit("array item limit", RIF_NATIVE_MAX_ARRAY_ITEMS);
     rif_object *object = rif_object_new(RIF_OBJECT_ARRAY, NULL);
     object->as.array.element_type = element_type;
     object->as.array.length = count;
@@ -864,7 +1275,7 @@ static void rif_array_push(rif_object *object, rif_value value) {
     if (object == NULL || object->kind != RIF_OBJECT_ARRAY) rif_fail("push expects an array");
     rif_array_data *array = &object->as.array;
     if (!rif_value_matches(value, array->element_type)) rif_fail("push element has the wrong runtime type");
-    if (array->length >= RIF_NATIVE_MAX_ARRAY_ITEMS) rif_fail("array item limit (1000000) exceeded");
+    if (array->length >= RIF_NATIVE_MAX_ARRAY_ITEMS) rif_fail_limit("array item limit", RIF_NATIVE_MAX_ARRAY_ITEMS);
     if (array->length == array->capacity) {
         size_t next = array->capacity == 0 ? 4 : array->capacity * 2;
         if (next < array->capacity || next > RIF_NATIVE_MAX_ARRAY_ITEMS) next = RIF_NATIVE_MAX_ARRAY_ITEMS;
@@ -1056,20 +1467,37 @@ static void rif_format_value(rif_string_builder *builder, rif_value value, size_
 static const char *rif_value_to_string(rif_value value) {
     rif_string_builder builder = {NULL, 0, 0};
     rif_format_value(&builder, value, 0);
-    return rif_sb_finish(&builder);
+    const char *rendered = rif_sb_finish(&builder);
+    rif_validate_string(rendered);
+    return rendered;
 }
 
 static void rif_print_value(rif_value value) {
-    puts(rif_value_to_string(value));
+    const char *rendered = rif_value_to_string(value);
+    size_t character_count = rif_utf8_length(rendered);
+    if (character_count > RIF_NATIVE_MAX_OUTPUT_CHARS - rif_output_chars) {
+        rif_fail("captured output limit exceeded");
+    }
+    rif_output_chars += character_count;
+    size_t byte_count = strlen(rendered);
+    if (byte_count != 0 && fwrite(rendered, 1, byte_count, stdout) != byte_count) {
+        rif_fail("could not write program output");
+    }
+    if (fputc('\n', stdout) == EOF) rif_fail("could not write program output");
 }
 
 #if RIF_NATIVE_ALLOW_FILE_IO
+
 static char *rif_path_join(const char *left, const char *right) {
     size_t a = strlen(left), b = strlen(right);
     if (a + b + 2 > PATH_MAX) rif_fail("file path is too long");
     char *result = (char *)rif_alloc(a + b + 2);
     memcpy(result, left, a);
+#if defined(_WIN32)
+    if (a > 0 && left[a - 1] != '\\' && left[a - 1] != '/') result[a++] = '\\';
+#else
     if (a > 0 && left[a - 1] != '/') result[a++] = '/';
+#endif
     memcpy(result + a, right, b + 1);
     return result;
 }
@@ -1077,13 +1505,14 @@ static char *rif_path_join(const char *left, const char *right) {
 static void rif_validate_relative_path(const char *path) {
     if (path == NULL || path[0] == '\0' || path[0] == '/' ||
         strchr(path, '\\') != NULL || strchr(path, ':') != NULL) {
-        rif_fail("file path must be a non-empty relative path");
+        rif_fail("file path must be a non-empty relative path using '/' separators");
     }
     const char *segment = path;
     for (const char *cursor = path;; ++cursor) {
         if (*cursor == '/' || *cursor == '\0') {
             size_t length = (size_t)(cursor - segment);
-            if (length == 2 && segment[0] == '.' && segment[1] == '.') {
+            if (length == 0 || (length == 1 && segment[0] == '.') ||
+                (length == 2 && segment[0] == '.' && segment[1] == '.')) {
                 rif_fail("file path contains an invalid or escaping path segment");
             }
             segment = cursor + 1;
@@ -1094,66 +1523,169 @@ static void rif_validate_relative_path(const char *path) {
 
 static bool rif_path_inside_root(const char *root, const char *resolved) {
     size_t length = strlen(root);
+#if defined(_WIN32)
+    if (length == 3 && root[1] == ':' && (root[2] == '\\' || root[2] == '/')) {
+        return _strnicmp(root, resolved, 3) == 0;
+    }
+    while (length > 3 && (root[length - 1] == '\\' || root[length - 1] == '/')) --length;
+    if (_strnicmp(root, resolved, length) != 0) return false;
+    return resolved[length] == '\0' || resolved[length] == '\\' || resolved[length] == '/';
+#else
     if (length == 1 && root[0] == '/') return resolved[0] == '/';
     if (strncmp(root, resolved, length) != 0) return false;
     return resolved[length] == '\0' || resolved[length] == '/';
+#endif
+}
+
+#if defined(_WIN32)
+static bool rif_windows_final_path(const char *path, char output[PATH_MAX]) {
+    HANDLE handle = CreateFileA(
+        path,
+        FILE_READ_ATTRIBUTES,
+        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+        NULL,
+        OPEN_EXISTING,
+        FILE_FLAG_BACKUP_SEMANTICS,
+        NULL
+    );
+    if (handle == INVALID_HANDLE_VALUE) return false;
+    char raw[PATH_MAX];
+    DWORD length = GetFinalPathNameByHandleA(
+        handle, raw, (DWORD)sizeof(raw), FILE_NAME_NORMALIZED | VOLUME_NAME_DOS
+    );
+    bool path_failed = length == 0 || length >= sizeof(raw);
+    DWORD path_error = path_failed ? GetLastError() : ERROR_SUCCESS;
+    CloseHandle(handle);
+    if (path_failed) {
+        SetLastError(path_error == ERROR_SUCCESS ? ERROR_INSUFFICIENT_BUFFER : path_error);
+        return false;
+    }
+    const char *normalized = raw;
+    if (strncmp(raw, "\\\\?\\UNC\\", 8) == 0) {
+        int written = snprintf(output, PATH_MAX, "\\\\%s", raw + 8);
+        return written > 0 && written < PATH_MAX;
+    }
+    if (strncmp(raw, "\\\\?\\", 4) == 0) normalized = raw + 4;
+    size_t size = strlen(normalized);
+    if (size + 1 > PATH_MAX) return false;
+    memcpy(output, normalized, size + 1);
+    return true;
+}
+#endif
+
+static void rif_resolve_root(char root[PATH_MAX]) {
+#if defined(_WIN32)
+    if (!rif_windows_final_path(RIF_NATIVE_FILE_ROOT, root)) {
+        rif_fail("configured file root is unavailable");
+    }
+#else
+    if (realpath(RIF_NATIVE_FILE_ROOT, root) == NULL) {
+        rif_fail("configured file root is unavailable");
+    }
+#endif
 }
 
 static char *rif_resolve_existing(const char *relative, bool missing_ok) {
     rif_validate_relative_path(relative);
     char root[PATH_MAX];
-    if (realpath(RIF_NATIVE_FILE_ROOT, root) == NULL) rif_fail("configured file root is unavailable");
+    rif_resolve_root(root);
     char *candidate = rif_path_join(root, relative);
     char resolved[PATH_MAX];
+#if defined(_WIN32)
+    if (!rif_windows_final_path(candidate, resolved)) {
+        DWORD error = GetLastError();
+        if (missing_ok && (error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND)) return NULL;
+        rif_fail("file does not exist or cannot be resolved");
+    }
+#else
     if (realpath(candidate, resolved) == NULL) {
         if (missing_ok && (errno == ENOENT || errno == ENOTDIR)) return NULL;
         rif_fail("file does not exist or cannot be resolved");
     }
-    if (!rif_path_inside_root(root, resolved)) rif_fail("file path escapes the configured file root");
+#endif
+    if (!rif_path_inside_root(root, resolved)) {
+        rif_fail("file path escapes the configured file root");
+    }
     char *result = (char *)rif_alloc(strlen(resolved) + 1);
     strcpy(result, resolved);
     return result;
 }
 
 static bool rif_file_exists(const char *relative) {
-    if (!RIF_NATIVE_ALLOW_FILE_IO) rif_fail("file I/O capability is disabled");
     char *path = rif_resolve_existing(relative, true);
     if (path == NULL) return false;
+#if defined(_WIN32)
+    DWORD attributes = GetFileAttributesA(path);
+    if (attributes == INVALID_FILE_ATTRIBUTES) {
+        DWORD error = GetLastError();
+        if (error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND) return false;
+        rif_fail("could not inspect file");
+    }
+    return (attributes & FILE_ATTRIBUTE_DIRECTORY) == 0;
+#else
     struct stat status;
     if (stat(path, &status) != 0) {
         if (errno == ENOENT || errno == ENOTDIR) return false;
         rif_fail("could not inspect file");
     }
     return S_ISREG(status.st_mode);
+#endif
 }
 
 static const char *rif_read_text(const char *relative) {
-    if (!RIF_NATIVE_ALLOW_FILE_IO) rif_fail("file I/O capability is disabled");
     char *path = rif_resolve_existing(relative, false);
+#if defined(_WIN32)
+    HANDLE handle = CreateFileA(
+        path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING,
+        FILE_ATTRIBUTE_NORMAL, NULL
+    );
+    if (handle == INVALID_HANDLE_VALUE) rif_fail("could not open file for reading");
+    LARGE_INTEGER size;
+    if (!GetFileSizeEx(handle, &size) || size.QuadPart < 0 ||
+        (uint64_t)size.QuadPart > (uint64_t)RIF_NATIVE_MAX_FILE_BYTES) {
+        CloseHandle(handle);
+        rif_fail("file exceeds the configured read limit");
+    }
+    size_t length = (size_t)size.QuadPart;
+    char *content = (char *)rif_alloc(length + 1);
+    size_t offset = 0;
+    while (offset < length) {
+        DWORD chunk = (DWORD)((length - offset) > UINT32_MAX ? UINT32_MAX : (length - offset));
+        DWORD read_count = 0;
+        if (!ReadFile(handle, content + offset, chunk, &read_count, NULL) || read_count == 0) {
+            CloseHandle(handle);
+            rif_fail("could not read file");
+        }
+        offset += read_count;
+    }
+    CloseHandle(handle);
+#else
     FILE *handle = fopen(path, "rb");
     if (handle == NULL) rif_fail("could not open file for reading");
     if (fseek(handle, 0, SEEK_END) != 0) { fclose(handle); rif_fail("could not seek input file"); }
-    long length = ftell(handle);
-    if (length < 0 || (unsigned long)length > RIF_NATIVE_MAX_FILE_BYTES) {
-        fclose(handle); rif_fail("file exceeds the configured read limit (1048576 bytes)");
+    long file_length = ftell(handle);
+    if (file_length < 0 || (unsigned long)file_length > RIF_NATIVE_MAX_FILE_BYTES) {
+        fclose(handle); rif_fail("file exceeds the configured read limit");
     }
     if (fseek(handle, 0, SEEK_SET) != 0) { fclose(handle); rif_fail("could not rewind input file"); }
-    char *content = (char *)rif_alloc((size_t)length + 1);
-    size_t read_count = fread(content, 1, (size_t)length, handle);
-    if (ferror(handle) || read_count != (size_t)length) { fclose(handle); rif_fail("could not read file"); }
+    size_t length = (size_t)file_length;
+    char *content = (char *)rif_alloc(length + 1);
+    size_t read_count = fread(content, 1, length, handle);
+    if (ferror(handle) || read_count != length) { fclose(handle); rif_fail("could not read file"); }
     fclose(handle);
-    if (memchr(content, '\0', read_count) != NULL) rif_fail("native strings do not support NUL bytes in file content");
-    content[read_count] = '\0';
-    if (!rif_utf8_valid((const unsigned char *)content)) rif_fail("file is not valid UTF-8 text");
-    if (read_count > RIF_NATIVE_MAX_STRING_BYTES) rif_fail("string length limit exceeded");
+#endif
+    if (memchr(content, '\0', length) != NULL) {
+        rif_fail("native strings do not support NUL bytes in file content");
+    }
+    content[length] = '\0';
+    rif_validate_string(content);
     return content;
 }
 
 static bool rif_write_text(const char *relative, const char *content) {
-    if (!RIF_NATIVE_ALLOW_FILE_IO) rif_fail("file I/O capability is disabled");
     rif_validate_relative_path(relative);
     size_t length = strlen(content);
-    if (length > RIF_NATIVE_MAX_FILE_BYTES) rif_fail("file exceeds the configured write limit (1048576 bytes)");
+    if (length > RIF_NATIVE_MAX_FILE_BYTES) rif_fail("file exceeds the configured write limit");
     char *copy = (char *)rif_alloc(strlen(relative) + 1);
     strcpy(copy, relative);
     char *slash = strrchr(copy, '/');
@@ -1168,22 +1700,92 @@ static bool rif_write_text(const char *relative, const char *content) {
         parent_relative[0] = '\0';
     }
     if (*filename == '\0') rif_fail("file path has no filename");
+
     char root[PATH_MAX], parent[PATH_MAX];
-    if (realpath(RIF_NATIVE_FILE_ROOT, root) == NULL) rif_fail("configured file root is unavailable");
+    rif_resolve_root(root);
     if (parent_relative[0] == '\0') {
         strcpy(parent, root);
     } else {
         char *parent_candidate = rif_path_join(root, parent_relative);
-        if (realpath(parent_candidate, parent) == NULL) rif_fail("file parent directory does not exist");
+#if defined(_WIN32)
+        if (!rif_windows_final_path(parent_candidate, parent)) {
+            rif_fail("file parent directory does not exist");
+        }
+        DWORD parent_attributes = GetFileAttributesA(parent);
+        if (parent_attributes == INVALID_FILE_ATTRIBUTES ||
+            (parent_attributes & FILE_ATTRIBUTE_DIRECTORY) == 0) {
+            rif_fail("file parent path is not a directory");
+        }
+#else
+        if (realpath(parent_candidate, parent) == NULL) {
+            rif_fail("file parent directory does not exist");
+        }
+        struct stat parent_status;
+        if (stat(parent, &parent_status) != 0 || !S_ISDIR(parent_status.st_mode)) {
+            rif_fail("file parent path is not a directory");
+        }
+#endif
     }
-    if (!rif_path_inside_root(root, parent)) rif_fail("file path escapes the configured file root");
+    if (!rif_path_inside_root(root, parent)) {
+        rif_fail("file path escapes the configured file root");
+    }
     char *target = rif_path_join(parent, filename);
     static unsigned long sequence = 0;
     char temporary[PATH_MAX];
+
+#if defined(_WIN32)
+    HANDLE handle = INVALID_HANDLE_VALUE;
+    for (unsigned attempt = 0; attempt < 32; ++attempt) {
+        unsigned long token = ++sequence;
+        int written = snprintf(
+            temporary, sizeof(temporary), "%s\\.rifai-native-%lu-%u.tmp",
+            parent, token, attempt
+        );
+        if (written < 0 || (size_t)written >= sizeof(temporary)) {
+            rif_fail("temporary file path is too long");
+        }
+        handle = CreateFileA(
+            temporary, GENERIC_WRITE, 0, NULL, CREATE_NEW,
+            FILE_ATTRIBUTE_TEMPORARY, NULL
+        );
+        if (handle != INVALID_HANDLE_VALUE) break;
+        DWORD error = GetLastError();
+        if (error != ERROR_FILE_EXISTS && error != ERROR_ALREADY_EXISTS) {
+            rif_fail("could not create temporary output file");
+        }
+    }
+    if (handle == INVALID_HANDLE_VALUE) rif_fail("could not reserve a temporary output file");
+    size_t offset = 0;
+    while (offset < length) {
+        DWORD chunk = (DWORD)((length - offset) > UINT32_MAX ? UINT32_MAX : (length - offset));
+        DWORD written = 0;
+        if (!WriteFile(handle, content + offset, chunk, &written, NULL) || written == 0) {
+            CloseHandle(handle);
+            DeleteFileA(temporary);
+            rif_fail("could not write output file");
+        }
+        offset += written;
+    }
+    bool ok = FlushFileBuffers(handle) != 0;
+    if (!CloseHandle(handle)) ok = false;
+    if (!ok) {
+        DeleteFileA(temporary);
+        rif_fail("could not flush output file");
+    }
+    if (!MoveFileExA(
+        temporary, target, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH
+    )) {
+        DeleteFileA(temporary);
+        rif_fail("could not atomically replace output file");
+    }
+#else
     FILE *handle = NULL;
     for (unsigned attempt = 0; attempt < 32; ++attempt) {
         unsigned long token = ++sequence;
-        int written = snprintf(temporary, sizeof(temporary), "%s/.rifai-native-%lu-%u.tmp", parent, token, attempt);
+        int written = snprintf(
+            temporary, sizeof(temporary), "%s/.rifai-native-%lu-%u.tmp",
+            parent, token, attempt
+        );
         if (written < 0 || (size_t)written >= sizeof(temporary)) rif_fail("temporary file path is too long");
         handle = fopen(temporary, "wbx");
         if (handle != NULL) break;
@@ -1196,6 +1798,7 @@ static bool rif_write_text(const char *relative, const char *content) {
     if (fclose(handle) != 0) ok = false;
     if (!ok) { remove(temporary); rif_fail("could not write output file"); }
     if (rename(temporary, target) != 0) { remove(temporary); rif_fail("could not atomically replace output file"); }
+#endif
     return true;
 }
 

@@ -196,6 +196,17 @@ def _run_native_command(
     emit_c_path: Path | None = None,
     optimize: bool = True,
     allow_file_io: bool = False,
+    max_steps: int = 1_000_000,
+    max_stack_depth: int = 100_000,
+    max_call_depth: int = 1_024,
+    max_string_length: int = 16 * 1024 * 1024,
+    max_output_chars: int = 16 * 1024 * 1024,
+    max_integer_bits: int = 1_000_000,
+    max_array_items: int = 1_000_000,
+    max_file_bytes: int = 1_048_576,
+    max_alloc_bytes: int = 256 * 1024 * 1024,
+    gc_threshold: int = 512,
+    gc_enabled: bool = True,
 ) -> int:
     if file_path.suffix.lower() != ".rif":
         print(f"[native] Expected a .rif source file, got: {file_path}", file=sys.stderr)
@@ -217,6 +228,17 @@ def _run_native_command(
         result = NativeCompiler(
             allow_file_io=allow_file_io,
             file_root=file_path.resolve().parent if allow_file_io else None,
+            max_steps=max_steps,
+            max_stack_depth=max_stack_depth,
+            max_call_depth=max_call_depth,
+            max_string_length=max_string_length,
+            max_output_chars=max_output_chars,
+            max_integer_bits=max_integer_bits,
+            max_array_items=max_array_items,
+            max_file_bytes=max_file_bytes,
+            max_alloc_bytes=max_alloc_bytes,
+            gc_threshold=gc_threshold,
+            gc_enabled=gc_enabled,
         ).compile(
             compilation.ir_module,
             target,
@@ -533,6 +555,17 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Allow file I/O built-ins, confined to the source file's directory.",
     )
+    native_parser.add_argument("--max-steps", type=int, default=1_000_000, help="Maximum executed IR operations and terminators.")
+    native_parser.add_argument("--max-stack-depth", type=int, default=100_000, help="Maximum reserved C-frame local, SSA, edge-copy, and root slots across active calls.")
+    native_parser.add_argument("--max-call-depth", type=int, default=1_024, help="Maximum active native call frames, including main.")
+    native_parser.add_argument("--max-string-length", type=int, default=16 * 1024 * 1024, help="Maximum Unicode code points per string.")
+    native_parser.add_argument("--max-output-chars", type=int, default=16 * 1024 * 1024, help="Maximum total printed Unicode code points.")
+    native_parser.add_argument("--max-integer-bits", type=int, default=1_000_000, help="Maximum integer bit length.")
+    native_parser.add_argument("--max-array-items", type=int, default=1_000_000, help="Maximum items in one array.")
+    native_parser.add_argument("--max-file-bytes", type=int, default=1_048_576, help="Maximum bytes read or written per file.")
+    native_parser.add_argument("--max-alloc-bytes", type=int, default=256 * 1024 * 1024, help="Maximum live tracked native allocation bytes.")
+    native_parser.add_argument("--gc-threshold", type=int, default=512, help="Tracked allocations between safe-point GC cycles.")
+    native_parser.add_argument("--no-gc", action="store_true", help="Disable automatic mark-and-sweep collection.")
 
     run_parser = subparsers.add_parser(
         "run",
@@ -622,6 +655,17 @@ def main(argv: Sequence[str] | None = None) -> int:
             emit_c_path=args.emit_c,
             optimize=not args.no_optimize,
             allow_file_io=args.allow_file_io,
+            max_steps=args.max_steps,
+            max_stack_depth=args.max_stack_depth,
+            max_call_depth=args.max_call_depth,
+            max_string_length=args.max_string_length,
+            max_output_chars=args.max_output_chars,
+            max_integer_bits=args.max_integer_bits,
+            max_array_items=args.max_array_items,
+            max_file_bytes=args.max_file_bytes,
+            max_alloc_bytes=args.max_alloc_bytes,
+            gc_threshold=args.gc_threshold,
+            gc_enabled=not args.no_gc,
         )
     if args.command == "run":
         return _run_command(args.file, optimize=not args.no_optimize)

@@ -29,6 +29,7 @@ Rifa'i (.rif) is a custom statically typed programming language with a Python-ho
 - **Phase 23 — Runtime Execution Architecture (Complete):** Added private runtime superinstructions for hot integer-local updates and compare/branch sequences, reduced user-function frame allocation/copying, preserved debugger instruction visibility and exact logical instruction accounting, and benchmarked optimized versus canonical dispatch without changing bytecode v7.
 - **Phase 24 — Native Compilation Backend (Complete):** Added direct typed-IR to C11 code generation and Clang/GCC compilation as an opt-in standalone executable target, without changing bytecode v7.
 - **Phase 25 — Native Runtime Parity (Complete):** Extended the native runtime with bounded arbitrary-precision integers, reference-backed arrays and structs, unit/payload enums, pattern matching, Unicode-aware substring operations, and opt-in root-confined file I/O. The Python VM and bytecode v7 workflows remain unchanged.
+- **Phase 26 — Native Memory and Runtime Limits (Complete):** Added liveness-aware mark-and-sweep collection for arrays and nominal values, configurable native instruction/frame/string/output/integer/file/allocation budgets, shortest-round-trip float formatting, and platform-specific POSIX/Win32 file I/O implementations.
 
 ## Quick Start
 
@@ -299,16 +300,16 @@ The native target compiles verified typed IR directly to C11 and produces a
 standalone executable. It supports arbitrary-precision integers, typed and
 nested arrays, structs, unit and payload enums, enum pattern matching,
 functions, control flow, Unicode-aware string slicing, and the language's
-supported standard-library operations. It never falls back to the Python VM.
-See [`docs/native-backend.md`](docs/native-backend.md) for implementation
-details, API usage, compatibility notes, and resource limits.
+supported standard-library operations. It uses liveness-aware mark-and-sweep
+memory management and configurable runtime budgets. It never falls back to
+the Python VM. See [docs/native-backend.md](docs/native-backend.md) for
+implementation details, limits, API usage, and compatibility notes.
 
-File I/O is disabled by default. Use `rifai native program.rif
---allow-file-io` to grant the native program access only within its source
-directory. The generated runtime currently uses process-lifetime allocations
-with a 256 MiB cap, a one-million-item array limit, a 16 MiB string limit, and
-a 1024-frame call-depth limit.
+File I/O is disabled by default. Use rifai native program.rif
+--allow-file-io to grant the native program access only within its source
+directory. The runtime has POSIX and Win32 file API branches, both exercised
+by the repository's Linux and Windows native-runtime CI jobs.
 
 Native execution can be compared with the reference VM using
-`python benchmarks/benchmark_native.py --iterations 100000 --repeat 5`.
+python benchmarks/benchmark_native.py --iterations 100000 --repeat 5.
 Measurements include native process startup and are informational.

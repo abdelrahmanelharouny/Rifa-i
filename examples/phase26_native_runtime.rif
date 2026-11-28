@@ -1,0 +1,11 @@
+let measured: float = 0.1 + 0.2;
+print(measured);
+
+let values: int[] = [];
+let index: int = 0;
+while (index < 100) {
+    values = [index, index + 1, index + 2];
+    index = index + 1;
+}
+print(index);
+print(len(values));

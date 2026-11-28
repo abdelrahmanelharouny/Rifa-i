@@ -65,6 +65,12 @@ from rifai.ir import (
     IRVerifier,
 )
 from rifai.errors.diagnostics import Diagnostic, DiagnosticPhase
+from rifai.native import (
+    NativeBackendError,
+    NativeBackendUnsupported,
+    NativeBuildResult,
+    NativeCompiler,
+)
 from rifai.frontend.ast_nodes import Program, format_ast
 from rifai.frontend.lexer import Lexer, LexResult
 from rifai.frontend.parser import Parser, ParseResult
@@ -87,7 +93,7 @@ from rifai.vm import (
     VMRuntimeError,
 )
 
-__version__ = "0.24.0"
+__version__ = "0.25.0"
 
 __all__ = [
     "BasicBlock",
@@ -160,6 +166,10 @@ __all__ = [
     "ExecutionResult",
     "HeapStatistics",
     "ManagedHeap",
+    "NativeBackendError",
+    "NativeBackendUnsupported",
+    "NativeBuildResult",
+    "NativeCompiler",
     "Instruction",
     "InstructionSnapshot",
     "InteractiveDebugger",

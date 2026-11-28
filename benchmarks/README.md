@@ -65,3 +65,13 @@ actual dispatch counts, fused-operation counts, and relative wall-clock timing.
 Timing remains informational and should be compared on the same machine and
 Python build. Debugger observation automatically uses the original stream so
 each callback still corresponds to one original bytecode instruction.
+
+
+## Native target comparison
+
+Run `python benchmarks/benchmark_native.py --iterations 100000 --repeat 5`
+to compare the reference Python VM with a standalone C11 native executable.
+The native timing includes process startup and output capture; it is intended
+for repeatable same-machine comparisons, not a universal speed claim. The
+benchmark validates exact output parity before recording timings and enforces
+no machine-dependent threshold.

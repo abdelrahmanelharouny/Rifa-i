@@ -21,6 +21,7 @@ from rifai.frontend.semantic import SemanticAnalyzer
 from rifai.frontend.tokens import Token
 from rifai.vm.machine import VirtualMachine
 from rifai.vm.runtime import BytecodeValidationError, VMRuntimeError
+from rifai.native import NativeBackendError, NativeCompiler
 
 
 def _read_source(file_path: Path) -> str | None:
@@ -183,6 +184,52 @@ def _run_compile_command(
             f"{ir_stats.loop_invariants_hoisted} loop invariant operation(s) hoisted, "
             f"{ir_stats.side_effecting_operations} side-effecting operation(s) analyzed."
         )
+    return 0
+
+
+def _run_native_command(
+    file_path: Path,
+    output_path: Path | None,
+    *,
+    compiler: str | None = None,
+    optimization: int = 2,
+    emit_c_path: Path | None = None,
+    optimize: bool = True,
+) -> int:
+    if file_path.suffix.lower() != ".rif":
+        print(f"[native] Expected a .rif source file, got: {file_path}", file=sys.stderr)
+        return 2
+    source = _read_source(file_path)
+    if source is None:
+        return 1
+    compilation = Compiler(optimize=optimize).compile(
+        source,
+        source_name=str(file_path),
+    )
+    if not compilation.is_success or compilation.ir_module is None:
+        _print_diagnostics(compilation.diagnostics, file_path)
+        return 1
+
+    default_output = file_path.with_suffix(".exe" if sys.platform == "win32" else "")
+    target = output_path or default_output
+    try:
+        result = NativeCompiler().compile(
+            compilation.ir_module,
+            target,
+            compiler=compiler,
+            optimization=optimization,
+            emit_c_path=emit_c_path,
+        )
+    except (NativeBackendError, OSError, ValueError) as exc:
+        print(f"[native] {exc}", file=sys.stderr)
+        return 1
+
+    print(f"Native compilation succeeded: {file_path} -> {result.executable_path}")
+    print(f"Target: C11 -> {result.compiler_version}")
+    print(f"IR functions: {len(compilation.ir_module.functions)}")
+    print(f"Generated C source: {result.source_bytes} bytes")
+    if result.c_source_path is not None:
+        print(f"C source saved: {result.c_source_path}")
     return 0
 
 
@@ -416,7 +463,7 @@ def build_parser() -> argparse.ArgumentParser:
     """Build the top-level Rifa'i CLI argument parser."""
     parser = argparse.ArgumentParser(
         prog="rifai",
-        description="Rifa'i source compiler, bytecode toolchain, and virtual machine.",
+        description="Rifa'i source compiler, bytecode toolchain, virtual machine, and native C11 backend.",
     )
     parser.add_argument(
         "--version",
@@ -450,6 +497,32 @@ def build_parser() -> argparse.ArgumentParser:
         "--no-optimize",
         action="store_true",
         help="Disable both bytecode and IR optimizations for debugging or benchmarking.",
+    )
+
+    native_parser = subparsers.add_parser(
+        "native",
+        help="Compile a .rif source file into a standalone native executable.",
+    )
+    native_parser.add_argument("file", type=Path, help="Path to a .rif source file.")
+    native_parser.add_argument(
+        "-o", "--output", type=Path,
+        help="Native executable path (defaults to the source path without .rif).",
+    )
+    native_parser.add_argument(
+        "--compiler", type=str,
+        help="C compiler command (defaults to CC, then clang, gcc, or cc).",
+    )
+    native_parser.add_argument(
+        "-O", "--opt-level", type=int, choices=(0, 1, 2, 3), default=2,
+        help="Native compiler optimization level (default: 2).",
+    )
+    native_parser.add_argument(
+        "--emit-c", type=Path,
+        help="Also write the generated C11 source to this path.",
+    )
+    native_parser.add_argument(
+        "--no-optimize", action="store_true",
+        help="Disable Rifa'i IR optimizations before native lowering.",
     )
 
     run_parser = subparsers.add_parser(
@@ -529,6 +602,15 @@ def main(argv: Sequence[str] | None = None) -> int:
         return _run_compile_command(
             args.file,
             args.output,
+            optimize=not args.no_optimize,
+        )
+    if args.command == "native":
+        return _run_native_command(
+            args.file,
+            args.output,
+            compiler=args.compiler,
+            optimization=args.opt_level,
+            emit_c_path=args.emit_c,
             optimize=not args.no_optimize,
         )
     if args.command == "run":

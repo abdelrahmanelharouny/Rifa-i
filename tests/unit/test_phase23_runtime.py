@@ -207,6 +207,74 @@ def test_recursive_calls_work_with_runtime_execution_streams():
     assert optimized.instructions_executed == canonical.instructions_executed
 
 
+def test_materialized_ir_integer_update_fuses_and_preserves_temporary_and_destination_slots():
+    module = BytecodeModule(
+        constants=(10, 5),
+        main=CodeChunk(
+            "<main>",
+            (
+                Instruction(Opcode.CONSTANT, 0),
+                Instruction(Opcode.STORE_LOCAL, 0),
+                Instruction(Opcode.CONSTANT, 1),
+                Instruction(Opcode.STORE_LOCAL, 2),
+                Instruction(Opcode.LOAD_LOCAL, 0),
+                Instruction(Opcode.LOAD_LOCAL, 2),
+                Instruction(Opcode.ADD),
+                Instruction(Opcode.STORE_LOCAL, 3),
+                Instruction(Opcode.LOAD_LOCAL, 3),
+                Instruction(Opcode.STORE_LOCAL, 0),
+                Instruction(Opcode.LOAD_LOCAL, 3),
+                Instruction(Opcode.PRINT),
+                Instruction(Opcode.LOAD_LOCAL, 0),
+                Instruction(Opcode.PRINT),
+                Instruction(Opcode.HALT),
+            ),
+            local_count=4,
+        ),
+    )
+    fused = VirtualMachine(enable_superinstructions=True).execute(module)
+    canonical = VirtualMachine(enable_superinstructions=False).execute(module)
+
+    assert fused.output == canonical.output == ("15", "15")
+    assert fused.instructions_executed == canonical.instructions_executed
+    assert fused.superinstructions_executed == 1
+    assert fused.dispatches_executed == canonical.dispatches_executed - 5
+
+
+def test_materialized_ir_integer_compare_fuses_and_preserves_boolean_temporary():
+    module = BytecodeModule(
+        constants=(5, 10, 42),
+        main=CodeChunk(
+            "<main>",
+            (
+                Instruction(Opcode.CONSTANT, 0),
+                Instruction(Opcode.STORE_LOCAL, 0),
+                Instruction(Opcode.CONSTANT, 1),
+                Instruction(Opcode.STORE_LOCAL, 2),
+                Instruction(Opcode.LOAD_LOCAL, 0),
+                Instruction(Opcode.LOAD_LOCAL, 2),
+                Instruction(Opcode.LESS),
+                Instruction(Opcode.STORE_LOCAL, 3),
+                Instruction(Opcode.LOAD_LOCAL, 3),
+                Instruction(Opcode.JUMP_IF_FALSE, 12),
+                Instruction(Opcode.CONSTANT, 2),
+                Instruction(Opcode.PRINT),
+                Instruction(Opcode.LOAD_LOCAL, 3),
+                Instruction(Opcode.PRINT),
+                Instruction(Opcode.HALT),
+            ),
+            local_count=4,
+        ),
+    )
+    fused = VirtualMachine(enable_superinstructions=True).execute(module)
+    canonical = VirtualMachine(enable_superinstructions=False).execute(module)
+
+    assert fused.output == canonical.output == ("42", "true")
+    assert fused.instructions_executed == canonical.instructions_executed
+    assert fused.superinstructions_executed == 1
+    assert fused.dispatches_executed == canonical.dispatches_executed - 5
+
+
 def test_superinstruction_option_requires_a_boolean():
     with pytest.raises(ValueError, match="enable_superinstructions"):
         VirtualMachine(enable_superinstructions=1)

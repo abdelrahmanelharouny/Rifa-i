@@ -38,27 +38,35 @@ _ARRAY_OPCODE_TYPES = {
 
 @dataclass(frozen=True, slots=True)
 class _FusedLocalIntUpdate:
-    """Runtime-only fusion of LOAD_LOCAL, CONSTANT, ADD, STORE_LOCAL."""
+    """Runtime-only integer update fusion over local/constant operands."""
 
-    local_slot: int
-    constant: int
+    left_slot: int
+    right_local_slot: int | None
+    constant: int | None
+    destination_slot: int
+    result_slot: int | None
     original_start: int
-    load: Instruction
-    constant_load: Instruction
+    logical_instruction_count: int
+    left_load: Instruction
+    right_load: Instruction
     operation: Instruction
+    final_store: Instruction
 
 
 @dataclass(frozen=True, slots=True)
 class _FusedLocalIntCompareBranch:
-    """Runtime-only fusion of LOAD_LOCAL, CONSTANT, integer comparison, JUMP_IF_FALSE."""
+    """Runtime-only integer compare/branch fusion with optional bool materialization."""
 
-    local_slot: int
-    constant: int
+    left_slot: int
+    right_local_slot: int | None
+    constant: int | None
+    result_slot: int | None
     comparison: Opcode
     target_ip: int
     original_start: int
-    load: Instruction
-    constant_load: Instruction
+    logical_instruction_count: int
+    left_load: Instruction
+    right_load: Instruction
     operation: Instruction
     branch: Instruction
 
@@ -289,8 +297,10 @@ class VirtualMachine:
         def prepare_execution_stream(chunk: CodeChunk) -> tuple[_RuntimeInstruction, ...]:
             """Build a private dispatch stream without changing serialized bytecode.
 
-            Debugger observation always uses the original stream. Runtime fusions
-            are considered only when no per-instruction observer is active.
+            Materialized IR lowering stores arithmetic/comparison results in
+            private local slots before consuming them in a later instruction.
+            Both compact stack patterns and those six-instruction forms are
+            eligible. Debugger observation always uses the canonical stream.
             """
             source = chunk.instructions
             if not self.enable_superinstructions or on_instruction is not None:
@@ -314,57 +324,142 @@ class VirtualMachine:
             fused_count = 0
             index = 0
 
+            def integer_rhs(instruction: Instruction) -> tuple[int | None, int | None] | None:
+                if instruction.opcode is Opcode.CONSTANT:
+                    value = module.constants[instruction.operand]
+                    return (None, value) if type(value) is int else None
+                if instruction.opcode is Opcode.LOAD_LOCAL:
+                    return instruction.operand, None
+                return None
+
             while index < len(source):
+                if index + 5 < len(source):
+                    first, second, third, fourth, fifth, sixth = source[index:index + 6]
+                    interior_is_targeted = any(
+                        position in jump_targets for position in range(index + 1, index + 6)
+                    )
+                    rhs = integer_rhs(second)
+                    if not interior_is_targeted and rhs is not None and (
+                        first.opcode is Opcode.LOAD_LOCAL
+                        and third.opcode is Opcode.ADD
+                        and fourth.opcode is Opcode.STORE_LOCAL
+                        and fifth.opcode is Opcode.LOAD_LOCAL
+                        and fifth.operand == fourth.operand
+                        and sixth.opcode is Opcode.STORE_LOCAL
+                    ):
+                        right_local_slot, constant = rhs
+                        runtime_index = len(prepared)
+                        for offset in range(6):
+                            source_to_runtime[index + offset] = runtime_index
+                        prepared.append(
+                            _FusedLocalIntUpdate(
+                                left_slot=first.operand,
+                                right_local_slot=right_local_slot,
+                                constant=constant,
+                                destination_slot=sixth.operand,
+                                result_slot=fourth.operand,
+                                original_start=index,
+                                logical_instruction_count=6,
+                                left_load=first,
+                                right_load=second,
+                                operation=third,
+                                final_store=sixth,
+                            )
+                        )
+                        fused_count += 1
+                        index += 6
+                        continue
+
+                    if not interior_is_targeted and rhs is not None and (
+                        first.opcode is Opcode.LOAD_LOCAL
+                        and third.opcode in comparisons
+                        and fourth.opcode is Opcode.STORE_LOCAL
+                        and fifth.opcode is Opcode.LOAD_LOCAL
+                        and fifth.operand == fourth.operand
+                        and sixth.opcode is Opcode.JUMP_IF_FALSE
+                    ):
+                        right_local_slot, constant = rhs
+                        runtime_index = len(prepared)
+                        for offset in range(6):
+                            source_to_runtime[index + offset] = runtime_index
+                        prepared.append(
+                            _FusedLocalIntCompareBranch(
+                                left_slot=first.operand,
+                                right_local_slot=right_local_slot,
+                                constant=constant,
+                                result_slot=fourth.operand,
+                                comparison=third.opcode,
+                                target_ip=sixth.operand,
+                                original_start=index,
+                                logical_instruction_count=6,
+                                left_load=first,
+                                right_load=second,
+                                operation=third,
+                                branch=sixth,
+                            )
+                        )
+                        fused_count += 1
+                        index += 6
+                        continue
+
                 if index + 3 < len(source):
                     first, second, third, fourth = source[index:index + 4]
+                    rhs = integer_rhs(second)
                     interior_is_targeted = any(
                         position in jump_targets for position in range(index + 1, index + 4)
                     )
-                    if not interior_is_targeted and (
+                    if not interior_is_targeted and rhs is not None and (
                         first.opcode is Opcode.LOAD_LOCAL
-                        and second.opcode is Opcode.CONSTANT
-                        and type(module.constants[second.operand]) is int
                         and third.opcode is Opcode.ADD
                         and fourth.opcode is Opcode.STORE_LOCAL
                         and fourth.operand == first.operand
+                        and second.opcode is Opcode.CONSTANT
                     ):
+                        _, constant = rhs
                         runtime_index = len(prepared)
                         for offset in range(4):
                             source_to_runtime[index + offset] = runtime_index
                         prepared.append(
                             _FusedLocalIntUpdate(
-                                local_slot=first.operand,
-                                constant=module.constants[second.operand],
+                                left_slot=first.operand,
+                                right_local_slot=None,
+                                constant=constant,
+                                destination_slot=first.operand,
+                                result_slot=None,
                                 original_start=index,
-                                load=first,
-                                constant_load=second,
+                                logical_instruction_count=4,
+                                left_load=first,
+                                right_load=second,
                                 operation=third,
+                                final_store=fourth,
                             )
                         )
                         fused_count += 1
                         index += 4
                         continue
 
-                    if (
-                        not interior_is_targeted
-                        and first.opcode is Opcode.LOAD_LOCAL
-                        and second.opcode is Opcode.CONSTANT
-                        and type(module.constants[second.operand]) is int
+                    if not interior_is_targeted and rhs is not None and (
+                        first.opcode is Opcode.LOAD_LOCAL
                         and third.opcode in comparisons
                         and fourth.opcode is Opcode.JUMP_IF_FALSE
+                        and second.opcode is Opcode.CONSTANT
                     ):
+                        _, constant = rhs
                         runtime_index = len(prepared)
                         for offset in range(4):
                             source_to_runtime[index + offset] = runtime_index
                         prepared.append(
                             _FusedLocalIntCompareBranch(
-                                local_slot=first.operand,
-                                constant=module.constants[second.operand],
+                                left_slot=first.operand,
+                                right_local_slot=None,
+                                constant=constant,
+                                result_slot=None,
                                 comparison=third.opcode,
                                 target_ip=fourth.operand,
                                 original_start=index,
-                                load=first,
-                                constant_load=second,
+                                logical_instruction_count=4,
+                                left_load=first,
+                                right_load=second,
                                 operation=third,
                                 branch=fourth,
                             )
@@ -385,13 +480,16 @@ class VirtualMachine:
                 if isinstance(item, _FusedLocalIntCompareBranch):
                     remapped.append(
                         _FusedLocalIntCompareBranch(
-                            local_slot=item.local_slot,
+                            left_slot=item.left_slot,
+                            right_local_slot=item.right_local_slot,
                             constant=item.constant,
+                            result_slot=item.result_slot,
                             comparison=item.comparison,
                             target_ip=source_to_runtime[item.target_ip],
                             original_start=item.original_start,
-                            load=item.load,
-                            constant_load=item.constant_load,
+                            logical_instruction_count=item.logical_instruction_count,
+                            left_load=item.left_load,
+                            right_load=item.right_load,
                             operation=item.operation,
                             branch=item.branch,
                         )
@@ -516,18 +614,33 @@ class VirtualMachine:
 
             instruction = frame.instructions[frame.ip]
             if isinstance(instruction, (_FusedLocalIntUpdate, _FusedLocalIntCompareBranch)):
-                if self.max_steps - executed < 4:
+                logical_count = instruction.logical_instruction_count
+                if self.max_steps - executed < logical_count:
                     frame.instructions = frame.chunk.instructions
                     frame.ip = instruction.original_start
                     continue
 
-                value = frame.locals[instruction.local_slot]
-                if value is _UNINITIALIZED:
+                left_value = frame.locals[instruction.left_slot]
+                if left_value is _UNINITIALIZED:
                     raise fault(
-                        f"Local slot {instruction.local_slot} was read before initialization.",
-                        instruction.load,
+                        f"Local slot {instruction.left_slot} was read before initialization.",
+                        instruction.left_load,
                     )
-                if type(value) is not int:
+
+                if instruction.right_local_slot is not None:
+                    right_value = frame.locals[instruction.right_local_slot]
+                    if right_value is _UNINITIALIZED:
+                        raise fault(
+                            f"Local slot {instruction.right_local_slot} was read before initialization.",
+                            instruction.right_load,
+                        )
+                else:
+                    right_value = instruction.constant
+
+                # Dynamic bytecode is permitted to reach the VM API. If it
+                # does not satisfy the integer specialization, deoptimize and
+                # let the canonical instructions perform their full checks.
+                if type(left_value) is not int or type(right_value) is not int:
                     frame.instructions = frame.chunk.instructions
                     frame.ip = instruction.original_start
                     continue
@@ -536,58 +649,62 @@ class VirtualMachine:
                 if stack_size >= self.max_stack_depth:
                     raise fault(
                         f"Operand stack limit ({self.max_stack_depth}) exceeded.",
-                        instruction.load,
+                        instruction.left_load,
                     )
                 if stack_size + 1 >= self.max_stack_depth:
                     raise fault(
                         f"Operand stack limit ({self.max_stack_depth}) exceeded.",
-                        instruction.constant_load,
+                        instruction.right_load,
                     )
-                if value.bit_length() > self.max_integer_bits:
+                if left_value.bit_length() > self.max_integer_bits:
                     raise fault(
                         f"Integer bit limit ({self.max_integer_bits}) exceeded.",
-                        instruction.load,
+                        instruction.left_load,
                     )
-                if instruction.constant.bit_length() > self.max_integer_bits:
+                if right_value.bit_length() > self.max_integer_bits:
                     raise fault(
                         f"Integer bit limit ({self.max_integer_bits}) exceeded.",
-                        instruction.constant_load,
+                        instruction.right_load,
                     )
 
                 if isinstance(instruction, _FusedLocalIntUpdate):
                     estimated_bits = max(
-                        value.bit_length(), instruction.constant.bit_length()
+                        left_value.bit_length(), right_value.bit_length()
                     ) + 1
                     if estimated_bits > self.max_integer_bits:
                         raise fault(
                             f"Integer bit limit ({self.max_integer_bits}) exceeded.",
                             instruction.operation,
                         )
-                    result = value + instruction.constant
+                    result = left_value + right_value
                     if result.bit_length() > self.max_integer_bits:
                         raise fault(
                             f"Integer bit limit ({self.max_integer_bits}) exceeded.",
                             instruction.operation,
                         )
-                    frame.locals[instruction.local_slot] = result
+                    if instruction.result_slot is not None:
+                        frame.locals[instruction.result_slot] = result
+                    frame.locals[instruction.destination_slot] = result
                     frame.ip += 1
                 else:
                     comparison = instruction.comparison
                     if comparison is Opcode.EQUAL:
-                        condition = value == instruction.constant
+                        condition = left_value == right_value
                     elif comparison is Opcode.NOT_EQUAL:
-                        condition = value != instruction.constant
+                        condition = left_value != right_value
                     elif comparison is Opcode.LESS:
-                        condition = value < instruction.constant
+                        condition = left_value < right_value
                     elif comparison is Opcode.LESS_EQUAL:
-                        condition = value <= instruction.constant
+                        condition = left_value <= right_value
                     elif comparison is Opcode.GREATER:
-                        condition = value > instruction.constant
+                        condition = left_value > right_value
                     else:
-                        condition = value >= instruction.constant
+                        condition = left_value >= right_value
+                    if instruction.result_slot is not None:
+                        frame.locals[instruction.result_slot] = condition
                     frame.ip = frame.ip + 1 if condition else instruction.target_ip
 
-                executed += 4
+                executed += logical_count
                 dispatches += 1
                 superinstructions += 1
                 continue

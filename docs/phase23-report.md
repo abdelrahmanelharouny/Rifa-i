@@ -13,6 +13,8 @@ The initial fused patterns are:
 
 - `LOAD_LOCAL; CONSTANT(int); ADD; STORE_LOCAL(same slot)`
 - `LOAD_LOCAL; CONSTANT(int); integer comparison; JUMP_IF_FALSE`
+- `LOAD_LOCAL; (LOAD_LOCAL|CONSTANT(int)); ADD; STORE_LOCAL(temp); LOAD_LOCAL(temp); STORE_LOCAL(destination)`
+- `LOAD_LOCAL; (LOAD_LOCAL|CONSTANT(int)); integer comparison; STORE_LOCAL(bool-temp); LOAD_LOCAL(bool-temp); JUMP_IF_FALSE`
 
 Each pattern is represented by one private runtime instruction, reducing four
 interpreter-loop dispatches to one. The VM still reports the original logical
@@ -23,13 +25,17 @@ through `ExecutionResult.dispatches_executed` and
 The preparation pass:
 - Never mutates the source `CodeChunk`, module, or serialized bytecode.
 - Avoids fusion when any interior instruction is a jump target.
+- Recognizes the explicit temporary-local patterns produced by materialized IR lowering, including local-to-local integer operations.
 - Remaps branch targets only in the private execution stream.
 - Retains original instructions and source locations for precise diagnostics.
 - Uses the original stream for debugger callbacks so snapshots remain
   one-to-one with bytecode instructions.
 - Deoptimizes a frame to the canonical stream when runtime values do not meet
-  the integer specialization or when fewer than four logical steps remain in
-  the instruction budget.
+  the integer specialization or when fewer than four/six logical steps remain
+  in the instruction budget.
+- Preserves explicit arithmetic result temporaries, destination slots, and
+  boolean temporaries so values remain observable exactly as they are in the
+  unfused bytecode.
 
 The fused integer operations preserve intermediate stack-limit checks,
 integer-size checks, source-aware faults, and logical instruction accounting.

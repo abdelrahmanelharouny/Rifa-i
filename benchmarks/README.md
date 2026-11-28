@@ -52,8 +52,8 @@ the language's observable semantics remain unchanged.
 
 ## Phase 23 runtime dispatch
 
-The VM prepares a private execution stream for each code chunk. Eligible
-integer-local update and integer-comparison/conditional-branch sequences are
+The VM prepares a private execution stream for each code chunk. Eligible integer-local update and integer-comparison/conditional-branch sequences,
+including the explicit temporary slots emitted by materialized IR lowering, are
 represented as runtime-only superinstructions. Branch targets are remapped
 only in that private stream; source `.rbc` modules, opcode definitions, and
 bytecode v7 serialization are unchanged.

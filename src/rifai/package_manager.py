@@ -672,11 +672,20 @@ class PackageManager:
                 )
             constraints.setdefault(validate_package_name(name), []).append(spec)
 
-        index_cache: dict[str, dict[str, Any]] = {}
+        index_cache: dict[str, dict[str, Any] | None] = {}
+        missing_packages: set[str] = set()
 
-        def index_for(name: str) -> dict[str, Any]:
+        def index_for(name: str) -> dict[str, Any] | None:
             if name not in index_cache:
-                index_cache[name] = self.registry.read_index(name)
+                try:
+                    index_cache[name] = self.registry.read_index(name)
+                except PackageError as exc:
+                    message = str(exc).lower()
+                    if "not found" in message or "404" in message:
+                        index_cache[name] = None
+                        missing_packages.add(name)
+                    else:
+                        raise
             return index_cache[name]
 
         def solve(
@@ -694,13 +703,18 @@ class PackageManager:
             ranked: list[tuple[int, str, list[str]]] = []
             for name in unresolved:
                 index = index_for(name)
+                if index is None:
+                    return None
                 candidates = _version_candidates(index, requirements[name])
                 ranked.append((len(candidates), name, candidates))
             _, name, candidates = min(ranked, key=lambda item: (item[0], item[1]))
             if not candidates:
-                ranges = " AND ".join(requirements[name])
-                raise PackageError(f"No published version of {name!r} satisfies {ranges}.")
+                # Return control to the caller so an earlier package choice can
+                # be backtracked to another version with compatible dependencies.
+                return None
             index = index_for(name)
+            if index is None:
+                return None
             last_conflict = False
             for version in candidates:
                 record = index["versions"][version]
@@ -744,6 +758,12 @@ class PackageManager:
             rendered = "; ".join(
                 f"{name}: {' AND '.join(values)}" for name, values in sorted(constraints.items())
             )
+            if missing_packages:
+                missing = ", ".join(sorted(missing_packages))
+                raise PackageError(
+                    f"Could not resolve dependency graph; package(s) missing from registry: {missing}. "
+                    f"Direct constraints: {rendered}"
+                )
             raise PackageError(f"Dependency version conflict: {rendered}")
         return result[1]
 

@@ -8,7 +8,6 @@ import tarfile
 import pytest
 
 from rifai.compiler import Compiler
-from rifai.frontend.modules import ModuleResolver
 from rifai.package_manager import (
     PackageError,
     PackageManager,
@@ -341,3 +340,78 @@ def test_package_archive_is_reproducible(tmp_path: Path):
         "pub fn answer() -> int { return 42; }\n",
     )
     assert _create_archive(root) == _create_archive(root)
+
+
+
+def test_dependency_solver_backtracks_to_compatible_transitive_version(tmp_path: Path):
+    registry = tmp_path / "registry"
+    _publish(
+        tmp_path / "runtime",
+        registry,
+        "runtime",
+        "1.5.0",
+        "pub fn runtime_value() -> int { return 40; }\n",
+    )
+    _publish(
+        tmp_path / "engine-v2",
+        registry,
+        "engine",
+        "2.0.0",
+        "pub fn engine_value() -> int { return 2; }\n",
+        dependencies={"runtime": "^2.0.0"},
+    )
+    _publish(
+        tmp_path / "engine-v1",
+        registry,
+        "engine",
+        "1.0.0",
+        'import "@runtime" as runtime;\n'
+        "pub fn engine_value() -> int { return runtime::runtime_value() + 2; }\n",
+        dependencies={"runtime": "^1.0.0"},
+    )
+
+    root = tmp_path / "consumer"
+    initialize_project(root)
+    manager = PackageManager(root, registry=str(registry))
+    resolved = manager.add("engine", "*")
+    versions = {item["name"]: item["version"] for item in resolved}
+    assert versions == {"engine": "1.0.0", "runtime": "1.5.0"}
+
+
+def test_update_refreshes_lock_and_remove_cleans_transitive_install(tmp_path: Path):
+    registry = tmp_path / "registry"
+    _publish(
+        tmp_path / "demo-v1",
+        registry,
+        "demo-lib",
+        "1.0.0",
+        "pub fn answer() -> int { return 1; }\n",
+    )
+    root = tmp_path / "consumer"
+    initialize_project(root)
+    manager = PackageManager(root, registry=str(registry))
+    assert manager.add("demo-lib", "^1.0.0")[0]["version"] == "1.0.0"
+
+    _publish(
+        tmp_path / "demo-v1-1",
+        registry,
+        "demo-lib",
+        "1.1.0",
+        "pub fn answer() -> int { return 2; }\n",
+    )
+    # A normal install honors the existing lock, while update refreshes it.
+    assert manager.install()[0]["version"] == "1.0.0"
+    assert manager.update()[0]["version"] == "1.1.0"
+    assert manager.remove("demo-lib") == []
+    assert manager.list_packages() == []
+    assert manager.verify() == []
+    assert not (root / "rifai_packages" / "demo-lib").exists()
+
+
+def test_pkg_new_cli_scaffolds_project_directory(tmp_path: Path, monkeypatch):
+    from rifai.cli import main
+
+    monkeypatch.chdir(tmp_path)
+    assert main(["pkg", "new", "fresh-app"]) == 0
+    assert (tmp_path / "fresh-app" / "rifai.toml").is_file()
+    assert (tmp_path / "fresh-app" / "src" / "main.rif").is_file()

@@ -1,20 +1,27 @@
-"""Small reproducible benchmark for optimized and unoptimized Rifa'i bytecode.
+"""Reproducible compiler and VM performance suite for Rifa'i.
 
-Run with:
+Run:
     python benchmarks/benchmark_pipeline.py
     python benchmarks/benchmark_pipeline.py --iterations 20000 --repeat 7
+    python benchmarks/benchmark_pipeline.py --iterations 5000 --repeat 9 --json benchmark-results.json
 
-The benchmark reports measurements from the local machine; it intentionally
-does not encode performance claims or enforce timing thresholds in CI.
+The suite reports compile time, optimized/unoptimized runtime, VM instruction
+throughput, and the cost of managed-heap tracking. It validates result parity
+before recording timings and intentionally enforces no machine-dependent
+performance threshold.
 """
 
 from __future__ import annotations
 
 import argparse
+from dataclasses import asdict, dataclass
+import json
+import platform
 import statistics
+import sys
 import time
 from pathlib import Path
-import sys
+from typing import Callable
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
@@ -22,66 +29,240 @@ sys.path.insert(0, str(ROOT / "src"))
 from rifai.compiler import Compiler
 from rifai.vm import VirtualMachine
 
-SOURCE_TEMPLATE = """\
-let total: int = 0;
-let index: int = 0;
-while (index < {iterations}) {{
-    total = total + (2 * 3 + 4);
-    index = index + 1;
-}}
-print(total);
-"""
+
+@dataclass(frozen=True, slots=True)
+class Workload:
+    name: str
+    source: str
+    expected_output: tuple[str, ...]
 
 
-def measure(callable_, repeat: int) -> tuple[float, float]:
-    samples = []
-    for _ in range(repeat):
-        started = time.perf_counter()
-        callable_()
-        samples.append((time.perf_counter() - started) * 1000.0)
-    return statistics.median(samples), min(samples)
-
-
-def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--iterations", type=int, default=10_000)
-    parser.add_argument("--repeat", type=int, default=5)
-    args = parser.parse_args()
-    if args.iterations < 1 or args.repeat < 1:
-        parser.error("--iterations and --repeat must be positive integers.")
-
-    source = SOURCE_TEMPLATE.format(iterations=args.iterations)
-    compiled = {
-        "optimized": Compiler(optimize=True).compile(source, source_name="benchmark.rif"),
-        "unoptimized": Compiler(optimize=False).compile(source, source_name="benchmark.rif"),
-    }
-    if any(not item.is_success for item in compiled.values()):
-        raise SystemExit("Benchmark source failed to compile.")
-
-    vm = VirtualMachine(max_steps=max(1_000_000, args.iterations * 20))
-    expected_output = (str(args.iterations * 10),)
-    measurements = {}
-    for name, result in compiled.items():
-        execution = vm.execute(result.module)
-        if execution.output != expected_output:
-            raise SystemExit(f"{name} execution produced unexpected output: {execution.output}")
-        median_ms, best_ms = measure(lambda: vm.execute(result.module), args.repeat)
-        instruction_count = len(result.module.main.instructions)
-        measurements[name] = (median_ms, best_ms, instruction_count)
-        print(
-            f"{name:>10}: median={median_ms:9.3f} ms  "
-            f"best={best_ms:9.3f} ms  "
-            f"main-bytecode={instruction_count:4d} instructions"
-        )
-
-    baseline = measurements["unoptimized"][0]
-    optimized = measurements["optimized"][0]
-    if optimized > 0:
-        print(f"Median runtime ratio (unoptimized / optimized): {baseline / optimized:.2f}x")
-    print(
-        "Executed VM instructions per optimized run: "
-        f"{vm.execute(compiled['optimized'].module).instructions_executed}"
+def build_workloads(iterations: int) -> tuple[Workload, ...]:
+    """Create workloads for scalar loops, calls, mutable arrays, and structs."""
+    return (
+        Workload(
+            "scalar-loop",
+            (
+                "let total: int = 0;\n"
+                "let index: int = 0;\n"
+                "while (index < " + str(iterations) + ") {\n"
+                "    total = total + 10;\n"
+                "    index = index + 1;\n"
+                "}\n"
+                "print(total);\n"
+            ),
+            (str(iterations * 10),),
+        ),
+        Workload(
+            "function-calls",
+            (
+                "fn add(left: int, right: int) -> int { return left + right; }\n"
+                "let total: int = 0;\n"
+                "let index: int = 0;\n"
+                "while (index < " + str(iterations) + ") {\n"
+                "    total = add(total, index + 1);\n"
+                "    index = index + 1;\n"
+                "}\n"
+                "print(total);\n"
+            ),
+            (str(iterations * (iterations + 1) // 2),),
+        ),
+        Workload(
+            "array-growth",
+            (
+                "let values: int[] = [];\n"
+                "let index: int = 0;\n"
+                "while (index < " + str(iterations) + ") {\n"
+                "    push(values, index);\n"
+                "    index = index + 1;\n"
+                "}\n"
+                "print(len(values));\n"
+                "print(pop(values));\n"
+            ),
+            (str(iterations), str(iterations - 1)),
+        ),
+        Workload(
+            "struct-field",
+            (
+                "struct Counter { value: int }\n"
+                "let counter: Counter = Counter(0);\n"
+                "let index: int = 0;\n"
+                "while (index < " + str(iterations) + ") {\n"
+                "    counter.value = counter.value + 1;\n"
+                "    index = index + 1;\n"
+                "}\n"
+                "print(counter.value);\n"
+            ),
+            (str(iterations),),
+        ),
     )
+
+
+def measure(call: Callable[[], object], repeat: int, warmup: int) -> dict[str, float]:
+    """Measure wall-clock milliseconds and return robust summary statistics."""
+    for _ in range(warmup):
+        call()
+    samples: list[float] = []
+    for _ in range(repeat):
+        started = time.perf_counter_ns()
+        call()
+        samples.append((time.perf_counter_ns() - started) / 1_000_000)
+    return {
+        "median_ms": statistics.median(samples),
+        "best_ms": min(samples),
+        "mean_ms": statistics.fmean(samples),
+        "max_ms": max(samples),
+    }
+
+
+def _run_checked(vm: VirtualMachine, module, expected: tuple[str, ...], label: str):
+    result = vm.execute(module)
+    if result.output != expected:
+        raise SystemExit(
+            label + " produced " + repr(result.output) + "; expected " + repr(expected)
+        )
+    return result
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--iterations", type=int, default=5_000)
+    parser.add_argument("--repeat", type=int, default=5)
+    parser.add_argument("--warmup", type=int, default=2)
+    parser.add_argument("--json", type=Path, help="Write machine-readable benchmark results.")
+    args = parser.parse_args(argv)
+    if args.iterations < 1 or args.repeat < 1 or args.warmup < 0:
+        parser.error("--iterations and --repeat must be positive; --warmup cannot be negative.")
+
+    workloads = build_workloads(args.iterations)
+    report: dict[str, object] = {
+        "environment": {
+            "python": platform.python_version(),
+            "implementation": platform.python_implementation(),
+            "platform": platform.platform(),
+            "processor": platform.processor() or "unknown",
+            "iterations": args.iterations,
+            "repeat": args.repeat,
+            "warmup": args.warmup,
+        },
+        "workloads": {},
+    }
+    workload_results: dict[str, object] = {}
+    print(
+        "Rifa'i Performance Suite | Python "
+        + platform.python_version()
+        + " | iterations="
+        + str(args.iterations)
+        + " | repeat="
+        + str(args.repeat)
+    )
+
+    for workload in workloads:
+        variants = {}
+        compiled_modules = {}
+        print("\n[" + workload.name + "]")
+        for optimized in (False, True):
+            label = "optimized" if optimized else "unoptimized"
+            compiler = Compiler(optimize=optimized)
+            compile_stats = measure(
+                lambda compiler=compiler, source=workload.source: compiler.compile(
+                    source, source_name=workload.name + ".rif"
+                ),
+                args.repeat,
+                args.warmup,
+            )
+            result = compiler.compile(workload.source, source_name=workload.name + ".rif")
+            if not result.is_success or result.module is None:
+                raise SystemExit(
+                    "Failed to compile " + workload.name + " (" + label + "): "
+                    + repr(result.diagnostics)
+                )
+            compiled_modules[label] = result.module
+            vm = VirtualMachine(
+                max_steps=max(1_000_000, args.iterations * 100),
+                gc_enabled=True,
+            )
+            execution = _run_checked(vm, result.module, workload.expected_output, workload.name + "/" + label)
+            execution_stats = measure(
+                lambda vm=vm, module=result.module: vm.execute(module),
+                args.repeat,
+                args.warmup,
+            )
+            instruction_count = execution.instructions_executed
+            execution_stats["instructions"] = float(instruction_count)
+            execution_stats["instructions_per_second"] = (
+                instruction_count / (execution_stats["median_ms"] / 1000.0)
+                if execution_stats["median_ms"] > 0 else 0.0
+            )
+            variants[label] = {
+                "compile": compile_stats,
+                "execute": execution_stats,
+                "main_bytecode_instructions": len(result.module.main.instructions),
+                "vm_instructions_executed": instruction_count,
+                "heap_allocations": (
+                    execution.heap_statistics.allocations
+                    if execution.heap_statistics is not None else 0
+                ),
+            }
+            print(
+                "  "
+                + label.ljust(12)
+                + "compile median="
+                + format(compile_stats["median_ms"], ".3f")
+                + " ms | execute median="
+                + format(execution_stats["median_ms"], ".3f")
+                + " ms | VM="
+                + format(execution_stats["instructions_per_second"], ",.0f")
+                + " instructions/s"
+            )
+
+        unoptimized_ms = variants["unoptimized"]["execute"]["median_ms"]
+        optimized_ms = variants["optimized"]["execute"]["median_ms"]
+        speedup = unoptimized_ms / optimized_ms if optimized_ms > 0 else 0.0
+        variants["optimization_speedup"] = speedup
+        print("  optimization runtime ratio: " + format(speedup, ".2f") + "x")
+
+        # Isolate the managed-heap tracking option on the allocation workload.
+        if workload.name == "array-growth":
+            result = Compiler(optimize=True).compile(workload.source, source_name="array-growth.rif")
+            assert result.module is not None
+            heap_variants = {}
+            for enabled in (True, False):
+                vm = VirtualMachine(
+                    max_steps=max(1_000_000, args.iterations * 100),
+                    gc_enabled=enabled,
+                )
+                _run_checked(vm, result.module, workload.expected_output, "array-growth/gc-" + str(enabled))
+                stats = measure(
+                    lambda vm=vm, module=result.module: vm.execute(module),
+                    args.repeat,
+                    args.warmup,
+                )
+                heap_variants["enabled" if enabled else "disabled"] = stats
+                print(
+                    "  heap "
+                    + ("enabled " if enabled else "disabled")
+                    + "median="
+                    + format(stats["median_ms"], ".3f")
+                    + " ms"
+                )
+            variants["heap_tracking"] = heap_variants
+
+        workload_results[workload.name] = variants
+
+    report["workloads"] = workload_results
+    print("\nTiming is informational; compare runs on the same machine and Python build.")
+    if args.json is not None:
+        try:
+            args.json.parent.mkdir(parents=True, exist_ok=True)
+            args.json.write_text(
+                json.dumps(report, indent=2, sort_keys=True) + "\n",
+                encoding="utf-8",
+            )
+        except OSError as exc:
+            print("Could not write benchmark JSON: " + str(exc), file=sys.stderr)
+            return 1
+        print("Benchmark report written to " + str(args.json))
     return 0
 
 

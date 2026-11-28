@@ -181,3 +181,15 @@ jobs:
           python -c "from pathlib import Path; assert Path('/tmp/rifai-phase23.txt').read_text(encoding='utf-8').strip() == '4950'"
           python benchmarks/benchmark_pipeline.py --iterations 100 --repeat 1 --warmup 0 --json /tmp/rifai-phase23-bench.json
           python -c "import json; p=json.load(open('/tmp/rifai-phase23-bench.json', encoding='utf-8')); w=p['workloads']; assert set(w) == {'scalar-loop', 'function-calls', 'array-growth', 'struct-field'}; assert all('dispatch_engine' in w[n] for n in w); assert all(w[n]['dispatch_engine']['disabled']['dispatches_executed'] == w[n]['dispatch_engine']['disabled']['logical_instructions'] for n in w); assert w['scalar-loop']['dispatch_engine']['enabled']['superinstructions_executed'] > 0; assert w['scalar-loop']['dispatch_engine']['enabled']['dispatches_executed'] < w['scalar-loop']['dispatch_engine']['enabled']['logical_instructions']"
+
+      - name: Verify Phase 24 native C11 backend
+        run: |
+          rifai --version
+          rifai native examples/phase24_native_backend.rif -o /tmp/rifai-phase24-native --emit-c /tmp/rifai-phase24-native.c
+          /tmp/rifai-phase24-native > /tmp/rifai-phase24-output.txt
+          python -c "from pathlib import Path; assert Path('/tmp/rifai-phase24-output.txt').read_text(encoding='utf-8').strip() == '42'; c=Path('/tmp/rifai-phase24-native.c').read_text(encoding='utf-8'); assert 'rif_fn_' in c and 'rif_block_' in c"
+
+      - name: Benchmark Phase 24 native execution
+        run: |
+          python benchmarks/benchmark_native.py --iterations 100 --repeat 1 --warmup 0 --json /tmp/rifai-phase24-native-bench.json
+          python -c "import json; p=json.load(open('/tmp/rifai-phase24-native-bench.json', encoding='utf-8')); assert p['expected_output'] == ['4950']; assert p['reference_vm']['median_ms'] > 0 and p['native_process']['median_ms'] > 0; assert p['native_compiler']"

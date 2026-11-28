@@ -1,6 +1,6 @@
 # Rifa'i
 
-Rifa'i (.rif) is a custom statically typed programming language implemented in Python. Source programs compile to a versioned custom stack-based bytecode format (.rbc), executed by the Rifa'i Virtual Machine.
+Rifa'i (.rif) is a custom statically typed programming language with a Python-hosted compiler, a versioned stack-bytecode VM, and an optional native C11 compilation target.
 
 ## Development Status
 
@@ -27,6 +27,7 @@ Rifa'i (.rif) is a custom statically typed programming language implemented in P
 - **Phase 21 — Developer Toolchain (Complete):** Interactive REPL, source formatter, LSP formatting/quick fixes/semantic rename, safe debugger watch expressions, and a golden-output language test runner.
 - **Phase 22 — Compiler Performance Engineering (Complete):** Reduced VM scalar-push overhead by skipping managed-heap tracking for primitive values; added reproducible compiler/VM benchmarks for scalar loops, function calls, array growth, struct access, instruction throughput, and managed-heap modes.
 - **Phase 23 — Runtime Execution Architecture (Complete):** Added private runtime superinstructions for hot integer-local updates and compare/branch sequences, reduced user-function frame allocation/copying, preserved debugger instruction visibility and exact logical instruction accounting, and benchmarked optimized versus canonical dispatch without changing bytecode v7.
+- **Phase 24 — Native Compilation Backend (Complete):** Added direct typed-IR to C11 code generation and Clang/GCC compilation for scalar programs, globals, functions, recursion, control flow, and supported scalar built-ins; added explicit diagnostics for VM-only features, native overflow traps, executable output, and optional emitted C source without changing bytecode v7.
 
 ## Quick Start
 
@@ -38,7 +39,13 @@ pip install -e ".[dev]"
 # Compile a Rifa'i program to a portable .rbc file (optimization is on by default)
 python -m rifai compile examples/phase5_optimization.rif
 
-# Run source directly (compile in memory, then execute)
+# Build a standalone native executable (requires Clang or GCC)
+rifai native examples/phase24_native_backend.rif -o phase24-native --emit-c phase24-native.c
+
+# Run the native executable directly
+./phase24-native
+
+# Run source through the Python-hosted reference VM
 python -m rifai run examples/phase5_optimization.rif
 
 # Compile without optimization for debugging/comparison
@@ -87,8 +94,11 @@ rifai format examples/phase21_toolchain.rif --write
 # Run language-level golden tests
 rifai test tests/language --verbose
 
-# Run the multi-workload performance suite
+# Run the multi-workload VM/compiler performance suite
 python benchmarks/benchmark_pipeline.py --iterations 5000 --repeat 5
+
+# Compare the native C11 target with the reference VM
+python benchmarks/benchmark_native.py --iterations 100000 --repeat 5
 
 # Save machine-readable benchmark results
 python benchmarks/benchmark_pipeline.py --json benchmark-results.json
@@ -106,6 +116,7 @@ python -m pytest -v
 | rifai ast file.rif | Print the AST |
 | rifai check file.rif | Run semantic validation |
 | rifai compile file.rif [-o out.rbc] [--no-optimize] | Compile source into bytecode |
+| rifai native file.rif [-o executable] [--compiler CC] [-O 0..3] [--emit-c source.c] | Compile supported scalar IR into a standalone C11 native executable |
 | rifai run file.rif [--no-optimize] | Compile and execute source |
 | rifai run file.rbc | Execute an existing bytecode module |
 | rifai disasm file.rbc | Verify and disassemble bytecode |
@@ -276,3 +287,18 @@ Run `rifai test tests/language`. Each `.rif` case is compiled and executed in an
 ### Editor and debugger improvements
 
 The LSP supports whole-document formatting, a parser quick fix for missing semicolons, and semantic rename for resolved variables/functions in the active document. Rename is validated before edits are returned. The CLI debugger supports persistent `watch` expressions such as `items[2]` and `point.x`; DAP evaluation shares the same safe path resolver. Arbitrary code is never evaluated. See [docs/phase21-report.md](docs/phase21-report.md).
+
+
+## Native C11 Backend
+
+The native target is selected explicitly with `rifai native`; the existing
+`compile` and `run` commands continue to use the verified bytecode/VM path.
+The backend emits C11 from verified typed IR and invokes Clang, GCC, or a
+compatible `cc` command without using a shell. See
+[`docs/native-backend.md`](docs/native-backend.md) for the supported language
+subset, integer/float behavior, resource limits, and VM-only features.
+
+
+Native execution can also be compared with the reference VM using
+`python benchmarks/benchmark_native.py --iterations 100000 --repeat 5`.
+The measurements include native process startup and are informational.

@@ -254,3 +254,29 @@ Bytecode v5 introduced `STRUCT_NEW`, `FIELD_GET`, `FIELD_SET`, and unit `ENUM_NE
 ## 9. Evaluation order and runtime limits
 
 Ordinary binary operands are evaluated eagerly from left to right. Logical and/or conditionally evaluate the right operand using compiler-generated control flow. The VM enforces configurable limits on executed instructions, stack depth, call depth, local-frame size, integer bit length, string length, array items, output size, and file bytes. Malformed bytecode is verified before execution.
+
+
+## 10. Native compilation target
+
+The optional `rifai native` command compiles the verified scalar subset of the
+typed IR to C11 and invokes Clang/GCC to produce a standalone native executable.
+It is an explicit target; `rifai compile` and `rifai run` continue to use the
+versioned bytecode and Python-hosted VM.
+
+The native target currently supports `int`, `float`, `bool`, and `string`
+values; scalar local/global variables; user functions and recursion; control
+flow; scalar arithmetic and comparisons; printing; and the supported
+scalar/string built-ins documented in `docs/native-backend.md`.
+
+Native `int` values use signed 64-bit representation and trap on overflow.
+Modulo follows Rifa'i/Python sign semantics rather than C remainder semantics.
+This is a target restriction: the reference VM uses Python arbitrary-precision
+integers. Native floats are C `double`; float formatting can differ from
+Python's decimal representation in the final digits. Native strings are UTF-8
+C strings and the supported search/concatenation operations are byte-oriented.
+The backend applies a 1024-call-frame limit, a 16 MiB individual string limit,
+and a 64 MiB cumulative allocation limit for generated strings.
+
+Arrays, structs, enums, pattern matching, file I/O, collection built-ins, and
+string substring indexing remain VM-only. Native compilation rejects these
+constructs explicitly; it never silently falls back to the VM.

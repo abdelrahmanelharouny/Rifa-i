@@ -33,8 +33,11 @@ Rifa'i is a statically typed language implemented in Python. Its compiler transl
       | target-specific cleanup and constant-pool compaction
       v
   Bytecode Verifier ---------------- Phases 3/4/5/11/13/14
-
-  Bytecode Serializer -------------- Phase 3/5
+      |
+      +---------------------> Bytecode Serializer -> .rbc -> Python VM
+      |
+      +---------------------> Native C11 Backend ---------> Native executable
+                                  Phase 24
       | versioned .rbc module
       v
   Rifa'i Virtual Machine ----------- Phase 3/4/5
@@ -63,6 +66,7 @@ Compiler.compile() orchestrates lexing/parsing, compile-time generic monomorphiz
 - rifai/bytecode/disassembler.py: Readable listing of constants, main instructions, and functions.
 - rifai/compiler.py: End-to-end source-to-bytecode compiler orchestration.
 - rifai/vm/machine.py: Operand stack, local/global storage, control flow, bounded output, and call-frame interpreter.
+- rifai/native/c_backend.py: Verified typed-IR to C11 lowering, native runtime helpers, and safe Clang/GCC driver.
 - rifai/vm/runtime.py: Runtime results and diagnostics.
 - rifai/cli.py: Frontend inspection, compilation, disassembly, and execution commands.
 
@@ -176,3 +180,29 @@ Bytecode v5 added nominal struct/unit-enum instruction contracts and allowed nom
 - Phase 23: Runtime-only integer superinstructions, control-flow-safe dispatch-stream preparation, debugger-preserving deoptimization, reduced user-call frame copying, and logical-versus-physical dispatch measurement.
 
 - Phase 15: Relative source imports, nominal structs/enums, inferred local types, standard library expansion, capability-based text I/O, and bytecode v5 with v1–v4 compatibility.
+
+
+## 14. Native C11 Backend
+
+Phase 24 adds an explicit alternate target that consumes the same verified,
+typed `IRModule` as the bytecode backend. The native backend does not convert
+IR to bytecode and does not embed a bytecode interpreter: it emits C11
+functions, typed SSA temporaries, local/global storage, block labels, edge
+copies, direct user-function calls, and conditional/unconditional gotos.
+Clang/GCC then compiles the generated C into a standalone executable.
+
+The initial native target intentionally supports a scalar subset: signed
+64-bit integers, doubles, booleans, UTF-8 C strings, scalar locals/globals,
+functions and recursion, IR control flow, arithmetic/comparisons, printing,
+and selected scalar/string built-ins. Arrays, structs, enums, payload matching,
+file I/O, and collection built-ins remain available through the VM but are
+rejected by the native backend with an explicit diagnostic. The backend never
+silently falls back to Python execution.
+
+Because the reference VM uses Python integers, native `int` is a documented
+signed 64-bit subset and traps on overflow. Floating-point output uses C
+round-trip formatting; native string handling is byte-oriented UTF-8 for its
+supported concatenation and search operations. The native target applies a
+1024-frame call-depth limit, a 16 MiB individual string limit, and a 64 MiB
+per-process cumulative allocation limit for dynamically created strings.
+See `docs/native-backend.md` for the complete contract.

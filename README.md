@@ -329,3 +329,16 @@ Measurements include native process startup and are informational.
 
 
 Phase 28 adds local path dependencies, workspaces, and a stable registry API with a reference server. See docs/package-manager.md and docs/phase28-report.md.
+
+
+## Phase 29: Native Interoperability and FFI
+
+Rifa'i now supports an opt-in C ABI in both directions. Use
+NativeFFICompiler to build a shared library and generated C header so C hosts
+can call stateless Rifa'i functions. Use NativeInteropCompiler to bind a
+type-checked Rifa'i function declaration to an explicit external C symbol
+when emitting native C11 source. ABI v1 supports int, float, bool, string,
+and void; integer crossings are checked signed 64-bit conversions, C-to-Rifa'i
+runtime traps return status codes, and string ownership is documented.
+Aggregate and stateful exports are intentionally rejected. See
+docs/phase29-report.md for API examples, limitations, and ownership rules.

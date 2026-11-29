@@ -118,3 +118,44 @@ def test_native_ffi_header_uses_stable_ascii_symbols():
     header = NativeFFICompiler().header_text(compilation.ir_module)
     assert "rifai_call_73756d" in header
     assert "RIFAI_E_RUNTIME" in header
+
+
+def test_rifai_can_bind_a_typed_function_to_an_external_c_symbol(tmp_path):
+    import subprocess
+
+    from rifai.native import NativeInteropCompiler
+
+    compilation = Compiler().compile(
+        "fn host_abs(value: int) -> int { return value; } "
+        "print(host_abs(-42));",
+        source_name="c-interop.rif",
+    )
+    assert compilation.is_success and compilation.ir_module is not None
+    source = NativeInteropCompiler({"host_abs": "host_abs_impl"}).emit_c(
+        compilation.ir_module
+    )
+    generated = tmp_path / "program.c"
+    helper = tmp_path / "host.c"
+    executable = tmp_path / "program"
+    generated.write_text(source, encoding="utf-8")
+    helper.write_text(
+        "#include <stdint.h>\n"
+        "int64_t host_abs_impl(int64_t value) { return value < 0 ? -value : value; }\n",
+        encoding="utf-8",
+    )
+    compiler = next(
+        (shutil.which(name) for name in ("clang", "gcc", "cc") if shutil.which(name)),
+        None,
+    )
+    if compiler is None:
+        pytest.skip("Clang/GCC C compiler is not installed")
+    built = subprocess.run(
+        [compiler, "-std=c11", "-O0", str(generated), str(helper), "-lm", "-o", str(executable)],
+        check=False, capture_output=True, text=True, encoding="utf-8",
+    )
+    assert built.returncode == 0, built.stderr
+    completed = subprocess.run(
+        [str(executable)], check=False, capture_output=True, text=True, encoding="utf-8"
+    )
+    assert completed.returncode == 0, completed.stderr
+    assert completed.stdout.splitlines() == ["42"]

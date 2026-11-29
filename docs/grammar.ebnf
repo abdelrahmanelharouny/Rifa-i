@@ -1,5 +1,5 @@
 (* ============================================================================
- * Rifa'i Programming Language — Formal EBNF Grammar (Version 5.0 / Phase 20)
+ * Rifa'i Programming Language — Formal EBNF Grammar (Version 6.0 / Phase 30)
  * ============================================================================
  *
  * Phase 15 adds relative imports, nominal structs/enums, inferred locals, and
@@ -10,6 +10,7 @@
  * arguments, recursive arrays, and arrays containing nominal or array values.
  * Phase 20 adds aliased package imports, qualified names, and visibility
  * modifiers for module-level declarations.
+ * Phase 30 adds marker traits, explicit trait implementations, and array for-in.
  *
  * Generic bounds use the built-in capabilities Numeric, Integral, Addable,
  * Comparable, Ordered, Equatable, Display, Printable, ArrayElement, and Copy.
@@ -22,6 +23,8 @@ declaration          ::= import_decl
                        | visibility_decl
                        | struct_decl
                        | enum_decl
+                       | trait_decl
+                       | trait_impl
                        | fn_decl
                        | statement ;
 
@@ -43,6 +46,9 @@ enum_decl            ::= "enum" IDENTIFIER generic_params? "{"
                          "}" ;
 
 enum_variant         ::= IDENTIFIER ( "(" type_list? ")" )? ;
+
+trait_decl           ::= "trait" IDENTIFIER "{" "}" ;
+trait_impl           ::= "impl" IDENTIFIER "for" type_spec ";" ;
 type_list            ::= type_spec ( "," type_spec )* ;
 
 fn_decl              ::= "fn" IDENTIFIER generic_params? "(" param_list? ")"
@@ -50,9 +56,12 @@ fn_decl              ::= "fn" IDENTIFIER generic_params? "(" param_list? ")"
 
 generic_params       ::= "<" generic_parameter ( "," generic_parameter )* ">" ;
 generic_parameter    ::= IDENTIFIER ( ":" constraint ( "+" constraint )* )? ;
-constraint           ::= "Numeric" | "Integral" | "Addable"
+constraint           ::= IDENTIFIER (* built-in capability or declared marker trait *) ;
+(* Built-ins: Numeric, Integral, Addable, Comparable, Ordered, Equatable,
+   Display, Printable, ArrayElement, Copy. *)
+(* Old fixed constraint rule: "Numeric" | "Integral" | "Addable"
                        | "Comparable" | "Ordered" | "Equatable"
-                       | "Display" | "Printable" | "ArrayElement" | "Copy" ;
+                       | "Display" | "Printable" | "ArrayElement" | "Copy" ; *)
 
 type_arguments       ::= "<" type_spec ( "," type_spec )* ">" ;
 type_spec            ::= primitive_type array_suffix*
@@ -84,8 +93,9 @@ assign_stmt          ::= postfix_expr "=" expression ";" ;
 if_stmt              ::= "if" "(" expression ")" block
                          ( "else" ( if_stmt | block ) )? ;
 while_stmt           ::= "while" "(" expression ")" block ;
-for_stmt             ::= "for" "(" for_initializer? ";" expression? ";"
-                         for_increment? ")" block ;
+for_stmt             ::= "for" "(" ( iterator_binding "in" expression
+                         | for_initializer? ";" expression? ";" for_increment? ) ")" block ;
+iterator_binding     ::= IDENTIFIER ;
 for_initializer      ::= var_decl | for_clause ;
 for_increment        ::= for_clause ;
 for_clause           ::= postfix_expr "=" expression | expression ;

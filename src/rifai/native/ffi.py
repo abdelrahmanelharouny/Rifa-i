@@ -301,4 +301,190 @@ class NativeFFICompiler:
         )
 
 
-__all__ = ["NativeFFIBuildResult", "NativeFFICompiler"]
+class NativeInteropCompiler(NativeCompiler):
+    """Native backend that binds selected Rifa'i functions to external C symbols.
+
+    A Rifa'i function declaration supplies the checked signature. Its body is
+    replaced in generated C with a call to the explicitly mapped C symbol.
+    This keeps parsing and semantic checking in the ordinary Rifa'i compiler.
+    """
+
+    def __init__(self, external_functions: dict[str, str], **native_options) -> None:
+        if not isinstance(external_functions, dict) or not external_functions:
+            raise ValueError("external_functions must be a non-empty name-to-symbol mapping.")
+        for rifai_name, c_symbol in external_functions.items():
+            if not isinstance(rifai_name, str) or not rifai_name:
+                raise ValueError("Rifa'i external function names must be non-empty strings.")
+            if not isinstance(c_symbol, str) or not c_symbol.isascii() or not c_symbol.isidentifier():
+                raise ValueError(f"Invalid external C symbol '{c_symbol}'.")
+            if c_symbol == "main":
+                raise ValueError("The C entry-point symbol 'main' cannot be imported.")
+        super().__init__(**native_options)
+        self.external_functions = dict(external_functions)
+
+    @staticmethod
+    def _matching_brace(source: str, opening: int) -> int:
+        depth = 0
+        state = "code"
+        escaped = False
+        index = opening
+        while index < len(source):
+            char = source[index]
+            next_char = source[index + 1] if index + 1 < len(source) else ""
+            if state == "string":
+                if escaped:
+                    escaped = False
+                elif char == "\\":
+                    escaped = True
+                elif char == '"':
+                    state = "code"
+            elif state == "char":
+                if escaped:
+                    escaped = False
+                elif char == "\\":
+                    escaped = True
+                elif char == "'":
+                    state = "code"
+            elif state == "line_comment":
+                if char == "\n":
+                    state = "code"
+            elif state == "block_comment":
+                if char == "*" and next_char == "/":
+                    state = "code"
+                    index += 1
+            else:
+                if char == '"':
+                    state = "string"
+                elif char == "'":
+                    state = "char"
+                elif char == "/" and next_char == "/":
+                    state = "line_comment"
+                    index += 1
+                elif char == "/" and next_char == "*":
+                    state = "block_comment"
+                    index += 1
+                elif char == "{":
+                    depth += 1
+                elif char == "}":
+                    depth -= 1
+                    if depth == 0:
+                        return index
+            index += 1
+        raise NativeBackendError("Could not locate the end of a generated native function.")
+
+    @staticmethod
+    def _external_c_type(type_name: str) -> str:
+        return {
+            "int": "int64_t",
+            "float": "double",
+            "bool": "bool",
+            "string": "const char *",
+            "void": "void",
+        }[type_name]
+
+    def _external_definition(self, function, index: int, symbol: str) -> str:
+        if any(type_name not in _ABI_TYPES for type_name in function.parameter_types):
+            raise NativeBackendUnsupported(
+                f"External C binding '{function.name}' has an unsupported parameter type."
+            )
+        if function.return_type not in _ABI_TYPES | {"void"}:
+            raise NativeBackendUnsupported(
+                f"External C binding '{function.name}' has an unsupported return type."
+            )
+        c_parameters = ", ".join(
+            f"{self._external_c_type(type_name)} arg{arg_index}"
+            for arg_index, type_name in enumerate(function.parameter_types)
+        ) or "void"
+        lines = [f"static {_c_type(function.return_type, allow_void=True)} rif_fn_{index}({', '.join(f'{_c_type(t)} arg{i}' for i, t in enumerate(function.parameter_types)) or 'void'}) {{"]
+        call_args: list[str] = []
+        for arg_index, type_name in enumerate(function.parameter_types):
+            if type_name == "int":
+                lines.extend([
+                    f"    char rif_ffi_arg_{arg_index}_text[32];",
+                    f"    char *rif_ffi_arg_{arg_index}_end = NULL;",
+                    "    errno = 0;",
+                    f"    long long rif_ffi_arg_{arg_index}_value = strtoll(rif_i_to_string(arg{arg_index}), &rif_ffi_arg_{arg_index}_end, 10);",
+                    f"    if (errno == ERANGE || rif_ffi_arg_{arg_index}_end == NULL || *rif_ffi_arg_{arg_index}_end != '\\0') rif_fail(\"Rifa'i integer does not fit the C int64_t ABI\");",
+                    f"    (void)snprintf(rif_ffi_arg_{arg_index}_text, sizeof(rif_ffi_arg_{arg_index}_text), \"%lld\", rif_ffi_arg_{arg_index}_value);",
+                ])
+                call_args.append(f"(int64_t)rif_ffi_arg_{arg_index}_value")
+            elif type_name == "string":
+                lines.append(f"    if (arg{arg_index} == NULL) rif_fail(\"null string passed to external C function\");")
+                call_args.append(f"arg{arg_index}")
+            else:
+                call_args.append(f"arg{arg_index}")
+        call = f"{symbol}({', '.join(call_args)})"
+        if function.return_type == "void":
+            lines.extend([f"    {call};", "    return;"])
+        elif function.return_type == "int":
+            lines.extend([
+                f"    int64_t rif_ffi_result = {call};",
+                "    char rif_ffi_result_text[32];",
+                '    (void)snprintf(rif_ffi_result_text, sizeof(rif_ffi_result_text), "%lld", (long long)rif_ffi_result);',
+                "    return rif_i_parse_decimal(rif_ffi_result_text);",
+            ])
+        elif function.return_type == "string":
+            lines.extend([
+                f"    const char *rif_ffi_result = {call};",
+                "    if (rif_ffi_result == NULL) rif_fail(\"external C function returned a null string\");",
+                "    return rif_ffi_result;",
+            ])
+        else:
+            lines.append(f"    return {call};")
+        lines.append("}")
+        prototype = (
+            f"extern {self._external_c_type(function.return_type)} {symbol}"
+            f"({c_parameters});"
+        )
+        return prototype + "\n" + "\n".join(lines)
+
+    def emit_c(self, module: IRModule) -> str:
+        source = super().emit_c(module)
+        if not self.external_functions:
+            return source
+        functions = {function.name: (index, function) for index, function in enumerate(module.functions)}
+        unknown = sorted(set(self.external_functions) - set(functions))
+        if unknown:
+            raise NativeBackendUnsupported(
+                "External C binding refers to unknown Rifa'i function(s): " + ", ".join(unknown)
+            )
+        definitions: list[str] = []
+        for name, symbol in self.external_functions.items():
+            index, function = functions[name]
+            definitions.append(self._external_definition(function, index, symbol))
+            marker = f"rif_fn_{index}("
+            first = source.find(marker)
+            second = source.find(marker, first + len(marker))
+            if first < 0 or second < 0:
+                raise NativeBackendError(f"Could not find generated function '{name}'.")
+            start = source.rfind("\n", 0, second) + 1
+            opening = source.find("{", second)
+            if opening < 0:
+                raise NativeBackendError(f"Could not find generated function body for '{name}'.")
+            closing = self._matching_brace(source, opening)
+            source = source[:start] + definitions[-1] + source[closing + 1:]
+        insertion = source.find("static ", source.find("/* Generated by Rifa'i Native C11 Backend. Do not edit. */"))
+        if insertion < 0:
+            raise NativeBackendError("Could not locate native function declarations.")
+        prototypes = "\n".join(
+            item.split("\n", 1)[0] for item in definitions
+        ) + "\n"
+        source = source[:insertion] + prototypes + source[insertion:]
+        return source
+
+
+def _c_type(type_name: str, *, allow_void: bool = False) -> str:
+    mapping = {
+        "int": "rif_bigint",
+        "float": "double",
+        "bool": "bool",
+        "string": "const char *",
+        "void": "void",
+    }
+    if type_name not in mapping or (type_name == "void" and not allow_void):
+        raise NativeBackendUnsupported(f"Unsupported C FFI type '{type_name}'.")
+    return mapping[type_name]
+
+
+
+__all__ = ["NativeFFIBuildResult", "NativeFFICompiler", "NativeInteropCompiler"]

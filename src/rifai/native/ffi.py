@@ -136,7 +136,7 @@ class NativeFFICompiler:
             "enum { RIFAI_OK = 0, RIFAI_E_ARGUMENT = 1, RIFAI_E_ARITY = 2,",
             "       RIFAI_E_TYPE = 3, RIFAI_E_RANGE = 4, RIFAI_E_RUNTIME = 5, RIFAI_E_MEMORY = 6 };",
             "typedef struct rifai_ffi_value {",
-            "    int kind;",
+            "    int32_t kind;",
             "    union { int64_t integer; double floating; bool boolean; const char *string; } as;",
             "} rifai_ffi_value;",
             "RIFAI_EXPORT uint32_t rifai_ffi_abi_version(void) { return 1u; }",

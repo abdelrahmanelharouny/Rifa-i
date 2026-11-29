@@ -59,7 +59,7 @@ fn add(left: int, right: int) -> int { return left + right; }
 fn positive(value: int) -> bool { return value > 0; }
 fn greeting(name: string) -> string { return "Hello, " + name; }
 fn too_big() -> int { return 9223372036854775808; }
-fn divide(value: int) -> int { return 10 / value; }
+fn divide(value: int) -> int { return 10 % value; }
 """
     result, library = _build(source, tmp_path)
     assert result.exported_functions == ("add", "positive", "greeting", "too_big", "divide")

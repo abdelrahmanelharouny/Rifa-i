@@ -198,3 +198,22 @@ opt-in through `rifai native`.
 `NativeBackendUnsupported` is raised for unsupported IR operations or
 capabilities. `NativeBackendError` reports invalid IR, toolchain failures, or
 build failures. Invalid runtime-limit configuration raises `ValueError`.
+
+
+## Native FFI and external C functions
+
+Phase 29 adds two explicit interop paths. NativeFFICompiler builds a shared
+library and generated header for C programs that call Rifa'i functions.
+NativeInteropCompiler binds a checked Rifa'i function declaration to an
+external C symbol when emitting C source. Both paths currently support
+primitive int, float, bool, and string values, plus void returns.
+
+The C ABI uses checked signed 64-bit integers even though Rifa'i integers are
+arbitrary precision. C input strings are borrowed UTF-8; strings returned to
+C are copied and must be released with rifai_string_free. Strings returned
+from external C functions must remain valid while Rifa'i uses them. Stateful
+exports and aggregate ABI values are not supported in ABI v1. Runtime traps
+crossing the C-to-Rifa'i boundary are reported as status codes. FFI calls are
+serialized because the native runtime state is process-global.
+
+See docs/phase29-report.md for complete examples and the ABI contract.

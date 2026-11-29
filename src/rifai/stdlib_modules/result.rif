@@ -1,0 +1,33 @@
+// Typed success/failure values for structured error handling.
+pub enum Result<T, E> {
+    Ok(T),
+    Err(E),
+}
+
+pub fn is_ok<T: Display, E: Display>(value: Result<T, E>) -> bool {
+    return match (value) {
+        Result.Ok(_) => true,
+        Result.Err(_) => false,
+    };
+}
+
+pub fn is_err<T: Display, E: Display>(value: Result<T, E>) -> bool {
+    return match (value) {
+        Result.Ok(_) => false,
+        Result.Err(_) => true,
+    };
+}
+
+pub fn unwrap_or<T: Display, E: Display>(value: Result<T, E>, fallback: T) -> T {
+    return match (value) {
+        Result.Ok(item) => item,
+        Result.Err(_) => fallback,
+    };
+}
+
+pub fn error_or<T: Display, E: Display>(value: Result<T, E>, fallback: E) -> E {
+    return match (value) {
+        Result.Ok(_) => fallback,
+        Result.Err(error) => error,
+    };
+}

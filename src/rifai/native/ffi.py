@@ -1,9 +1,4 @@
-"""Stable C ABI for calling primitive Rifa'i functions from native C hosts.
-
-The ABI intentionally exposes a small, explicit value model. Rifa'i integers
-remain arbitrary precision internally; the boundary uses checked signed 64-bit
-integers. Strings are UTF-8 and returned strings are caller-owned.
-"""
+"""Stable C ABI for calling primitive Rifa'i functions from native C hosts."""
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -15,22 +10,9 @@ import tempfile
 
 from rifai.bytecode.instructions import Opcode
 from rifai.ir.model import IRModule
-from rifai.native.c_backend import (
-    NativeBackendError,
-    NativeBackendUnsupported,
-    NativeCompiler,
-)
+from rifai.native.c_backend import NativeBackendError, NativeBackendUnsupported, NativeCompiler
 
 _ABI_TYPES = frozenset({"int", "float", "bool", "string"})
-_STATUS = {
-    "RIFAI_OK": 0,
-    "RIFAI_E_ARGUMENT": 1,
-    "RIFAI_E_ARITY": 2,
-    "RIFAI_E_TYPE": 3,
-    "RIFAI_E_RANGE": 4,
-    "RIFAI_E_RUNTIME": 5,
-    "RIFAI_E_MEMORY": 6,
-}
 
 
 @dataclass(frozen=True, slots=True)
@@ -47,11 +29,12 @@ class NativeFFIBuildResult:
 
 
 class NativeFFICompiler:
-    """Build a shared library exposing Rifa'i functions through a stable C ABI.
+    """Build a shared library exposing stateless Rifa'i functions to C.
 
-    Only primitive parameters and primitive/void return values are exported.
-    The generated boundary catches native runtime traps and returns a status
-    code instead of terminating the embedding C process.
+    The ABI uses tagged primitive values. Rifa'i integers are arbitrary
+    precision internally and cross the boundary as checked signed 64-bit
+    integers. Input strings are borrowed UTF-8; returned strings are owned by
+    the caller and must be released with rifai_string_free.
     """
 
     def __init__(self, *, compile_timeout: int = 120) -> None:
@@ -64,8 +47,8 @@ class NativeFFICompiler:
         if not isinstance(module, IRModule):
             raise TypeError("module must be an IRModule.")
         # Generated native globals are initialized by main(). A shared library
-        # does not execute main(), so exporting stateful functions would expose
-        # uninitialized or process-global state.
+        # does not execute main(), so exposing functions that read/write globals
+        # would expose uninitialized process-global state.
         for function in module.functions:
             for block in function.blocks:
                 for operation in block.operations:
@@ -74,7 +57,6 @@ class NativeFFICompiler:
                             "C FFI currently exports stateless functions only; "
                             f"'{function.name}' accesses a module global."
                         )
-        for function in module.functions:
             for type_name in function.parameter_types:
                 if type_name not in _ABI_TYPES:
                     raise NativeBackendUnsupported(
@@ -89,8 +71,6 @@ class NativeFFICompiler:
 
     @staticmethod
     def _symbol(function_name: str) -> str:
-        # Hex encoding is deterministic, ASCII-only, and collision-free for
-        # Unicode identifiers and names that normalize similarly in C.
         return "rifai_call_" + function_name.encode("utf-8").hex()
 
     def header_text(self, module: IRModule) -> str:
@@ -110,68 +90,58 @@ class NativeFFICompiler:
             "#    define RIFAI_API __declspec(dllimport)",
             "#  endif",
             "#else",
-            "#  define RIFAI_API __attribute__((visibility(\\"default\\")))",
+            '#  define RIFAI_API __attribute__((visibility("default")))',
             "#endif",
             "#ifdef __cplusplus",
             'extern "C" {',
             "#endif",
             "typedef enum rifai_value_kind {",
-            "    RIFAI_VALUE_INVALID = 0,",
-            "    RIFAI_VALUE_INT = 1,",
-            "    RIFAI_VALUE_FLOAT = 2,",
-            "    RIFAI_VALUE_BOOL = 3,",
-            "    RIFAI_VALUE_STRING = 4,",
-            "    RIFAI_VALUE_VOID = 5",
+            "    RIFAI_VALUE_INVALID = 0, RIFAI_VALUE_INT = 1,",
+            "    RIFAI_VALUE_FLOAT = 2, RIFAI_VALUE_BOOL = 3,",
+            "    RIFAI_VALUE_STRING = 4, RIFAI_VALUE_VOID = 5",
             "} rifai_value_kind;",
             "typedef struct rifai_value {",
             "    rifai_value_kind kind;",
             "    union { int64_t integer; double floating; bool boolean; const char *string; } as;",
             "} rifai_value;",
-            "enum {",
-            "    RIFAI_OK = 0, RIFAI_E_ARGUMENT = 1, RIFAI_E_ARITY = 2,",
-            "    RIFAI_E_TYPE = 3, RIFAI_E_RANGE = 4,",
-            "    RIFAI_E_RUNTIME = 5, RIFAI_E_MEMORY = 6",
-            "};",
+            "enum { RIFAI_OK = 0, RIFAI_E_ARGUMENT = 1, RIFAI_E_ARITY = 2,",
+            "       RIFAI_E_TYPE = 3, RIFAI_E_RANGE = 4,",
+            "       RIFAI_E_RUNTIME = 5, RIFAI_E_MEMORY = 6 };",
             "RIFAI_API uint32_t rifai_ffi_abi_version(void);",
             "RIFAI_API void rifai_string_free(const char *value);",
         ]
-        for index, function in enumerate(module.functions):
+        for function in module.functions:
             params = ", ".join(function.parameter_types) or "void"
             lines.append(
-                f"/* Rifa'i: {function.name}({params}) -> {function.return_type}; "
-                "output strings must be released with rifai_string_free. */"
+                f"/* Rifa'i: {function.name}({params}) -> {function.return_type}. */"
             )
             lines.append(
                 f"RIFAI_API int32_t {self._symbol(function.name)}("
                 "const rifai_value *args, size_t argc, rifai_value *out);"
             )
         lines.extend(["#ifdef __cplusplus", "}", "#endif", "#endif", ""])
-        return "\\n".join(lines)
+        return "\n".join(lines)
 
     @staticmethod
     def _wrapper_source(module: IRModule) -> str:
         lines = [
             "/* Rifa'i C ABI wrappers. */",
-            "typedef struct rifai_value rifai_value;",
-            "enum { RIFAI_VALUE_INVALID = 0, RIFAI_VALUE_INT = 1,",
-            "       RIFAI_VALUE_FLOAT = 2, RIFAI_VALUE_BOOL = 3,",
-            "       RIFAI_VALUE_STRING = 4, RIFAI_VALUE_VOID = 5 };",
-            "enum { RIFAI_OK = 0, RIFAI_E_ARGUMENT = 1, RIFAI_E_ARITY = 2,",
-            "       RIFAI_E_TYPE = 3, RIFAI_E_RANGE = 4,",
-            "       RIFAI_E_RUNTIME = 5, RIFAI_E_MEMORY = 6 };",
+            "#ifdef _WIN32",
+            "#define RIFAI_EXPORT __declspec(dllexport)",
+            "#else",
+            '#define RIFAI_EXPORT __attribute__((visibility("default")))',
+            "#endif",
             "typedef struct rifai_ffi_value {",
             "    int kind;",
             "    union { int64_t integer; double floating; bool boolean; const char *string; } as;",
             "} rifai_ffi_value;",
-            "_Static_assert(sizeof(rifai_ffi_value) == sizeof(rifai_value),",
-            '               "Rifa\\'i FFI ABI value layout mismatch");',
-            "__attribute__((visibility(\\"default\\"))) uint32_t rifai_ffi_abi_version(void) { return 1u; }",
-            "__attribute__((visibility(\\"default\\"))) void rifai_string_free(const char *value) { free((void *)value); }",
+            "RIFAI_EXPORT uint32_t rifai_ffi_abi_version(void) { return 1u; }",
+            "RIFAI_EXPORT void rifai_string_free(const char *value) { free((void *)value); }",
         ]
         for index, function in enumerate(module.functions):
             symbol = NativeFFICompiler._symbol(function.name)
             lines.extend([
-                f"__attribute__((visibility(\\"default\\"))) int32_t {symbol}(",
+                f"RIFAI_EXPORT int32_t {symbol}(",
                 "    const rifai_ffi_value *args, size_t argc, rifai_ffi_value *out) {",
                 "    if (out == NULL) return RIFAI_E_ARGUMENT;",
                 "    out->kind = RIFAI_VALUE_INVALID;",
@@ -180,13 +150,9 @@ class NativeFFICompiler:
             ])
             for arg_index, type_name in enumerate(function.parameter_types):
                 expected = {"int": 1, "float": 2, "bool": 3, "string": 4}[type_name]
-                lines.append(
-                    f"    if (args[{arg_index}].kind != {expected}) return RIFAI_E_TYPE;"
-                )
+                lines.append(f"    if (args[{arg_index}].kind != {expected}) return RIFAI_E_TYPE;")
                 if type_name == "string":
-                    lines.append(
-                        f"    if (args[{arg_index}].as.string == NULL) return RIFAI_E_ARGUMENT;"
-                    )
+                    lines.append(f"    if (args[{arg_index}].as.string == NULL) return RIFAI_E_ARGUMENT;")
             lines.extend([
                 "    rif_ffi_jump_active = true;",
                 "    if (setjmp(rif_ffi_jump_buffer) != 0) {",
@@ -197,31 +163,32 @@ class NativeFFICompiler:
                 "        return RIFAI_E_RUNTIME;",
                 "    }",
             ])
-            args_c: list[str] = []
+            c_args: list[str] = []
             for arg_index, type_name in enumerate(function.parameter_types):
                 if type_name == "int":
                     lines.extend([
                         f"    char rif_ffi_int_{arg_index}[32];",
-                        f"    (void)snprintf(rif_ffi_int_{arg_index}, sizeof(rif_ffi_int_{arg_index}), \\"%lld\\", (long long)args[{arg_index}].as.integer);",
+                        f'    (void)snprintf(rif_ffi_int_{arg_index}, sizeof(rif_ffi_int_{arg_index}), "%lld", (long long)args[{arg_index}].as.integer);',
                     ])
-                    args_c.append(f"rif_i_parse_decimal(rif_ffi_int_{arg_index})")
+                    c_args.append(f"rif_i_parse_decimal(rif_ffi_int_{arg_index})")
                 elif type_name == "float":
-                    args_c.append(f"args[{arg_index}].as.floating")
+                    c_args.append(f"args[{arg_index}].as.floating")
                 elif type_name == "bool":
-                    args_c.append(f"args[{arg_index}].as.boolean")
+                    c_args.append(f"args[{arg_index}].as.boolean")
                 else:
-                    args_c.append(f"args[{arg_index}].as.string")
-            call = f"rif_fn_{index}({', '.join(args_c)})"
+                    c_args.append(f"args[{arg_index}].as.string")
+            call = f"rif_fn_{index}({', '.join(c_args)})"
             if function.return_type == "void":
                 lines.extend([f"    {call};", "    out->kind = RIFAI_VALUE_VOID;"])
             else:
-                lines.append(f"    {_c_type(function.return_type)} rif_ffi_result = {call};")
+                c_type = {"int": "rif_bigint", "float": "double", "bool": "bool", "string": "const char *"}[function.return_type]
+                lines.append(f"    {c_type} rif_ffi_result = {call};")
                 if function.return_type == "int":
                     lines.extend([
                         "    char *rif_ffi_decimal = rif_i_to_string(rif_ffi_result);",
                         "    errno = 0; char *rif_ffi_end = NULL;",
                         "    long long rif_ffi_integer = strtoll(rif_ffi_decimal, &rif_ffi_end, 10);",
-                        "    if (errno == ERANGE || rif_ffi_end == rif_ffi_decimal || *rif_ffi_end != '\\\\0') {",
+                        "    if (errno == ERANGE || rif_ffi_end == rif_ffi_decimal || *rif_ffi_end != '\\0') {",
                         "        rif_ffi_jump_active = false; out->kind = RIFAI_VALUE_INVALID; return RIFAI_E_RANGE;",
                         "    }",
                         "    out->as.integer = (int64_t)rif_ffi_integer; out->kind = RIFAI_VALUE_INT;",
@@ -230,7 +197,7 @@ class NativeFFICompiler:
                     lines.append("    out->as.floating = rif_ffi_result; out->kind = RIFAI_VALUE_FLOAT;")
                 elif function.return_type == "bool":
                     lines.append("    out->as.boolean = rif_ffi_result; out->kind = RIFAI_VALUE_BOOL;")
-                elif function.return_type == "string":
+                else:
                     lines.extend([
                         "    size_t rif_ffi_length = strlen(rif_ffi_result);",
                         "    char *rif_ffi_copy = (char *)malloc(rif_ffi_length + 1u);",
@@ -238,28 +205,29 @@ class NativeFFICompiler:
                         "    memcpy(rif_ffi_copy, rif_ffi_result, rif_ffi_length + 1u);",
                         "    out->as.string = rif_ffi_copy; out->kind = RIFAI_VALUE_STRING;",
                     ])
-            lines.extend([
-                "    rif_ffi_jump_active = false;",
-                "    return RIFAI_OK;",
-                "}",
-            ])
-        return "\\n".join(lines) + "\\n"
+            lines.extend(["    rif_ffi_jump_active = false;", "    return RIFAI_OK;", "}"])
+        return "\n".join(lines) + "\n"
 
     @staticmethod
     def _prepare_source(source: str) -> str:
-        source = "#include <setjmp.h>\\n" + source
-        needle = "static void rif_fail(const char *message) {\\n    fprintf(stderr, \\"Rifa'i native runtime error: %s\\\\n\\", message);\\n    exit(70);\\n}"
-        replacement = (
-            "static jmp_buf rif_ffi_jump_buffer;\\n"
-            "static bool rif_ffi_jump_active = false;\\n"
-            "static void rif_fail(const char *message) {\\n"
-            "    if (rif_ffi_jump_active) longjmp(rif_ffi_jump_buffer, 1);\\n"
-            "    fprintf(stderr, \\"Rifa'i native runtime error: %s\\\\n\\", message);\\n"
-            "    exit(70);\\n}"
-        )
-        if needle not in source:
+        source = "#include <setjmp.h>\n" + source
+        marker = "static void rif_fail(const char *message) {"
+        start = source.find(marker)
+        if start < 0:
             raise NativeBackendError("Could not install the FFI runtime trap boundary.")
-        return source.replace(needle, replacement, 1)
+        end = source.find("\n}", start)
+        if end < 0:
+            raise NativeBackendError("Could not locate the native runtime failure handler.")
+        end += 2
+        replacement = (
+            "static jmp_buf rif_ffi_jump_buffer;\n"
+            "static bool rif_ffi_jump_active = false;\n"
+            "static void rif_fail(const char *message) {\n"
+            "    if (rif_ffi_jump_active) longjmp(rif_ffi_jump_buffer, 1);\n"
+            "    fprintf(stderr, \"Rifa'i native runtime error: %s\\n\", message);\n"
+            "    exit(70);\n}"
+        )
+        return source[:start] + replacement + source[end:]
 
     def compile_shared_library(
         self,
@@ -275,8 +243,7 @@ class NativeFFICompiler:
         if type(optimization) is not int or optimization not in (0, 1, 2, 3):
             raise ValueError("optimization must be one of 0, 1, 2, or 3.")
         native = NativeCompiler()
-        source = self._prepare_source(native.emit_c(module))
-        source += self._wrapper_source(module)
+        source = self._prepare_source(native.emit_c(module)) + self._wrapper_source(module)
         compiler_command = NativeCompiler._resolve_compiler(compiler)
         output = Path(output_path)
         output.parent.mkdir(parents=True, exist_ok=True)
@@ -291,11 +258,10 @@ class NativeFFICompiler:
             temp_dir = Path(temp)
             source_path = temp_dir / "rifai_ffi.c"
             binary_path = temp_dir / output.name
-            source_path.write_text(source, encoding="utf-8", newline="\\n")
+            source_path.write_text(source, encoding="utf-8", newline="\n")
             command = [
-                *compiler_command, "-std=c11", f"-O{optimization}",
-                "-Wall", "-Wextra", *shared_flags, str(source_path),
-                "-o", str(binary_path), "-lm",
+                *compiler_command, "-std=c11", f"-O{optimization}", "-Wall", "-Wextra",
+                *shared_flags, str(source_path), "-o", str(binary_path), "-lm",
             ]
             try:
                 completed = subprocess.run(
@@ -314,7 +280,7 @@ class NativeFFICompiler:
                 details = completed.stderr.strip() or completed.stdout.strip()
                 raise NativeBackendError(
                     "Native FFI shared-library compilation failed"
-                    + (f":\\n{details[-8000:]}" if details else ".")
+                    + (f":\n{details[-8000:]}" if details else ".")
                 )
             if not binary_path.is_file():
                 raise NativeBackendError("Native compiler did not create the FFI library.")
@@ -329,15 +295,6 @@ class NativeFFICompiler:
             source_bytes=len(source.encode("utf-8")),
             exported_functions=tuple(function.name for function in module.functions),
         )
-
-
-def _c_type(type_name: str) -> str:
-    return {
-        "int": "rif_bigint",
-        "float": "double",
-        "bool": "bool",
-        "string": "const char *",
-    }[type_name]
 
 
 __all__ = ["NativeFFIBuildResult", "NativeFFICompiler"]

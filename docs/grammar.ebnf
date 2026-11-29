@@ -56,12 +56,10 @@ fn_decl              ::= "fn" IDENTIFIER generic_params? "(" param_list? ")"
 
 generic_params       ::= "<" generic_parameter ( "," generic_parameter )* ">" ;
 generic_parameter    ::= IDENTIFIER ( ":" constraint ( "+" constraint )* )? ;
-constraint           ::= IDENTIFIER (* built-in capability or declared marker trait *) ;
+constraint           ::= IDENTIFIER ;
 (* Built-ins: Numeric, Integral, Addable, Comparable, Ordered, Equatable,
-   Display, Printable, ArrayElement, Copy. *)
-(* Old fixed constraint rule: "Numeric" | "Integral" | "Addable"
-                       | "Comparable" | "Ordered" | "Equatable"
-                       | "Display" | "Printable" | "ArrayElement" | "Copy" ; *)
+   Display, Printable, ArrayElement, Copy. User-declared marker traits are
+   also valid constraints. *)
 
 type_arguments       ::= "<" type_spec ( "," type_spec )* ">" ;
 type_spec            ::= primitive_type array_suffix*

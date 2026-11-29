@@ -342,3 +342,8 @@ and void; integer crossings are checked signed 64-bit conversions, C-to-Rifa'i
 runtime traps return status codes, and string ownership is documented.
 Aggregate and stateful exports are intentionally rejected. See
 docs/phase29-report.md for API examples, limitations, and ownership rules.
+
+
+## Phase 30: Advanced Language Evolution
+
+The language now supports user-defined compile-time marker traits and explicit conformance checked during generic specialization, array for-in iteration (including nested and nominal element types, with correct break/continue behavior), and the generic Result<T, E> standard-library module for typed success/failure handling. These additions preserve the existing bytecode format and VM execution model. See docs/language-spec.md and docs/phase30-report.md for syntax, semantics, examples, and current boundaries.

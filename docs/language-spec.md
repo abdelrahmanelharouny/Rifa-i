@@ -1,4 +1,4 @@
-# Rifa'i Language Specification (Version 5.0 — Phase 20)
+# Rifa'i Language Specification (Version 6.0 — Phase 30)
 
 Rifa'i (.rif) is a statically typed, block-structured language compiled into portable stack bytecode (.rbc) and executed by the Rifa'i VM. The language includes relative source modules, nominal records and algebraic enums, exhaustive matching, inferred local variables, bounded generics, generic structs and enums, recursive homogeneous arrays, and capability-controlled text file I/O.
 
@@ -304,3 +304,54 @@ on Windows; both implementations are exercised by native-runtime CI jobs.
 
 These native-target changes do not modify bytecode v7 or the default
 `rifai compile` / `rifai run` VM workflows.
+
+
+## 11. Marker traits and generic constraints
+
+A marker trait declares a named compile-time capability. A concrete type explicitly opts into that capability with an implementation declaration:
+
+    trait Renderable {}
+    struct Point { x: int, }
+    impl Renderable for Point;
+
+Generic function and nominal-type parameters may require one or more marker traits, alongside the built-in constraints:
+
+    fn preserve<T: Renderable>(value: T) -> T {
+        return value;
+    }
+
+Trait conformance is checked during generic specialization. A missing implementation, duplicate implementation, unknown trait, or unknown concrete implementation target is a compile-time diagnostic. Generic nominal instances can opt in explicitly, for example impl Renderable for Box<int>;. Traits are compile-time capabilities: they add no runtime dispatch or bytecode metadata.
+
+Phase 30 traits are intentionally marker traits. They do not yet declare methods or provide default method bodies, so they express static constraints rather than dynamic interface dispatch.
+
+## 12. Array iteration
+
+The for-in form iterates over a homogeneous array in source order:
+
+    let values: int[] = [10, 20, 30];
+    for (value in values) {
+        print(value);
+    }
+
+The iterable expression is evaluated once before iteration. Each iteration binds a new loop-local variable whose type is the array's immediate element type. Nested arrays and arrays of structs or enums are supported. break and continue use the same control-flow semantics as the existing C-style for loop; continue always executes the increment step. Non-array values are rejected by static type checking. Iteration is index-based and observes array mutations according to the ordinary mutable-array semantics.
+
+## 13. Structured error values
+
+The standard library module @std/result provides the generic algebraic Result<T, E> type with Ok(T) and Err(E) cases, plus is_ok, is_err, unwrap_or, and error_or helpers:
+
+    import "@std/result";
+    fn load_count(ok: bool) -> Result<int, string> {
+        if (ok) {
+            return Result<int, string>.Ok(42);
+        }
+        return Result<int, string>.Err("unavailable");
+    }
+
+    let result = load_count(false);
+    print(match (result) {
+        Result.Err(message) => "error: " + message,
+        Result.Ok(value) => "value: " + to_string(value),
+    });
+
+Errors remain ordinary typed values. Callers must explicitly inspect or propagate an Err branch with match; the VM does not use implicit exception unwinding, and the language does not yet provide a postfix ? operator or try/catch syntax.
+

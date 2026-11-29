@@ -132,6 +132,26 @@ class EnumDeclaration(Statement):
     visibility: str = "public"
 
 
+
+@dataclass(frozen=True, slots=True)
+class TraitDeclaration(Statement):
+    """A compile-time capability trait used by generic type constraints."""
+
+    name: str
+    name_token: Token
+    span: SourceSpan
+
+
+@dataclass(frozen=True, slots=True)
+class TraitImplementation(Statement):
+    """Explicit conformance of one concrete type to a marker trait."""
+
+    trait_name: str
+    trait_token: Token
+    type_annotation: TypeAnnotation
+    span: SourceSpan
+
+
 @dataclass(frozen=True, slots=True)
 class BlockStatement(Statement):
     """Lexically scoped sequence of statements enclosed in braces."""
@@ -405,6 +425,10 @@ def _node_label(node: ASTNode) -> str:
         return "Program"
     if isinstance(node, ImportDeclaration):
         return f"Import {node.path}" + (f" as {node.alias}" if node.alias else "")
+    if isinstance(node, TraitDeclaration):
+        return f"TraitDeclaration {node.name}"
+    if isinstance(node, TraitImplementation):
+        return f"TraitImplementation {node.trait_name} for {node.type_annotation.name}"
     if isinstance(node, StructDeclaration):
         generic = "<" + ", ".join(item.lexeme for item in node.type_parameters) + ">" if node.type_parameters else ""
         return f"StructDeclaration {node.name}{generic}"

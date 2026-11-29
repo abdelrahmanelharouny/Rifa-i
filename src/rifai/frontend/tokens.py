@@ -29,12 +29,15 @@ class TokenType(str, Enum):
     ELSE = "ELSE"
     WHILE = "WHILE"
     FOR = "FOR"
+    IN = "IN"
     BREAK = "BREAK"
     CONTINUE = "CONTINUE"
     PRINT = "PRINT"
     IMPORT = "IMPORT"
     STRUCT = "STRUCT"
     ENUM = "ENUM"
+    TRAIT = "TRAIT"
+    IMPL = "IMPL"
     MATCH = "MATCH"
 
     # Keywords — boolean literals
@@ -91,6 +94,7 @@ KEYWORDS: Final[dict[str, TokenType]] = {
     "else": TokenType.ELSE,
     "while": TokenType.WHILE,
     "for": TokenType.FOR,
+    "in": TokenType.IN,
     "break": TokenType.BREAK,
     "continue": TokenType.CONTINUE,
     "true": TokenType.TRUE,
@@ -99,6 +103,8 @@ KEYWORDS: Final[dict[str, TokenType]] = {
     "import": TokenType.IMPORT,
     "struct": TokenType.STRUCT,
     "enum": TokenType.ENUM,
+    "trait": TokenType.TRAIT,
+    "impl": TokenType.IMPL,
     "match": TokenType.MATCH,
     "int": TokenType.TYPE_INT,
     "float": TokenType.TYPE_FLOAT,

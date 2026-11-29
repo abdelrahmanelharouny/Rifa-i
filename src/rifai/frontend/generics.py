@@ -16,7 +16,8 @@ from rifai.frontend.ast_nodes import (
     IndexExpression, LiteralExpression, MatchExpression, MemberAssignmentStatement,
     MemberExpression, PrintStatement, Program, ReturnStatement, SourceSpan,
     Statement, StructDeclaration, TypeAnnotation, TypeApplicationExpression, UnaryExpression,
-    VariableDeclaration, VariableExpression, WhileStatement,
+    VariableDeclaration, VariableExpression, WhileStatement, TraitDeclaration,
+    TraitImplementation,
 )
 from rifai.frontend.tokens import Token
 from rifai.frontend.types import type_from_name
@@ -64,6 +65,9 @@ class GenericSpecializer:
         self._specialized_type_names: set[str] = set()
         self._type_descriptors: dict[str, tuple[str, tuple[str, ...], str]] = {}
         self._enum_type_names: set[str] = set()
+        self._custom_traits: set[str] = set()
+        self._trait_implementations: set[tuple[str, str]] = set()
+        self._trait_declarations: dict[str, TraitDeclaration] = {}
 
     def specialize(self, program: Program) -> GenericSpecializationResult:
         self.__init__()
@@ -88,8 +92,35 @@ class GenericSpecializer:
                 self._enum_type_names.add(declaration.name)
                 if declaration.type_parameters:
                     self._generic_enums[declaration.name] = declaration
+            elif isinstance(declaration, TraitDeclaration):
+                if declaration.name in self._custom_traits:
+                    self._error(SourceSpan.from_token(declaration.name_token),
+                                f"Duplicate trait declaration '{declaration.name}'.")
+                self._custom_traits.add(declaration.name)
+                self._trait_declarations[declaration.name] = declaration
 
-        self._reserved_names = set(self._functions) | self._nominal_names
+        self._reserved_names = set(self._functions) | self._nominal_names | self._custom_traits
+        for trait_name, trait_declaration in self._trait_declarations.items():
+            if trait_name in self._functions or trait_name in self._nominal_names or type_from_name(trait_name) is not None:
+                self._error(SourceSpan.from_token(trait_declaration.name_token),
+                            f"Trait name '{trait_name}' conflicts with an existing declaration.")
+        for declaration in program.declarations:
+            if isinstance(declaration, TraitImplementation):
+                trait_name = declaration.trait_name
+                concrete_type = declaration.type_annotation.name
+                if trait_name not in self._custom_traits:
+                    self._error(declaration.span, f"Unknown trait '{trait_name}' in implementation.")
+                    continue
+                if not self._is_known_concrete_type(concrete_type) or concrete_type == "void":
+                    self._error(declaration.type_annotation.span,
+                                f"Trait implementation target '{concrete_type}' is not a known concrete type.")
+                    continue
+                key = (trait_name, concrete_type)
+                if key in self._trait_implementations:
+                    self._error(declaration.span,
+                                f"Duplicate implementation of trait '{trait_name}' for '{concrete_type}'.")
+                self._trait_implementations.add(key)
+
         for declaration in program.declarations:
             if isinstance(declaration, FunctionDeclaration) and declaration.type_parameters:
                 self._generic_functions[declaration.name] = declaration
@@ -115,6 +146,8 @@ class GenericSpecializer:
                 if declaration.type_parameters:
                     continue
                 rewritten.append(self._rewrite_enum_declaration(declaration, {}))
+            elif isinstance(declaration, (TraitDeclaration, TraitImplementation)):
+                continue
             else:
                 rewritten.append(self._rewrite_statement(declaration, globals_, {}))
 
@@ -204,7 +237,7 @@ class GenericSpecializer:
                 self._error(SourceSpan.from_token(token),
                             f"Duplicate constraint on type parameter '{token.lexeme}'.")
             for constraint in constraints:
-                if constraint not in self._KNOWN_CONSTRAINTS:
+                if constraint not in self._KNOWN_CONSTRAINTS and constraint not in self._custom_traits:
                     self._error(SourceSpan.from_token(token),
                                 f"Unknown type constraint '{constraint}' on '{token.lexeme}'.")
 
@@ -232,6 +265,15 @@ class GenericSpecializer:
 
     def _satisfies_constraint(self, type_name: str, constraint: str) -> bool:
         """Evaluate a built-in static capability against one concrete type."""
+        if constraint in self._custom_traits:
+            if (constraint, type_name) in self._trait_implementations:
+                return True
+            descriptor = self._type_descriptors.get(type_name)
+            if descriptor is not None:
+                owner, arguments, _kind = descriptor
+                original_name = owner + "<" + ",".join(arguments) + ">"
+                return (constraint, original_name) in self._trait_implementations
+            return False
         base, arguments, rank = self._parse_type_shape(type_name)
         if rank:
             if constraint in {"Display", "Printable", "ArrayElement"}:

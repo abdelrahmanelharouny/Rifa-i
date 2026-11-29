@@ -1,4 +1,4 @@
-"""Native compilation targets for Rifa'i."""
+"""Native compilation targets and FFI for Rifa'i."""
 
 from rifai.native.c_backend import (
     NativeBackendError,
@@ -6,10 +6,13 @@ from rifai.native.c_backend import (
     NativeBuildResult,
     NativeCompiler,
 )
+from rifai.native.ffi import NativeFFIBuildResult, NativeFFICompiler
 
 __all__ = [
     "NativeBackendError",
     "NativeBackendUnsupported",
     "NativeBuildResult",
     "NativeCompiler",
+    "NativeFFIBuildResult",
+    "NativeFFICompiler",
 ]

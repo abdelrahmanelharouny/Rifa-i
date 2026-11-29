@@ -70,6 +70,8 @@ from rifai.native import (
     NativeBackendUnsupported,
     NativeBuildResult,
     NativeCompiler,
+    NativeFFIBuildResult,
+    NativeFFICompiler,
 )
 from rifai.frontend.ast_nodes import Program, format_ast
 from rifai.frontend.lexer import Lexer, LexResult
@@ -93,7 +95,7 @@ from rifai.vm import (
     VMRuntimeError,
 )
 
-__version__ = "0.29.0"
+__version__ = "0.30.0"
 
 __all__ = [
     "BasicBlock",
@@ -170,6 +172,8 @@ __all__ = [
     "NativeBackendUnsupported",
     "NativeBuildResult",
     "NativeCompiler",
+    "NativeFFIBuildResult",
+    "NativeFFICompiler",
     "Instruction",
     "InstructionSnapshot",
     "InteractiveDebugger",

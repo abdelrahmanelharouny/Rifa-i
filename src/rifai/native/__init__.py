@@ -6,7 +6,7 @@ from rifai.native.c_backend import (
     NativeBuildResult,
     NativeCompiler,
 )
-from rifai.native.ffi import NativeFFIBuildResult, NativeFFICompiler
+from rifai.native.ffi import NativeFFIBuildResult, NativeFFICompiler, NativeInteropCompiler
 
 __all__ = [
     "NativeBackendError",
@@ -15,4 +15,5 @@ __all__ = [
     "NativeCompiler",
     "NativeFFIBuildResult",
     "NativeFFICompiler",
+    "NativeInteropCompiler",
 ]

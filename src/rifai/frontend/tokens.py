@@ -29,6 +29,7 @@ class TokenType(str, Enum):
     ELSE = "ELSE"
     WHILE = "WHILE"
     FOR = "FOR"
+    IN = "IN"
     BREAK = "BREAK"
     CONTINUE = "CONTINUE"
     PRINT = "PRINT"
@@ -91,6 +92,7 @@ KEYWORDS: Final[dict[str, TokenType]] = {
     "else": TokenType.ELSE,
     "while": TokenType.WHILE,
     "for": TokenType.FOR,
+    "in": TokenType.IN,
     "break": TokenType.BREAK,
     "continue": TokenType.CONTINUE,
     "true": TokenType.TRUE,

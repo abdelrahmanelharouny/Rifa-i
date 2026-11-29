@@ -656,7 +656,10 @@ class Parser:
             raise self._error(self._peek(), "Expected '{' before iterator body.")
         body = self._parse_block()
 
-        suffix = str(keyword.start_offset)
+        suffix = keyword.start_offset
+        occupied = {token.lexeme for token in self._tokens if token.token_type is TokenType.IDENTIFIER}
+        while f"__rifai_iterable_{suffix}" in occupied or f"__rifai_index_{suffix}" in occupied:
+            suffix += 1
         iterable_name = f"__rifai_iterable_{suffix}"
         index_name = f"__rifai_index_{suffix}"
 
@@ -742,7 +745,7 @@ class Parser:
             name_token=binding,
             type_annotation=None,
             initializer=item_value,
-            span=SourceSpan.between(binding, item_value.span),
+            span=body.span,
         )
         loop_body = BlockStatement(
             statements=(item_decl, *body.statements),

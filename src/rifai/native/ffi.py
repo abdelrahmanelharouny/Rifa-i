@@ -452,13 +452,16 @@ class NativeInteropCompiler(NativeCompiler):
             index, function = functions[name]
             definitions.append(self._external_definition(function, index, symbol))
             marker = f"rif_fn_{index}("
-            first = source.find(marker)
-            second = source.find(marker, first + len(marker))
-            if first < 0 or second < 0:
-                raise NativeBackendError(f"Could not find generated function '{name}'.")
-            start = source.rfind("\n", 0, second) + 1
-            opening = source.find("{", second)
-            if opening < 0:
+            cursor = 0
+            start = -1
+            opening = -1
+            for line in source.splitlines(keepends=True):
+                if line.startswith("static ") and marker in line and line.rstrip().endswith("{"):
+                    start = cursor
+                    opening = cursor + line.index("{")
+                    break
+                cursor += len(line)
+            if start < 0 or opening < 0:
                 raise NativeBackendError(f"Could not find generated function body for '{name}'.")
             closing = self._matching_brace(source, opening)
             source = source[:start] + definitions[-1] + source[closing + 1:]

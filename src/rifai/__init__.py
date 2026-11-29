@@ -72,6 +72,7 @@ from rifai.native import (
     NativeCompiler,
     NativeFFIBuildResult,
     NativeFFICompiler,
+    NativeInteropCompiler,
 )
 from rifai.frontend.ast_nodes import Program, format_ast
 from rifai.frontend.lexer import Lexer, LexResult
@@ -174,6 +175,7 @@ __all__ = [
     "NativeCompiler",
     "NativeFFIBuildResult",
     "NativeFFICompiler",
+    "NativeInteropCompiler",
     "Instruction",
     "InstructionSnapshot",
     "InteractiveDebugger",

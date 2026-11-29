@@ -36,6 +36,8 @@ class TokenType(str, Enum):
     IMPORT = "IMPORT"
     STRUCT = "STRUCT"
     ENUM = "ENUM"
+    TRAIT = "TRAIT"
+    IMPL = "IMPL"
     MATCH = "MATCH"
 
     # Keywords — boolean literals
@@ -101,6 +103,8 @@ KEYWORDS: Final[dict[str, TokenType]] = {
     "import": TokenType.IMPORT,
     "struct": TokenType.STRUCT,
     "enum": TokenType.ENUM,
+    "trait": TokenType.TRAIT,
+    "impl": TokenType.IMPL,
     "match": TokenType.MATCH,
     "int": TokenType.TYPE_INT,
     "float": TokenType.TYPE_FLOAT,

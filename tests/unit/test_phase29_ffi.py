@@ -1,0 +1,120 @@
+from __future__ import annotations
+
+import ctypes
+import shutil
+
+import pytest
+
+from rifai import Compiler
+from rifai.native import NativeBackendUnsupported, NativeFFICompiler
+
+
+class _ValueUnion(ctypes.Union):
+    _fields_ = [
+        ("integer", ctypes.c_int64),
+        ("floating", ctypes.c_double),
+        ("boolean", ctypes.c_bool),
+        ("string", ctypes.c_void_p),
+    ]
+
+
+class _Value(ctypes.Structure):
+    _fields_ = [("kind", ctypes.c_int32), ("as_", _ValueUnion)]
+
+
+def _has_native_compiler() -> bool:
+    return any(shutil.which(name) for name in ("clang", "gcc", "cc"))
+
+
+def _build(source: str, tmp_path):
+    compilation = Compiler().compile(source, source_name="ffi-test.rif")
+    assert compilation.is_success, compilation.diagnostics
+    assert compilation.ir_module is not None
+    result = NativeFFICompiler().compile_shared_library(
+        compilation.ir_module, tmp_path / "librifai_ffi.so"
+    )
+    library = ctypes.CDLL(str(result.library_path))
+    return result, library
+
+
+def _call(library, name: str, args: list[_Value]):
+    function = getattr(library, NativeFFICompiler._symbol(name))
+    function.argtypes = [
+        ctypes.POINTER(_Value),
+        ctypes.c_size_t,
+        ctypes.POINTER(_Value),
+    ]
+    function.restype = ctypes.c_int32
+    array_type = _Value * len(args)
+    array = array_type(*args) if args else None
+    output = _Value()
+    status = function(array, len(args), ctypes.byref(output))
+    return status, output
+
+
+@pytest.mark.skipif(not _has_native_compiler(), reason="Clang/GCC C compiler is not installed")
+def test_native_ffi_exports_primitive_functions_and_checked_integer_results(tmp_path):
+    source = """
+fn add(left: int, right: int) -> int { return left + right; }
+fn positive(value: int) -> bool { return value > 0; }
+fn greeting(name: string) -> string { return "Hello, " + name; }
+fn too_big() -> int { return 9223372036854775808; }
+fn divide(value: int) -> int { return 10 / value; }
+"""
+    result, library = _build(source, tmp_path)
+    assert result.exported_functions == ("add", "positive", "greeting", "too_big", "divide")
+    assert result.header_path.is_file()
+    assert library.rifai_ffi_abi_version() == 1
+
+    left, right = _Value(), _Value()
+    left.kind, left.as_.integer = 1, 19
+    right.kind, right.as_.integer = 1, 23
+    status, output = _call(library, "add", [left, right])
+    assert status == 0
+    assert output.kind == 1 and output.as_.integer == 42
+
+    flag = _Value()
+    flag.kind, flag.as_.integer = 1, 7
+    status, output = _call(library, "positive", [flag])
+    assert status == 0 and output.kind == 3 and output.as_.boolean is True
+
+    greeting_arg = _Value()
+    greeting_arg.kind = 4
+    greeting_arg.as_.string = ctypes.cast(ctypes.c_char_p(b"Rifa'i"), ctypes.c_void_p).value
+    status, output = _call(library, "greeting", [greeting_arg])
+    assert status == 0 and output.kind == 4
+    assert ctypes.string_at(output.as_.string) == b"Hello, Rifa'i"
+    library.rifai_string_free.argtypes = [ctypes.c_void_p]
+    library.rifai_string_free(output.as_.string)
+
+    status, output = _call(library, "too_big", [])
+    assert status == 4  # RIFAI_E_RANGE
+
+    zero = _Value()
+    zero.kind, zero.as_.integer = 1, 0
+    status, output = _call(library, "divide", [zero])
+    assert status == 5  # RIFAI_E_RUNTIME: the host process remains alive.
+
+
+def test_native_ffi_rejects_global_state_and_aggregate_signatures():
+    stateful = Compiler().compile(
+        "let count: int = 0; fn next() -> int { count = count + 1; return count; }"
+    )
+    assert stateful.is_success and stateful.ir_module is not None
+    with pytest.raises(NativeBackendUnsupported, match="stateless functions"):
+        NativeFFICompiler().header_text(stateful.ir_module)
+
+    aggregate = Compiler().compile(
+        "struct Point { x: int, y: int, } fn get_x(point: Point) -> int { return point.x; }"
+    )
+    assert aggregate.is_success and aggregate.ir_module is not None
+    with pytest.raises(NativeBackendUnsupported, match="parameter type"):
+        NativeFFICompiler().header_text(aggregate.ir_module)
+
+
+def test_native_ffi_header_uses_stable_ascii_symbols():
+    compilation = Compiler().compile("fn sum(value: int) -> int { return value; }")
+    assert compilation.is_success and compilation.ir_module is not None
+    header = NativeFFICompiler().header_text(compilation.ir_module)
+    assert "rifai_call_73756d" in header
+    assert "RIFAI_E_RUNTIME" in header

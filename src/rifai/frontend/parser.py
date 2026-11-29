@@ -24,6 +24,8 @@ from rifai.frontend.ast_nodes import (
     MemberAssignmentStatement,
     ImportDeclaration,
     StructDeclaration,
+    TraitDeclaration,
+    TraitImplementation,
     StructField,
     EnumDeclaration,
     EnumVariant,
@@ -62,6 +64,8 @@ _TYPE_TOKENS: Final[frozenset[TokenType]] = frozenset(
 _SYNC_STARTERS: Final[frozenset[TokenType]] = frozenset(
     {
         TokenType.FN,
+        TokenType.TRAIT,
+        TokenType.IMPL,
         TokenType.LET,
         TokenType.IF,
         TokenType.WHILE,
@@ -196,6 +200,10 @@ class Parser:
                     raise self._error(modifier, "Visibility modifiers apply only to top-level functions, types, and variables.")
                 visibility = "private" if modifier.lexeme == "private" else "public"
                 return replace(declaration, visibility=visibility)
+            if self._check(TokenType.TRAIT):
+                return self._parse_trait_declaration()
+            if self._check(TokenType.IMPL):
+                return self._parse_trait_implementation()
             if self._check(TokenType.IMPORT):
                 return self._parse_import_declaration()
             if self._check(TokenType.STRUCT):
@@ -211,6 +219,36 @@ class Parser:
             if self._index == saved_index:
                 self._advance()
             return None
+
+
+    def _parse_trait_declaration(self) -> TraitDeclaration:
+        keyword = self._consume(TokenType.TRAIT, "Expected 'trait'.")
+        name = self._consume(TokenType.IDENTIFIER, "Expected trait name.")
+        self._consume(TokenType.LEFT_BRACE, "Expected '{' after trait name.")
+        if not self._check(TokenType.RIGHT_BRACE):
+            raise self._error(
+                self._peek(),
+                "Phase 30 traits are capability markers; method signatures are not allowed in this declaration.",
+            )
+        close = self._consume(TokenType.RIGHT_BRACE, "Expected '}' after trait declaration.")
+        return TraitDeclaration(
+            name=name.lexeme,
+            name_token=name,
+            span=SourceSpan.between(keyword, close),
+        )
+
+    def _parse_trait_implementation(self) -> TraitImplementation:
+        keyword = self._consume(TokenType.IMPL, "Expected 'impl'.")
+        trait = self._consume(TokenType.IDENTIFIER, "Expected trait name after 'impl'.")
+        self._consume(TokenType.FOR, "Expected 'for' in trait implementation.")
+        concrete_type = self._parse_type_annotation("Expected a concrete type after 'for'.")
+        semi = self._consume(TokenType.SEMICOLON, "Expected ';' after trait implementation.")
+        return TraitImplementation(
+            trait_name=trait.lexeme,
+            trait_token=trait,
+            type_annotation=concrete_type,
+            span=SourceSpan.between(keyword, semi),
+        )
 
     def _parse_import_declaration(self) -> ImportDeclaration:
         keyword = self._consume(TokenType.IMPORT, "Expected 'import'.")

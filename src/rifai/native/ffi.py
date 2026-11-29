@@ -158,6 +158,7 @@ class NativeFFICompiler:
                 if type_name == "string":
                     lines.append(f"    if (args[{arg_index}].as.string == NULL) return RIFAI_E_ARGUMENT;")
             lines.extend([
+                "    rif_executed_steps = 0;",
                 "    rif_ffi_jump_active = true;",
                 "    if (setjmp(rif_ffi_jump_buffer) != 0) {",
                 "        rif_ffi_jump_active = false;",
@@ -400,12 +401,10 @@ class NativeInteropCompiler(NativeCompiler):
         for arg_index, type_name in enumerate(function.parameter_types):
             if type_name == "int":
                 lines.extend([
-                    f"    char rif_ffi_arg_{arg_index}_text[32];",
                     f"    char *rif_ffi_arg_{arg_index}_end = NULL;",
                     "    errno = 0;",
                     f"    long long rif_ffi_arg_{arg_index}_value = strtoll(rif_i_to_string(arg{arg_index}), &rif_ffi_arg_{arg_index}_end, 10);",
                     f"    if (errno == ERANGE || rif_ffi_arg_{arg_index}_end == NULL || *rif_ffi_arg_{arg_index}_end != '\\0') rif_fail(\"Rifa'i integer does not fit the C int64_t ABI\");",
-                    f"    (void)snprintf(rif_ffi_arg_{arg_index}_text, sizeof(rif_ffi_arg_{arg_index}_text), \"%lld\", rif_ffi_arg_{arg_index}_value);",
                 ])
                 call_args.append(f"(int64_t)rif_ffi_arg_{arg_index}_value")
             elif type_name == "string":

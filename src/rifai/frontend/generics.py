@@ -67,6 +67,7 @@ class GenericSpecializer:
         self._enum_type_names: set[str] = set()
         self._custom_traits: set[str] = set()
         self._trait_implementations: set[tuple[str, str]] = set()
+        self._trait_declarations: dict[str, TraitDeclaration] = {}
 
     def specialize(self, program: Program) -> GenericSpecializationResult:
         self.__init__()
@@ -96,8 +97,13 @@ class GenericSpecializer:
                     self._error(SourceSpan.from_token(declaration.name_token),
                                 f"Duplicate trait declaration '{declaration.name}'.")
                 self._custom_traits.add(declaration.name)
+                self._trait_declarations[declaration.name] = declaration
 
-        self._reserved_names = set(self._functions) | self._nominal_names
+        self._reserved_names = set(self._functions) | self._nominal_names | self._custom_traits
+        for trait_name, trait_declaration in self._trait_declarations.items():
+            if trait_name in self._functions or trait_name in self._nominal_names or type_from_name(trait_name) is not None:
+                self._error(SourceSpan.from_token(trait_declaration.name_token),
+                            f"Trait name '{trait_name}' conflicts with an existing declaration.")
         for declaration in program.declarations:
             if isinstance(declaration, TraitImplementation):
                 trait_name = declaration.trait_name
@@ -260,7 +266,14 @@ class GenericSpecializer:
     def _satisfies_constraint(self, type_name: str, constraint: str) -> bool:
         """Evaluate a built-in static capability against one concrete type."""
         if constraint in self._custom_traits:
-            return (constraint, type_name) in self._trait_implementations
+            if (constraint, type_name) in self._trait_implementations:
+                return True
+            descriptor = self._type_descriptors.get(type_name)
+            if descriptor is not None:
+                owner, arguments, _kind = descriptor
+                original_name = owner + "<" + ",".join(arguments) + ">"
+                return (constraint, original_name) in self._trait_implementations
+            return False
         base, arguments, rank = self._parse_type_shape(type_name)
         if rank:
             if constraint in {"Display", "Printable", "ArrayElement"}:

@@ -118,8 +118,9 @@ class IRSideEffectAnalysis:
         Opcode.MULTIPLY,
         Opcode.DIVIDE,
         Opcode.MODULO,
-        Opcode.EQUAL,
-        Opcode.NOT_EQUAL,
+        # Equality on enums can observe mutable array references nested in
+        # payloads. Until the optimizer tracks heap-memory versions, these
+        # comparisons must not be reused across intervening mutations.
         Opcode.LESS,
         Opcode.LESS_EQUAL,
         Opcode.GREATER,

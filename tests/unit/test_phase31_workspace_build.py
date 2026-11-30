@@ -114,6 +114,7 @@ def test_workspace_build_reports_missing_entry_without_creating_artifact(tmp_pat
         'print("unused");\n',
         entry="src/missing.rif",
     )
+    (root / "src" / "missing.rif").unlink()
     (root / "rifai.toml").write_text(
         (root / "rifai.toml").read_text(encoding="utf-8")
         + '\n[workspace]\nmembers = []\n',

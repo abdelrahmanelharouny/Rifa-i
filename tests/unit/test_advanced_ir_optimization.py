@@ -253,3 +253,50 @@ print(calculate(1, 2, 4));
     assert first.ir_stats.global_cse_eliminated >= 0
     assert first.ir_stats.loop_invariants_hoisted >= 0
     assert VirtualMachine().execute(first.module).output == ("4",)
+
+def test_global_cse_does_not_reuse_enum_equality_after_nested_array_mutation():
+    source = """enum Snapshot { Data(int[]), }
+let values: int[] = [1];
+let first: Snapshot = Snapshot.Data(values);
+let second: Snapshot = Snapshot.Data([1]);
+print(first == second);
+print(first != second);
+values[0] = 2;
+print(first == second);
+print(first != second);
+"""
+    optimized = Compiler(optimize=False, ir_optimize=True).compile(source)
+    reference = Compiler(optimize=False, ir_optimize=False).compile(source)
+
+    assert optimized.is_success, optimized.diagnostics
+    assert reference.is_success, reference.diagnostics
+    assert optimized.module is not None
+    assert reference.module is not None
+
+    expected = ("true", "false", "false", "true")
+    assert VirtualMachine().execute(reference.module).output == expected
+    assert VirtualMachine().execute(optimized.module).output == expected
+
+def test_global_cse_does_not_reuse_enum_equality_after_nested_struct_mutation():
+    source = """struct Cell { value: int, }
+enum Snapshot { Data(Cell), }
+let cell: Cell = Cell(1);
+let first: Snapshot = Snapshot.Data(cell);
+let second: Snapshot = Snapshot.Data(Cell(1));
+print(first == second);
+print(first != second);
+cell.value = 2;
+print(first == second);
+print(first != second);
+"""
+    optimized = Compiler(optimize=False, ir_optimize=True).compile(source)
+    reference = Compiler(optimize=False, ir_optimize=False).compile(source)
+
+    assert optimized.is_success, optimized.diagnostics
+    assert reference.is_success, reference.diagnostics
+    assert optimized.module is not None
+    assert reference.module is not None
+
+    expected = ("true", "false", "false", "true")
+    assert VirtualMachine().execute(reference.module).output == expected
+    assert VirtualMachine().execute(optimized.module).output == expected

@@ -180,6 +180,14 @@ class IRGlobalCommonSubexpressionEliminationPass:
         eliminated = 0
         functions = []
         for function in (module.main, *module.functions):
+            value_types: dict[int, str | None] = {}
+            for block in function.blocks:
+                for parameter in block.parameters:
+                    value_types[parameter.value_id] = parameter.type_name
+                for operation in block.operations:
+                    for output in operation.outputs:
+                        value_types[output.value_id] = output.type_name
+
             info = self.analyzer._analyze_function(function)
             reachable = set(info.reachable_blocks)
             by_id = {block.block_id: block for block in function.blocks}
@@ -212,9 +220,8 @@ class IRGlobalCommonSubexpressionEliminationPass:
                 for operation in block.operations:
                     inputs = tuple(_resolve(item, aliases) for item in operation.inputs)
                     candidate = replace(operation, inputs=inputs)
-                    effects = self.effects.effects(operation.opcode)
                     if (
-                        effects.commonable
+                        self.effects.is_commonable(candidate, value_types)
                         and len(candidate.outputs) == 1
                     ):
                         output = candidate.outputs[0]

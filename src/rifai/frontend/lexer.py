@@ -391,12 +391,25 @@ class Lexer:
             return
 
         lexeme = self._source[start_offset : self._index]
+        try:
+            value = int(lexeme)
+        except ValueError:
+            # Python may enforce a process-wide decimal conversion limit.
+            # Turn that host-runtime failure into an ordinary source diagnostic.
+            self._emit_error(
+                "Integer literal exceeds the compiler runtime's decimal conversion limit.",
+                start_line,
+                start_column,
+                start_offset,
+            )
+            return
+
         self._emit_token(
             TokenType.INTEGER,
             start_offset,
             start_line,
             start_column,
-            literal=int(lexeme),
+            literal=value,
         )
 
     def _consume_invalid_numeric_tail(self) -> None:

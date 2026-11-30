@@ -319,7 +319,7 @@ def _unique_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
 
 
 class BytecodeSerializer:
-    """Encode and decode bytecode versions 1 through 5.
+    """Encode and decode bytecode versions 1 through 7.
 
     Version 1 stores a main chunk, version 2 adds function chunks, version 3
     adds optional embedded debug metadata, version 4 adds primitive typed arrays,

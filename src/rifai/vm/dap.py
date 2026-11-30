@@ -23,6 +23,7 @@ from rifai.vm.runtime import BytecodeValidationError, VMRuntimeError, format_val
 from rifai.vm.inspection import InspectionError, resolve_inspection
 
 MAX_DAP_MESSAGE_SIZE = 8 * 1024 * 1024
+MAX_DAP_HEADER_SIZE = 16 * 1024
 _IDENTIFIER = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
 
@@ -126,8 +127,16 @@ class RifaIDebugAdapter:
 
     def _read_message(self) -> dict[str, Any] | None:
         headers: dict[str, str] = {}
+        header_size = 0
         while True:
-            line = self.reader.readline()
+            # Bound each read as well as the aggregate header block so a peer
+            # cannot make the adapter allocate an unbounded line before the
+            # message-body limit is reached.
+            remaining = MAX_DAP_HEADER_SIZE - header_size
+            line = self.reader.readline(remaining + 1)
+            if len(line) > remaining:
+                raise DAPProtocolError("DAP headers exceed the size limit.")
+            header_size += len(line)
             if not line:
                 if not headers:
                     return None
@@ -139,9 +148,12 @@ class RifaIDebugAdapter:
             except UnicodeDecodeError as exc:
                 raise DAPProtocolError("DAP headers must be ASCII.") from exc
             name, separator, value = decoded.partition(":")
-            if not separator:
+            key = name.strip().lower()
+            if not separator or not key:
                 raise DAPProtocolError("Malformed DAP header.")
-            headers[name.lower()] = value.strip()
+            if key in headers:
+                raise DAPProtocolError(f"Duplicate DAP header: {key}.")
+            headers[key] = value.strip()
 
         raw_length = headers.get("content-length")
         if raw_length is None or not raw_length.isdigit():
@@ -154,7 +166,7 @@ class RifaIDebugAdapter:
             raise DAPProtocolError("Unexpected EOF inside DAP message body.")
         try:
             message = json.loads(payload.decode("utf-8"))
-        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        except (UnicodeDecodeError, json.JSONDecodeError, RecursionError) as exc:
             raise DAPProtocolError(f"Invalid DAP JSON payload: {exc}") from exc
         if not isinstance(message, dict) or message.get("type") != "request":
             raise DAPProtocolError("Expected a DAP request object.")
@@ -206,11 +218,28 @@ class RifaIDebugAdapter:
         if suffix == ".rif":
             source_path = self._program_path
         elif module.source_name:
-            candidate = Path(module.source_name).expanduser()
-            if not candidate.is_absolute() and not candidate.is_file():
-                candidate = (path.parent / candidate).resolve()
-            if candidate.is_file():
-                source_path = candidate
+            # An .rbc file is untrusted input. Its source_name is metadata, not
+            # authority to read an arbitrary path from the debugger host.
+            # Use the nearest project root (or the .rbc directory when no
+            # manifest exists) and accept only resolved files below that root.
+            try:
+                source_root = self._program_path.parent
+                for ancestor in (source_root, *source_root.parents):
+                    if (ancestor / "rifai.toml").is_file():
+                        source_root = ancestor
+                        break
+                source_root = source_root.resolve()
+                candidate = Path(module.source_name).expanduser()
+                if not candidate.is_absolute():
+                    candidate = source_root / candidate
+                candidate = candidate.resolve()
+                candidate.relative_to(source_root)
+                if candidate.is_file():
+                    source_path = candidate
+            except (OSError, RuntimeError, ValueError):
+                # Missing, malformed, or out-of-root source metadata is safe
+                # to ignore; embedded debug source remains available above.
+                source_path = None
 
         if embedded_source is not None:
             source_text = embedded_source

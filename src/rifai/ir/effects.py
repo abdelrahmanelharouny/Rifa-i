@@ -118,8 +118,9 @@ class IRSideEffectAnalysis:
         Opcode.MULTIPLY,
         Opcode.DIVIDE,
         Opcode.MODULO,
-        Opcode.EQUAL,
-        Opcode.NOT_EQUAL,
+        # Equality on enums can observe mutable array references nested in
+        # payloads. Until the optimizer tracks heap-memory versions, these
+        # comparisons must not be reused across intervening mutations.
         Opcode.LESS,
         Opcode.LESS_EQUAL,
         Opcode.GREATER,
@@ -146,6 +147,17 @@ class IRSideEffectAnalysis:
             commonable=opcode in self._COMMONABLE,
         )
 
+
+    @classmethod
+    def is_commonable(
+        cls,
+        operation: IROperation,
+        value_types: dict[int, str | None],
+    ) -> bool:
+        """Allow equality CSE only when operands are immutable primitive values."""
+        if operation.opcode in (Opcode.EQUAL, Opcode.NOT_EQUAL):
+            return cls.is_speculatable(operation, value_types)
+        return cls().effects(operation.opcode).commonable
 
     @staticmethod
     def is_speculatable(

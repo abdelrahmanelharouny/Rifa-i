@@ -155,7 +155,7 @@ The supported built-in bounds are:
 | `ArrayElement` | Any concrete non-void value type |
 | `Copy` | Primitive scalar types and enums |
 
-For example, `T: Numeric + Comparable` requires the type argument to satisfy both capabilities. Unknown bounds and unsatisfied constraints are compile-time errors. Bounds are checked before each concrete specialization; the ordinary semantic analyzer then checks every operation in the specialized body. The built-in capability set is fixed in this version; user-declared traits and implementations are not supported.
+For example, `T: Numeric + Comparable` requires the type argument to satisfy both capabilities. Unknown bounds and unsatisfied constraints are compile-time errors. Bounds are checked before each concrete specialization; the ordinary semantic analyzer then checks every operation in the specialized body. The built-in capability set is fixed in this version. User-defined marker traits and explicit implementations are also supported as described in Section 11; they add compile-time constraints only and do not provide methods or runtime dispatch.
 
 ### Generic structs and enums
 

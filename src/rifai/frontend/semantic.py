@@ -102,6 +102,7 @@ class SemanticResult:
     indirect_call_bindings: dict[int, VariableSymbol]
     lambda_function_bindings: dict[int, FunctionSymbol]
     lambda_captures: dict[int, tuple[VariableSymbol, ...]]
+    lambda_capture_sources: dict[int, tuple[VariableSymbol, ...]]
 
     @property
     def is_valid(self) -> bool:
@@ -132,6 +133,7 @@ class _LambdaContext:
 
     scope: object
     captures: list[VariableSymbol]
+    sources: list[VariableSymbol]
     aliases: dict[int, VariableSymbol]
 
 
@@ -158,6 +160,7 @@ class SemanticAnalyzer:
         self._indirect_call_bindings: dict[int, VariableSymbol] = {}
         self._lambda_function_bindings: dict[int, FunctionSymbol] = {}
         self._lambda_captures: dict[int, tuple[VariableSymbol, ...]] = {}
+        self._lambda_capture_sources: dict[int, tuple[VariableSymbol, ...]] = {}
         self._lambda_contexts: list[_LambdaContext] = []
         self._captured_symbol_ids: set[int] = set()
         self._loop_depth = 0
@@ -183,6 +186,7 @@ class SemanticAnalyzer:
         self._indirect_call_bindings = {}
         self._lambda_function_bindings = {}
         self._lambda_captures = {}
+        self._lambda_capture_sources = {}
         self._lambda_contexts = []
         self._captured_symbol_ids = set()
         self._loop_depth = 0
@@ -229,6 +233,7 @@ class SemanticAnalyzer:
             indirect_call_bindings=dict(self._indirect_call_bindings),
             lambda_function_bindings=dict(self._lambda_function_bindings),
             lambda_captures=dict(self._lambda_captures),
+            lambda_capture_sources=dict(self._lambda_capture_sources),
         )
 
     def _error(self, span: SourceSpan, message: str) -> None:
@@ -1057,6 +1062,7 @@ class SemanticAnalyzer:
                 raise RuntimeError(f"Could not create closure capture for '{symbol.name}'.")
             context.aliases[original_id] = alias
             context.captures.append(alias)
+            context.sources.append(symbol)
             self._captured_symbol_ids.add(id(alias))
         return alias
 
@@ -1115,7 +1121,7 @@ class SemanticAnalyzer:
         previous_function = self._current_function
         previous_loop_depth = self._loop_depth
         scope = self._symbol_table.enter_scope(f"lambda:{lambda_name}")
-        context = _LambdaContext(scope=scope, captures=[], aliases={})
+        context = _LambdaContext(scope=scope, captures=[], sources=[], aliases={})
         self._lambda_contexts.append(context)
         self._current_function = function
         self._loop_depth = 0
@@ -1143,6 +1149,7 @@ class SemanticAnalyzer:
 
         self._lambda_function_bindings[id(expression)] = function
         self._lambda_captures[id(expression)] = tuple(context.captures)
+        self._lambda_capture_sources[id(expression)] = tuple(context.sources)
         return FunctionType(tuple(parameter_types), return_type)
 
     def _analyze_unary(self, expr: UnaryExpression) -> RifaiType:

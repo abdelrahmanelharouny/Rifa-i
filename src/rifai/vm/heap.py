@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 
-from rifai.vm.runtime import ArrayValue, EnumValue, HeapStatistics, RuntimeValue, StructValue
+from rifai.vm.runtime import ArrayValue, ClosureValue, EnumValue, HeapStatistics, RuntimeValue, StructValue
 
 
 class ManagedHeap:
@@ -22,7 +22,7 @@ class ManagedHeap:
             raise ValueError("heap collection enabled flag must be a boolean.")
         self.threshold = threshold
         self.enabled = enabled
-        self._objects: dict[int, ArrayValue | StructValue] = {}
+        self._objects: dict[int, ArrayValue | StructValue | ClosureValue] = {}
         self._allocations = 0
         self._collections = 0
         self._reclaimed = 0
@@ -36,6 +36,8 @@ class ManagedHeap:
             return tuple(value.fields.values())
         if isinstance(value, EnumValue):
             return tuple(value.payloads)
+        if isinstance(value, ClosureValue):
+            return tuple(value.captures)
         return ()
 
     def _reachable_ids(self, roots: Iterable[RuntimeValue]) -> set[int]:
@@ -46,7 +48,7 @@ class ManagedHeap:
             identity = id(value)
             if identity in marked:
                 continue
-            if isinstance(value, (ArrayValue, StructValue)):
+            if isinstance(value, (ArrayValue, StructValue, ClosureValue)):
                 marked.add(identity)
                 pending.extend(self._children(value))
             elif isinstance(value, EnumValue):

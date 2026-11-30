@@ -46,6 +46,13 @@ jobs:
           rifai run examples/phase27_package_manager.rif > /tmp/rifai-phase27.txt
           python -c "from pathlib import Path; actual=Path('/tmp/rifai-phase27.txt').read_text(encoding='utf-8').strip().splitlines(); expected=['36', '6', '7.5', 'true', '12', 'riri', '42']; print('Phase 27 output:', actual); assert actual == expected"
           python -m pip show rifai
+
+      - name: Validate Phase 31 package and workspace builds
+        run: |
+          rifai pkg --project examples/workspace workspace build
+          rifai vm examples/workspace/packages/workspace-app/build/rifai/workspace-app.rbc > /tmp/rifai-phase31.txt
+          python -c "from pathlib import Path; actual=Path('/tmp/rifai-phase31.txt').read_text(encoding='utf-8').strip(); assert actual == '42', actual"
+          rifai pkg --project examples/workspace/packages/workspace-app build --locked
       - name: Validate debugger example
         run: rifai check examples/phase7_debugger.rif
 

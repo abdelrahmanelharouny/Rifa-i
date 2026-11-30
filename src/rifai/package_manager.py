@@ -1198,7 +1198,7 @@ def initialize_project(path: str | Path = ".", name: str | None = None, *, creat
         _atomic_write(source, b"print(\"Hello from Rifa'i!\");\n")
     gitignore = target / ".gitignore"
     existing = gitignore.read_text(encoding="utf-8") if gitignore.is_file() else ""
-    additions = "\n".join(item for item in (PACKAGE_DIR + "/", ".rifai-packages-*/", "dist/") if item + "\n" not in existing)
+    additions = "\n".join(item for item in (PACKAGE_DIR + "/", ".rifai-packages-*/", "dist/", "build/") if item + "\n" not in existing)
     if additions:
         _atomic_write(gitignore, (existing.rstrip() + "\n" + additions + "\n").lstrip().encode("utf-8"))
     return manifest_path
@@ -1221,6 +1221,15 @@ def run_package_command(args: Any) -> int:
             elif args.workspace_action == "check":
                 graph = workspace.check()
                 print(f"Workspace is valid: {len(workspace.members)} package(s), {sum(len(items) for items in graph.values())} local edge(s).")
+            elif args.workspace_action == "build":
+                built = workspace.build(
+                    optimize=not args.no_optimize,
+                    locked=args.locked,
+                    registry=args.registry,
+                )
+                for item in built:
+                    print(f'Built {item["name"]}@{item["version"]}: {item["artifact"]}')
+                print(f"Workspace build succeeded: {len(built)} package(s), dependency-first order.")
             else:
                 raise PackageError(f"Unknown workspace command: {args.workspace_action}")
             return 0
@@ -1243,6 +1252,21 @@ def run_package_command(args: Any) -> int:
         if command == "new":
             path = initialize_project(args.name, args.name, create_directory=True)
             print(f"Created Rifa'i project: {path.parent}")
+            return 0
+        if command == "build":
+            from rifai.workspace import build_package
+            item = build_package(
+                args.project,
+                optimize=not args.no_optimize,
+                locked=args.locked,
+                registry=args.registry,
+            )
+            print(f'Built {item["name"]}@{item["version"]}: {item["artifact"]}')
+            print(
+                f'Bytecode v{item["format_version"]}: '
+                f'{item["instruction_count"]} main instruction(s), '
+                f'{item["function_count"]} function(s).'
+            )
             return 0
 
         manager = PackageManager(args.project, args.registry)

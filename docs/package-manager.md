@@ -224,8 +224,28 @@ Each member has its own manifest and version. Member patterns must be relative a
     rifai pkg workspace list
     rifai pkg workspace graph
     rifai pkg workspace check
+    rifai pkg workspace build
+    rifai pkg workspace build --locked
 
 The root package is included when it declares a package table. Excluded patterns are omitted.
+
+### Building packages and workspaces
+
+A package can be built directly from its manifest entry:
+
+    rifai pkg build
+    rifai pkg build --locked
+    rifai pkg build --no-optimize
+
+The command resolves and installs the package's declared dependencies, compiles the `[package].entry` source, verifies the resulting bytecode, and writes `build/rifai/<package-name>.rbc`. The entry path must resolve to a file inside the package root. Use `--locked` in CI or reproducible builds to require an existing lockfile that matches the manifest; no dependency versions are refreshed in locked mode.
+
+A workspace build validates the full local dependency graph, computes a deterministic dependency-first order, and builds every included member (including the root package when it has a valid package manifest):
+
+    rifai pkg --project ./workspace workspace build
+    rifai pkg --project ./workspace workspace build --locked
+    rifai pkg --project ./workspace workspace build --no-optimize
+
+Each package is compiled from its own manifest entry and receives its own `build/rifai/<package-name>.rbc` artifact. Workspace cycles and invalid graph declarations fail before compilation begins. The command produces portable bytecode v7; it does not build native executables. Use `rifai native` separately when a native C11 executable is required.
 
 ## Registry protocol v1 and reference server
 

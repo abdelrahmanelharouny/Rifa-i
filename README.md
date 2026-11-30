@@ -31,6 +31,10 @@ Rifa'i (.rif) is a custom statically typed programming language with a Python-ho
 - **Phase 25 — Native Runtime Parity (Complete):** Extended the native runtime with bounded arbitrary-precision integers, reference-backed arrays and structs, unit/payload enums, pattern matching, Unicode-aware substring operations, and opt-in root-confined file I/O. The Python VM and bytecode v7 workflows remain unchanged.
 - **Phase 26 — Native Memory and Runtime Limits (Complete):** Added liveness-aware mark-and-sweep collection for arrays and nominal values, configurable native instruction/frame/string/output/integer/file/allocation budgets, shortest-round-trip float formatting, and platform-specific POSIX/Win32 file I/O implementations.
 - **Phase 27 — Package Manager & Ecosystem (Complete):** Added TOML project manifests, SemVer dependency ranges and transitive resolution, reproducible SHA-256 lockfiles, local/HTTPS registries, package packing/publishing/search/install, package and `@std` imports, and a modular source-based standard library.
+- **Phase 28 — Workspaces & Registry Interoperability (Complete):** Added local path dependencies, multi-package workspace discovery and dependency graphs, registry protocol v1, a hardened reference server, and an external object-storage adapter.
+- **Phase 29 — Native Interoperability & FFI (Complete):** Added generated C headers/shared libraries for C-to-Rifa'i calls and explicit Rifa'i-to-C bindings, with documented ABI and ownership constraints.
+- **Phase 30 — Advanced Language Evolution (Core Delivered):** Added compile-time marker traits, array `for-in` loops, and generic typed `Result<T, E>` helpers. Capturing closures, method-bearing traits, advanced error propagation, and generalized iterators are deferred to a future language-features phase.
+- **Phase 31 — Workspace Build System (Complete):** Adds manifest-driven package builds and dependency-first workspace builds that produce verified bytecode artifacts.
 
 ## Quick Start
 
@@ -41,6 +45,12 @@ pip install -e ".[dev]"
 
 # Scaffold a new Rifa'i project (see docs/package-manager.md for the full workflow)
 rifai pkg new weather-app
+
+# Build a package from rifai.toml into verified bytecode
+rifai pkg build --locked
+
+# Build every workspace member in dependency-first order
+rifai pkg --project examples/workspace workspace build
 
 # Compile a Rifa'i program to a portable .rbc file (optimization is on by default)
 python -m rifai compile examples/phase5_optimization.rif
@@ -137,11 +147,13 @@ python -m pytest -v
 | rifai repl | Start the interactive REPL |
 | rifai format file.rif [--write] [--check] [-o output] | Format or validate source formatting |
 | rifai test [path] [-v] | Run Rifa'i language smoke/golden tests |
-| rifai pkg init / new / add / remove / install / update / publish / search / info / verify | Manage project manifests, dependencies, lockfiles, and registries |
+| rifai pkg init / new / add / remove / install / update / build / publish / search / info / verify; rifai pkg workspace list / graph / check / build | Manage packages, build artifacts, dependencies, lockfiles, workspaces, and registries |
 
 ## Package Manager and Standard Library
 
 Phase 27 adds the project and package workflow without changing the compiler's existing source syntax. Create a project with `rifai pkg new my-app`; declare package metadata and SemVer dependency ranges in `rifai.toml`; resolve direct and transitive packages with `rifai pkg install`; and commit `rifai.lock` for repeatable builds. Use `rifai pkg install --locked` in CI, `rifai pkg verify` to audit the installed tree, and `rifai pkg update` only when intentionally refreshing compatible versions.
+
+Phase 31 adds `rifai pkg build` to compile a package's manifest entry into `build/rifai/<package-name>.rbc`. For multi-package repositories, `rifai pkg workspace build` validates the dependency graph and builds members in deterministic dependency-first order. Both commands accept `--locked`; use that flag in CI to avoid silently changing dependency versions. See [the Phase 31 report](docs/phase31-report.md) and the [complete build instructions](docs/package-manager.md#workspaces).
 
 Packages are immutable SemVer releases in a local or HTTPS registry. The package manager verifies archive SHA-256 before extraction and records a tree digest in the lockfile. Package code is imported using `import "@package-name" as alias;`; source modules may also import a package submodule or a standard-library module under `@std`.
 

@@ -143,5 +143,108 @@ class Workspace:
             visit(name)
         return graph
 
+    def build_order(self) -> tuple[str, ...]:
+        """Return a deterministic dependency-first order for workspace packages."""
+        graph = self.check()
+        ordered: list[str] = []
+        visited: set[str] = set()
+
+        def visit(name: str) -> None:
+            if name in visited:
+                return
+            for dependency in graph[name]:
+                visit(dependency)
+            visited.add(name)
+            ordered.append(name)
+
+        for name in sorted(graph):
+            visit(name)
+        return tuple(ordered)
+
+    def build(
+        self,
+        *,
+        optimize: bool = True,
+        locked: bool = False,
+        registry: str | None = None,
+    ) -> list[dict[str, Any]]:
+        """Build every workspace package in dependency-first order."""
+        return [
+            build_package(
+                self.members[name]["path"],
+                optimize=optimize,
+                locked=locked,
+                registry=registry,
+            )
+            for name in self.build_order()
+        ]
+
     def list_members(self) -> list[dict[str, Any]]:
         return sorted(self.members.values(), key=lambda item: item["name"])
+
+
+def build_package(
+    root: str | Path = ".",
+    *,
+    optimize: bool = True,
+    locked: bool = False,
+    registry: str | None = None,
+) -> dict[str, Any]:
+    """Resolve a package's dependencies and compile its manifest entry to bytecode."""
+    from rifai.bytecode.serializer import BytecodeSerializer
+    from rifai.compiler import Compiler
+    from rifai.package_manager import PackageManager, load_manifest
+
+    try:
+        manifest = load_manifest(root)
+        package_root = manifest.root.resolve()
+        entry_path = (package_root / manifest.entry).resolve()
+        try:
+            entry_path.relative_to(package_root)
+        except ValueError as exc:
+            raise WorkspaceError(
+                f"Package entry escapes the project root: {manifest.entry!r}."
+            ) from exc
+        if not entry_path.is_file():
+            raise WorkspaceError(
+                f"Package entry does not exist or is not a file: {entry_path}."
+            )
+
+        PackageManager(package_root, registry).install(locked=locked)
+        source = entry_path.read_text(encoding="utf-8")
+    except WorkspaceError:
+        raise
+    except (OSError, UnicodeDecodeError, ValueError) as exc:
+        raise WorkspaceError(f"Cannot prepare package {root}: {exc}") from exc
+
+    compilation = Compiler(optimize=optimize).compile(
+        source,
+        source_name=str(entry_path),
+    )
+    if not compilation.is_success or compilation.module is None:
+        details = "\\n".join(
+            diagnostic.format(str(entry_path))
+            for diagnostic in compilation.diagnostics
+        )
+        raise WorkspaceError(
+            f"Compilation failed for {manifest.name}@{manifest.version}."
+            + (f"\\n{details}" if details else "")
+        )
+
+    artifact = package_root / "build" / "rifai" / f"{manifest.name}.rbc"
+    try:
+        artifact.parent.mkdir(parents=True, exist_ok=True)
+        BytecodeSerializer.write(compilation.module, artifact)
+    except (OSError, ValueError) as exc:
+        raise WorkspaceError(f"Could not write build artifact {artifact}: {exc}") from exc
+
+    return {
+        "name": manifest.name,
+        "version": manifest.version,
+        "root": package_root,
+        "entry": entry_path,
+        "artifact": artifact,
+        "format_version": compilation.module.format_version,
+        "instruction_count": len(compilation.module.main.instructions),
+        "function_count": len(compilation.module.functions),
+    }

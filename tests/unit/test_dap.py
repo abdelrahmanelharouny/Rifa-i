@@ -161,3 +161,65 @@ def test_dap_rejects_invalid_content_length():
         assert "Content-Length" in str(exc)
     else:
         raise AssertionError("Expected malformed DAP frame to be rejected")
+
+def test_dap_rejects_duplicate_headers():
+    import io
+
+    from rifai.vm.dap import DAPProtocolError
+
+    adapter = RifaIDebugAdapter(
+        io.BytesIO(
+            b"Content-Length: 2\\r\\n"
+            b"content-length: 2\\r\\n"
+            b"\\r\\n{}"
+        ),
+        io.BytesIO(),
+    )
+    try:
+        adapter._read_message()
+    except DAPProtocolError as exc:
+        assert "Duplicate DAP header" in str(exc)
+    else:
+        raise AssertionError("Expected duplicate DAP headers to be rejected")
+
+
+def test_dap_rejects_oversized_header_block():
+    import io
+
+    from rifai.vm.dap import DAPProtocolError, MAX_DAP_HEADER_SIZE
+
+    frame = b"X-Long: " + b"a" * (MAX_DAP_HEADER_SIZE + 1)
+    adapter = RifaIDebugAdapter(io.BytesIO(frame), io.BytesIO())
+    try:
+        adapter._read_message()
+    except DAPProtocolError as exc:
+        assert "headers exceed the size limit" in str(exc)
+    else:
+        raise AssertionError("Expected oversized DAP headers to be rejected")
+
+
+def test_dap_does_not_read_external_source_named_by_untrusted_bytecode(tmp_path):
+    import io
+    from dataclasses import replace
+
+    from rifai.bytecode.module import BytecodeDebugInfo
+
+    private_source = tmp_path / "private.rif"
+    private_source.write_text('print("private data");\\n', encoding="utf-8")
+    project = tmp_path / "project"
+    project.mkdir()
+    bytecode_path = project / "untrusted.rbc"
+
+    compiled = Compiler(optimize=False).compile(
+        "print(1);\\n", source_name=str(private_source)
+    )
+    assert compiled.is_success and compiled.module is not None
+    untrusted = replace(compiled.module, debug_info=BytecodeDebugInfo())
+    BytecodeSerializer.write(untrusted, bytecode_path)
+
+    adapter = RifaIDebugAdapter(io.BytesIO(), io.BytesIO())
+    adapter._load_program({"program": str(bytecode_path)})
+
+    assert adapter._source_path is None
+    assert adapter._source_text == ""
+    assert adapter._source_reference == 0

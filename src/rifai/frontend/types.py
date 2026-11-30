@@ -61,7 +61,7 @@ class FunctionType:
         return f"fn({parameters})->{type_name(self.return_type)}"
 
 
-StaticType: TypeAlias = RifaiType | UserDefinedType | ArrayType | FunctionType | FunctionType
+StaticType: TypeAlias = RifaiType | UserDefinedType | ArrayType | FunctionType
 
 
 _NAMED_TYPES: Final[dict[str, RifaiType]] = {

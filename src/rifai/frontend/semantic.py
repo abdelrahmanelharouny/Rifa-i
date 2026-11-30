@@ -591,6 +591,11 @@ class SemanticAnalyzer:
             )
             return
 
+        if id(symbol) in self._captured_symbol_ids:
+            self._error(
+                SourceSpan.from_token(stmt.name_token),
+                f"Captured variable '{stmt.name}' is a value snapshot and cannot be reassigned inside a closure.",
+            )
         self._variable_bindings[id(stmt)] = symbol
         value_type = self._analyze_expression(
             stmt.value,
@@ -778,8 +783,8 @@ class SemanticAnalyzer:
         expr: Expression,
         *,
         expected_type: StaticType | None = None,
-    ) -> RifaiType:
-        result_type: RifaiType
+    ) -> StaticType:
+        result_type: StaticType
 
         if isinstance(expr, LiteralExpression):
             result_type = self._type_of_literal(expr)
@@ -839,6 +844,8 @@ class SemanticAnalyzer:
             result_type = self._analyze_binary(expr)
         elif isinstance(expr, FunctionCallExpression):
             result_type = self._analyze_call(expr)
+        elif isinstance(expr, LambdaExpression):
+            result_type = self._analyze_lambda(expr)
         else:
             result_type = RifaiType.ERROR
 
@@ -1027,20 +1034,116 @@ class SemanticAnalyzer:
             return RifaiType.STRING
         return RifaiType.ERROR
 
-    def _analyze_variable_expr(self, expr: VariableExpression) -> RifaiType:
+    def _capture_if_needed(self, symbol: VariableSymbol) -> VariableSymbol:
+        if not self._lambda_contexts or symbol.is_global:
+            return symbol
+        context = self._lambda_contexts[-1]
+        scope_depth = getattr(context.scope, "depth", 0)
+        if symbol.scope_depth >= scope_depth:
+            return symbol
+        original_id = id(symbol)
+        alias = context.aliases.get(original_id)
+        if alias is None:
+            alias = VariableSymbol(
+                name=symbol.name,
+                rifai_type=symbol.rifai_type,
+                declaration_span=symbol.declaration_span,
+                is_parameter=True,
+                is_global=False,
+                scope_depth=scope_depth,
+            )
+            define = getattr(context.scope, "define", None)
+            if define is None or not define(alias):
+                raise RuntimeError(f"Could not create closure capture for '{symbol.name}'.")
+            context.aliases[original_id] = alias
+            context.captures.append(alias)
+            self._captured_symbol_ids.add(id(alias))
+        return alias
+
+    def _analyze_variable_expr(self, expr: VariableExpression) -> StaticType:
         symbol = self._symbol_table.resolve(expr.name)
         if symbol is None:
             self._error(expr.span, f"Undefined variable '{expr.name}'.")
             return RifaiType.ERROR
         if isinstance(symbol, FunctionSymbol):
-            self._error(
-                expr.span,
-                f"Function '{expr.name}' cannot be used as a variable value.",
+            self._function_reference_bindings[id(expr)] = symbol
+            return FunctionType(
+                tuple(item.rifai_type for item in symbol.params),
+                symbol.return_type,
             )
-            return RifaiType.ERROR
 
+        symbol = self._capture_if_needed(symbol)
         self._variable_bindings[id(expr)] = symbol
         return symbol.rifai_type
+
+    def _analyze_lambda(self, expression: LambdaExpression) -> StaticType:
+        parameter_types: list[StaticType] = []
+        parameters: list[VariableSymbol] = []
+        for parameter in expression.params:
+            resolved = self._resolve_type(parameter.type_annotation.name)
+            if resolved is None or resolved is RifaiType.VOID or is_error_type(resolved):
+                self._error(
+                    parameter.type_annotation.span,
+                    f"Invalid lambda parameter type '{parameter.type_annotation.name}'.",
+                )
+                resolved = RifaiType.ERROR
+            parameter_types.append(resolved)
+            parameters.append(VariableSymbol(
+                name=parameter.name,
+                rifai_type=resolved,
+                declaration_span=parameter.span,
+                is_parameter=True,
+                is_global=False,
+                scope_depth=self._symbol_table.current_scope.depth + 1,
+            ))
+
+        return_type = self._resolve_type(expression.return_type.name)
+        if return_type is None:
+            self._error(
+                expression.return_type.span,
+                f"Unknown lambda return type '{expression.return_type.name}'.",
+            )
+            return_type = RifaiType.ERROR
+
+        lambda_name = f"__rifai_lambda_{expression.span.start_offset}"
+        function = FunctionSymbol(
+            name=lambda_name,
+            params=tuple(parameters),
+            return_type=return_type,
+            declaration_span=expression.span,
+        )
+        previous_function = self._current_function
+        previous_loop_depth = self._loop_depth
+        scope = self._symbol_table.enter_scope(f"lambda:{lambda_name}")
+        context = _LambdaContext(scope=scope, captures=[], aliases={})
+        self._lambda_contexts.append(context)
+        self._current_function = function
+        self._loop_depth = 0
+        try:
+            for node, symbol in zip(expression.params, parameters):
+                if not self._symbol_table.define_variable(symbol):
+                    self._error(node.span, f"Duplicate lambda parameter '{node.name}'.")
+                else:
+                    self._variable_bindings[id(node)] = symbol
+            for statement in expression.body.statements:
+                self._analyze_statement(statement)
+            if (
+                function.return_type not in (RifaiType.VOID, RifaiType.ERROR)
+                and not self._definitely_returns(expression.body)
+            ):
+                self._error(
+                    expression.body.span,
+                    f"Lambda with return type '{function.return_type.value}' must return a value on all execution paths.",
+                )
+        finally:
+            self._symbol_table.exit_scope()
+            self._lambda_contexts.pop()
+            self._current_function = previous_function
+            self._loop_depth = previous_loop_depth
+
+        self._lambda_function_bindings[id(expression)] = function
+        self._lambda_captures[id(expression)] = tuple(context.captures)
+        return FunctionType(tuple(parameter_types), return_type)
 
     def _analyze_unary(self, expr: UnaryExpression) -> RifaiType:
         operand_type = self._analyze_expression(expr.operand)

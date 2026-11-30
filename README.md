@@ -34,7 +34,7 @@ Rifa'i (.rif) is a custom statically typed programming language with a Python-ho
 - **Phase 28 — Workspaces & Registry Interoperability (Complete):** Added local path dependencies, multi-package workspace discovery and dependency graphs, registry protocol v1, a hardened reference server, and an external object-storage adapter.
 - **Phase 29 — Native Interoperability & FFI (Complete):** Added generated C headers/shared libraries for C-to-Rifa'i calls and explicit Rifa'i-to-C bindings, with documented ABI and ownership constraints.
 - **Phase 30 — Advanced Language Evolution (Core Delivered):** Added compile-time marker traits, array `for-in` loops, and generic typed `Result<T, E>` helpers. Capturing closures, method-bearing traits, advanced error propagation, and generalized iterators are deferred to a future language-features phase.
-- **Phase 31 — Workspace Build System (In Progress):** Adds manifest-driven package builds and dependency-first workspace builds that produce verified bytecode artifacts.
+- **Phase 31 — Workspace Build System (Complete):** Adds manifest-driven package builds and dependency-first workspace builds that produce verified bytecode artifacts.
 
 ## Quick Start
 

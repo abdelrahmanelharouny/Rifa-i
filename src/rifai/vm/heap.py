@@ -66,7 +66,7 @@ class ManagedHeap:
             if identity in seen:
                 continue
             seen.add(identity)
-            if isinstance(value, (ArrayValue, StructValue)):
+            if isinstance(value, (ArrayValue, StructValue, ClosureValue)):
                 self._objects[identity] = value
                 pending.extend(self._children(value))
             elif isinstance(value, EnumValue):
@@ -76,11 +76,11 @@ class ManagedHeap:
     def track(self, value: RuntimeValue, roots: Iterable[RuntimeValue]) -> None:
         """Track one compound identity once and collect when the threshold is reached.
 
-        Re-pushing or loading an existing array/struct only moves a reference; it
+        Re-pushing or loading an existing compound object only moves a reference; it
         does not create a new allocation and therefore must not increment the
         allocation counter or retrigger threshold collection.
         """
-        if not isinstance(value, (ArrayValue, StructValue)):
+        if not isinstance(value, (ArrayValue, StructValue, ClosureValue)):
             return
         identity = id(value)
         if identity in self._objects:

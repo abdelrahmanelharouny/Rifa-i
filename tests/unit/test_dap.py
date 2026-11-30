@@ -169,9 +169,9 @@ def test_dap_rejects_duplicate_headers():
 
     adapter = RifaIDebugAdapter(
         io.BytesIO(
-            b"Content-Length: 2\\r\\n"
-            b"content-length: 2\\r\\n"
-            b"\\r\\n{}"
+            b"Content-Length: 2\r\n"
+            b"content-length: 2\r\n"
+            b"\r\n{}"
         ),
         io.BytesIO(),
     )
@@ -205,13 +205,13 @@ def test_dap_does_not_read_external_source_named_by_untrusted_bytecode(tmp_path)
     from rifai.bytecode.module import BytecodeDebugInfo
 
     private_source = tmp_path / "private.rif"
-    private_source.write_text('print("private data");\\n', encoding="utf-8")
+    private_source.write_text('print("private data");\n', encoding="utf-8")
     project = tmp_path / "project"
     project.mkdir()
     bytecode_path = project / "untrusted.rbc"
 
     compiled = Compiler(optimize=False).compile(
-        "print(1);\\n", source_name=str(private_source)
+        "print(1);\n", source_name=str(private_source)
     )
     assert compiled.is_success and compiled.module is not None
     untrusted = replace(compiled.module, debug_info=BytecodeDebugInfo())

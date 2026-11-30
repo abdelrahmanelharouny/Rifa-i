@@ -23,6 +23,7 @@ from rifai.bytecode.module import (
     NOMINAL_TYPES_FORMAT_VERSION,
     ALGEBRAIC_TYPES_FORMAT_VERSION,
     GENERIC_TYPES_FORMAT_VERSION,
+    CLOSURES_FORMAT_VERSION,
     DEBUG_INFO_FORMAT_VERSION,
     FORMAT_VERSION,
     FUNCTIONS_FORMAT_VERSION,
@@ -71,6 +72,57 @@ def _valid_versioned_type_name(value: str, supports_nominal: bool, supports_gene
     if supports_generic and value.endswith("[]"):
         return _valid_type_name(value, allow_nominal=True)
     return supports_nominal and _is_nominal_type_name(value)
+
+
+def _split_signature_types(raw: str) -> tuple[str, ...]:
+    if not raw:
+        return ()
+    parts: list[str] = []
+    start = 0
+    paren = square = angle = 0
+    for index, character in enumerate(raw):
+        if character == "(": paren += 1
+        elif character == ")": paren -= 1
+        elif character == "[": square += 1
+        elif character == "]": square -= 1
+        elif character == "<": angle += 1
+        elif character == ">": angle -= 1
+        elif character == "," and paren == square == angle == 0:
+            parts.append(raw[start:index])
+            start = index + 1
+    parts.append(raw[start:])
+    return tuple(parts)
+
+
+def _valid_function_type_name(value: str, *, allow_nominal: bool, allow_closures: bool) -> bool:
+    if not allow_closures or not isinstance(value, str) or not value.startswith("fn("):
+        return False
+    depth = 0
+    close = -1
+    for index, character in enumerate(value[2:], start=2):
+        if character == "(":
+            depth += 1
+        elif character == ")":
+            depth -= 1
+            if depth == 0:
+                close = index
+                break
+    if close < 0 or not value.startswith("->", close + 1):
+        return False
+    parameters = _split_signature_types(value[3:close])
+    result = value[close + 3:]
+    return (
+        all(
+            _valid_versioned_type_name(item, supports_nominal=allow_nominal, supports_generic=allow_closures)
+            or _valid_function_type_name(item, allow_nominal=allow_nominal, allow_closures=allow_closures)
+            for item in parameters
+        )
+        and (
+            result == "void"
+            or _valid_versioned_type_name(result, supports_nominal=allow_nominal, supports_generic=allow_closures)
+            or _valid_function_type_name(result, allow_nominal=allow_nominal, allow_closures=allow_closures)
+        )
+    )
 
 
 def _valid_struct_schema(value: str, *, allow_generic_types: bool = False) -> bool:
@@ -188,6 +240,7 @@ class BytecodeVerifier:
             NOMINAL_TYPES_FORMAT_VERSION,
             ALGEBRAIC_TYPES_FORMAT_VERSION,
             GENERIC_TYPES_FORMAT_VERSION,
+            CLOSURES_FORMAT_VERSION,
         ):
             report(f"Unsupported bytecode version {module.format_version!r}.")
         if module.source_name is not None and not isinstance(module.source_name, str):
@@ -239,6 +292,10 @@ class BytecodeVerifier:
         supports_generic_types = (
             type(module.format_version) is int
             and module.format_version >= GENERIC_TYPES_FORMAT_VERSION
+        )
+        supports_closures = (
+            type(module.format_version) is int
+            and module.format_version >= CLOSURES_FORMAT_VERSION
         )
         if not supports_functions and module.functions:
             report("Version 1 bytecode cannot contain function chunks.")
@@ -335,10 +392,28 @@ class BytecodeVerifier:
             parameter_types_valid = (
                 isinstance(function.parameter_types, tuple)
                 and all(
-                    isinstance(item, str) and _valid_versioned_type_name(item, supports_nominal_types, supports_generic_types)
+                    isinstance(item, str) and (
+                        _valid_function_type_name(item, allow_nominal=supports_nominal_types, allow_closures=supports_closures)
+                        if item.startswith("fn(")
+                        else _valid_versioned_type_name(item, supports_nominal_types, supports_generic_types)
+                    )
                     for item in function.parameter_types
                 )
             )
+            captures_valid = (
+                isinstance(function.capture_types, tuple)
+                and (supports_closures or not function.capture_types)
+                and all(
+                    isinstance(item, str) and (
+                        _valid_function_type_name(item, allow_nominal=True, allow_closures=True)
+                        if item.startswith("fn(")
+                        else _valid_versioned_type_name(item, supports_nominal_types, supports_generic_types)
+                    )
+                    for item in function.capture_types
+                )
+            )
+            if not captures_valid:
+                report(f"Function '{function.name}' has invalid capture types or requires bytecode v8.")
             if not parameter_types_valid:
                 report(f"Function '{function.name}' has invalid parameter types.")
             return_type_valid = (
@@ -370,7 +445,7 @@ class BytecodeVerifier:
                 )
             if (
                 parameter_types_valid
-                and function.chunk.arity != len(function.parameter_types)
+                and function.chunk.arity != len(function.parameter_types) + len(function.capture_types)
             ):
                 report(f"Function '{function.name}' arity does not match its signature.")
             # Only well-formed signatures are valid CALL targets. This prevents
@@ -560,6 +635,18 @@ class BytecodeVerifier:
                     if not valid:
                         report(f"{opcode.value} has an invalid enum payload or pattern operand.", instruction)
                         continue
+                elif opcode in (Opcode.MAKE_CLOSURE, Opcode.CALL_INDIRECT):
+                    if not supports_closures:
+                        report(f"{opcode.value} requires bytecode version {CLOSURES_FORMAT_VERSION}.", instruction)
+                        continue
+                    if opcode is Opcode.MAKE_CLOSURE and operand not in function_by_name:
+                        report(f"Closure target '{operand}' does not exist in this bytecode module.", instruction)
+                        continue
+                    if opcode is Opcode.CALL_INDIRECT and not _valid_function_type_name(
+                        operand, allow_nominal=True, allow_closures=True
+                    ):
+                        report("CALL_INDIRECT requires a valid function type operand.", instruction)
+                        continue
                 elif opcode is Opcode.CALL:
                     if operand in BUILTIN_ARITIES and not supports_nominal_types:
                         report(
@@ -601,6 +688,17 @@ class BytecodeVerifier:
                 elif opcode is Opcode.ENUM_IS or opcode is Opcode.ENUM_GET:
                     required = 1
                     delta = 0
+                elif opcode is Opcode.MAKE_CLOSURE:
+                    target = function_by_name.get(instruction.operand)
+                    required = len(target.capture_types) if target is not None else 0
+                    delta = 1 - required
+                elif opcode is Opcode.CALL_INDIRECT:
+                    signature = instruction.operand
+                    close = signature.find(")")
+                    raw_parameters = signature[3:close]
+                    required = len(_split_signature_types(raw_parameters)) + 1
+                    returns_value = signature[close + 3:] != "void"
+                    delta = -required + (1 if returns_value else 0)
                 elif opcode is Opcode.CALL:
                     target = function_by_name.get(instruction.operand)
                     required = target.arity if target is not None else BUILTIN_ARITIES.get(instruction.operand, 0)

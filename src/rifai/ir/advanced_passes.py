@@ -220,7 +220,6 @@ class IRGlobalCommonSubexpressionEliminationPass:
                 for operation in block.operations:
                     inputs = tuple(_resolve(item, aliases) for item in operation.inputs)
                     candidate = replace(operation, inputs=inputs)
-                    effects = self.effects.effects(operation.opcode)
                     if (
                         self.effects.is_commonable(candidate, value_types)
                         and len(candidate.outputs) == 1

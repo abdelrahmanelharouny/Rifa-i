@@ -784,6 +784,96 @@ class NativeCompiler:
                 continue
         return _FunctionTypes(values=values, locals={int(key): value for key, value in locals_.items()})
 
+    def _validate_closure_creation(
+        self,
+        operation: IROperation,
+        value_types: dict[int, str],
+        module: IRModule,
+        caller: IRFunction,
+    ) -> None:
+        target = next((item for item in module.functions if item.name == operation.operand), None)
+        if target is None:
+            raise NativeBackendError(f"Closure target '{operation.operand}' does not exist.")
+        if len(operation.inputs) != len(target.capture_types):
+            raise NativeBackendError(f"Closure target '{target.name}' has an invalid capture count.")
+        for index, (value_id, expected) in enumerate(zip(operation.inputs, target.capture_types), start=1):
+            actual = value_types.get(value_id)
+            if actual is not None and actual != expected:
+                raise NativeBackendError(
+                    f"Closure capture {index} for '{target.name}' has type '{actual}', expected '{expected}'."
+                )
+        signature = "fn(" + ",".join(target.parameter_types) + ")->" + target.return_type
+        if operation.outputs and operation.outputs[0].type_name != signature:
+            raise NativeBackendError(
+                f"Closure target '{target.name}' produces '{signature}', not '{operation.outputs[0].type_name}'."
+            )
+
+    def _validate_indirect_call(
+        self,
+        operation: IROperation,
+        value_types: dict[int, str],
+        module: IRModule,
+        caller: IRFunction,
+    ) -> None:
+        parsed = _parse_function_type(str(operation.operand))
+        if parsed is None:
+            raise NativeBackendError("Indirect call has an invalid function signature.")
+        parameters, result = parsed
+        if len(operation.inputs) != len(parameters) + 1:
+            raise NativeBackendError("Indirect call has an invalid argument count.")
+        callable_type = value_types.get(operation.inputs[0])
+        if callable_type is not None and callable_type != operation.operand:
+            raise NativeBackendError("Indirect call operand type does not match its function signature.")
+        for index, (value_id, expected) in enumerate(zip(operation.inputs[1:], parameters), start=1):
+            actual = value_types.get(value_id)
+            if actual is not None and actual != expected:
+                raise NativeBackendError(
+                    f"Indirect call argument {index} has type '{actual}', expected '{expected}'."
+                )
+        matching_targets = [
+            item for item in module.functions
+            if item.parameter_types == parameters
+            and item.return_type == result
+        ]
+        if not matching_targets:
+            raise NativeBackendError("Indirect call has no matching compiled function target.")
+        if result != "void":
+            if not operation.outputs or operation.outputs[0].type_name != result:
+                raise NativeBackendError("Indirect call result type does not match its signature.")
+        elif operation.outputs:
+            raise NativeBackendError("Void indirect call cannot define a result value.")
+
+    def _emit_closure_adapter(
+        self,
+        function: IRFunction,
+        adapter_name: str,
+        function_name: str,
+    ) -> list[str]:
+        explicit = tuple(function.parameter_types)
+        captures = tuple(function.capture_types)
+        all_types = (*explicit, *captures)
+        lines = [
+            f"static rif_value {adapter_name}(size_t argument_count, const rif_value *arguments, size_t capture_count, const rif_value *captures) {{",
+            f"    if (argument_count != {len(explicit)} || capture_count != {len(captures)}) rif_fail(\"closure adapter arity mismatch\");",
+        ]
+        call_arguments = [
+            _unbox_expression(type_name, f"arguments[{index}]")
+            for index, type_name in enumerate(explicit)
+        ]
+        call_arguments.extend(
+            _unbox_expression(type_name, f"captures[{index}]")
+            for index, type_name in enumerate(captures)
+        )
+        call = f"{function_name}({', '.join(call_arguments)})"
+        if function.return_type == "void":
+            lines.append(f"    (void){call};")
+            lines.append("    return rif_box_bool(false);")
+        else:
+            lines.append(f"    {_c_type(function.return_type)} result = {call};")
+            lines.append(f"    return {_box_expression(function.return_type, 'result')};")
+        lines.append("}")
+        return lines
+
     def _validate_call(
         self,
         operation: IROperation,
@@ -797,6 +887,10 @@ class NativeCompiler:
         user_functions = {function.name: function for function in module.functions}
         target = user_functions.get(name)
         if target is not None:
+            if target.capture_types:
+                raise NativeBackendError(
+                    f"Function '{name}' requires an indirect closure call."
+                )
             if len(operation.inputs) != target.arity:
                 raise NativeBackendError(
                     f"Call to '{name}' has an invalid argument count in '{caller.name}'."

@@ -22,19 +22,27 @@ class CodeChunk:
 
 @dataclass(frozen=True, slots=True)
 class BytecodeFunction:
-    """Function signature and executable chunk stored in a bytecode module."""
+    """Function signature, hidden capture layout, and executable chunk."""
 
     name: str
     chunk: CodeChunk
     parameter_types: tuple[str, ...]
     return_type: str
+    capture_types: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "parameter_types", tuple(self.parameter_types))
+        object.__setattr__(self, "capture_types", tuple(self.capture_types))
 
     @property
     def arity(self) -> int:
+        """Number of explicit, source-visible parameters."""
         return len(self.parameter_types)
+
+    @property
+    def total_arity(self) -> int:
+        """Number of entry slots populated, including hidden lexical captures."""
+        return self.arity + len(self.capture_types)
 
     @property
     def returns_value(self) -> bool:

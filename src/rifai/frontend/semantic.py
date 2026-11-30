@@ -1353,10 +1353,41 @@ class SemanticAnalyzer:
                 self._analyze_expression(argument)
             return RifaiType.ERROR
 
+        if isinstance(symbol, VariableSymbol):
+            signature = symbol.rifai_type
+            if not isinstance(signature, FunctionType):
+                self._error(
+                    SourceSpan.from_token(expr.callee_token),
+                    f"'{expr.callee}' is a variable and cannot be called as a function.",
+                )
+                for argument in expr.arguments:
+                    self._analyze_expression(argument)
+                return RifaiType.ERROR
+            self._indirect_call_bindings[id(expr)] = symbol
+            if len(expr.arguments) != len(signature.parameter_types):
+                self._error(
+                    expr.span,
+                    f"Callable '{expr.callee}' expects {len(signature.parameter_types)} argument(s), "
+                    f"got {len(expr.arguments)}.",
+                )
+            for index, argument in enumerate(expr.arguments):
+                expected = signature.parameter_types[index] if index < len(signature.parameter_types) else None
+                actual = self._analyze_expression(
+                    argument,
+                    expected_type=expected if expected is not None and is_array_type(expected) else None,
+                )
+                if expected is not None and not is_error_type(actual) and actual != expected:
+                    self._error(
+                        argument.span,
+                        f"Argument {index + 1} of callable '{expr.callee}' expects "
+                        f"'{expected.value}', got '{actual.value}'.",
+                    )
+            return signature.return_type
+
         if not isinstance(symbol, FunctionSymbol):
             self._error(
                 SourceSpan.from_token(expr.callee_token),
-                f"'{expr.callee}' is a variable and cannot be called as a function.",
+                f"'{expr.callee}' cannot be called as a function.",
             )
             for argument in expr.arguments:
                 self._analyze_expression(argument)

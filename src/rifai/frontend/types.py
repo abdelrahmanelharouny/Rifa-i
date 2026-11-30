@@ -45,7 +45,23 @@ class ArrayType:
         return type_name(self.element_type) + "[]"
 
 
-StaticType: TypeAlias = RifaiType | UserDefinedType | ArrayType
+@dataclass(frozen=True, slots=True)
+class FunctionType:
+    """A statically typed callable signature used by function values and closures."""
+
+    parameter_types: tuple[StaticType, ...]
+    return_type: StaticType
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "parameter_types", tuple(self.parameter_types))
+
+    @property
+    def value(self) -> str:
+        parameters = ",".join(type_name(item) for item in self.parameter_types)
+        return f"fn({parameters})->{type_name(self.return_type)}"
+
+
+StaticType: TypeAlias = RifaiType | UserDefinedType | ArrayType | FunctionType | FunctionType
 
 
 _NAMED_TYPES: Final[dict[str, RifaiType]] = {
@@ -71,11 +87,65 @@ _ELEMENT_ARRAY_TYPES: Final[dict[RifaiType, RifaiType]] = {
 }
 
 
-def type_from_name(name: str) -> RifaiType | ArrayType | None:
-    """Resolve a primitive or recursively nested built-in array annotation."""
+def _split_function_parameters(value: str) -> tuple[str, ...] | None:
+    if not value:
+        return ()
+    parts: list[str] = []
+    start = 0
+    paren = square = angle = 0
+    for index, character in enumerate(value):
+        if character == "(":
+            paren += 1
+        elif character == ")":
+            paren -= 1
+        elif character == "[":
+            square += 1
+        elif character == "]":
+            square -= 1
+        elif character == "<":
+            angle += 1
+        elif character == ">":
+            angle -= 1
+        elif character == "," and paren == square == angle == 0:
+            parts.append(value[start:index])
+            start = index + 1
+        if min(paren, square, angle) < 0:
+            return None
+    if paren or square or angle:
+        return None
+    parts.append(value[start:])
+    return tuple(parts)
+
+
+def type_from_name(name: str) -> StaticType | None:
+    """Resolve primitive, recursive array, nominal, or function type names."""
     direct = _NAMED_TYPES.get(name)
     if direct is not None:
         return direct
+    if name.startswith("fn("):
+        depth = 0
+        close = -1
+        for index, character in enumerate(name[2:], start=2):
+            if character == "(":
+                depth += 1
+            elif character == ")":
+                depth -= 1
+                if depth == 0:
+                    close = index
+                    break
+        if close < 0 or not name.startswith("->", close + 1):
+            return None
+        raw_parameters = name[3:close]
+        parts = _split_function_parameters(raw_parameters)
+        if parts is None:
+            return None
+        parameters = tuple(type_from_name(item) for item in parts)
+        result = type_from_name(name[close + 3:])
+        if result is None or any(
+            item is None or item is RifaiType.VOID for item in parameters
+        ):
+            return None
+        return FunctionType(tuple(item for item in parameters if item is not None), result)
     if name.endswith("[]"):
         element_name = name[:-2]
         element = type_from_name(element_name)

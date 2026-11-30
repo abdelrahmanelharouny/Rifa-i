@@ -345,6 +345,8 @@ class ASTToIR:
             for node in _walk(root):
                 if isinstance(node, (VariableDeclaration, AssignmentStatement, VariableExpression)):
                     add(semantic.variable_bindings.get(id(node)))
+                if isinstance(node, FunctionCallExpression):
+                    add(semantic.indirect_call_bindings.get(id(node)))
                 if isinstance(node, MatchExpression):
                     for arm in node.arms:
                         for symbol in semantic.pattern_bindings.get(id(arm), ()):

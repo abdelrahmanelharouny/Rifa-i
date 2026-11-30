@@ -445,7 +445,7 @@ class Registry:
                 raise PackageError(f"Registry resource not found: {relative}") from exc
             except OSError as exc:
                 raise PackageError(f"Cannot read registry resource {relative}: {exc}") from exc
-        request = Request(self._url(relative), headers={"User-Agent": "rifai-package-manager/0.29"})
+        request = Request(self._url(relative), headers={"User-Agent": "rifai-package-manager/0.32.0"})
         if self.token:
             request.add_header("Authorization", f"Bearer {self.token}")
         try:
@@ -468,7 +468,7 @@ class Registry:
                 raise PackageError("Registry path escapes its root.") from exc
             _atomic_write(target, data)
             return
-        headers = {"Content-Type": "application/octet-stream", "User-Agent": "rifai-package-manager/0.28"}
+        headers = {"Content-Type": "application/octet-stream", "User-Agent": "rifai-package-manager/0.32.0"}
         if self.token:
             headers["Authorization"] = f"Bearer {self.token}"
         request = Request(self._url(relative), data=data, headers=headers, method="PUT")

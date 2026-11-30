@@ -363,7 +363,11 @@ class BytecodeVerifier:
                                 seen_slots.add(symbol.slot)
                             if not isinstance(symbol.name, str) or not symbol.name:
                                 report(f"Debug local in '{chunk_name}' has an invalid name.")
-                            if not isinstance(symbol.type_name, str) or not _valid_versioned_type_name(symbol.type_name, supports_nominal_types, supports_generic_types):
+                            if not isinstance(symbol.type_name, str) or not (
+                    _valid_function_type_name(symbol.type_name, allow_nominal=supports_nominal_types, allow_closures=supports_closures)
+                    if symbol.type_name.startswith("fn(")
+                    else _valid_versioned_type_name(symbol.type_name, supports_nominal_types, supports_generic_types)
+                ):
                                 report(f"Debug local in '{chunk_name}' has an invalid type.")
                             elif not supports_collections and symbol.type_name.endswith("[]"):
                                 report(
@@ -420,8 +424,12 @@ class BytecodeVerifier:
                 isinstance(function.return_type, str)
                 and (
                     function.return_type == "void"
-                    or _valid_versioned_type_name(
-                        function.return_type, supports_nominal_types, supports_generic_types
+                    or (
+                        _valid_function_type_name(function.return_type, allow_nominal=supports_nominal_types, allow_closures=supports_closures)
+                        if function.return_type.startswith("fn(")
+                        else _valid_versioned_type_name(
+                            function.return_type, supports_nominal_types, supports_generic_types
+                        )
                     )
                 )
             )
@@ -450,7 +458,7 @@ class BytecodeVerifier:
                 report(f"Function '{function.name}' arity does not match its signature.")
             # Only well-formed signatures are valid CALL targets. This prevents
             # malformed metadata from crashing call-stack verification below.
-            if parameter_types_valid and return_type_valid:
+            if parameter_types_valid and return_type_valid and captures_valid:
                 function_by_name[function.name] = function
 
         chunks: list[tuple[str, CodeChunk, str | None, bool]] = [
@@ -658,6 +666,10 @@ class BytecodeVerifier:
                         operand not in function_by_name and operand not in BUILTIN_ARITIES
                     ):
                         report(f"Call target '{operand}' does not exist in this bytecode module or standard library.", instruction)
+                        continue
+                    target = function_by_name.get(operand)
+                    if target is not None and target.capture_types:
+                        report(f"Function '{operand}' requires an indirect closure call.", instruction)
                         continue
                 elif opcode is Opcode.HALT and not is_main:
                     report("HALT is only valid in the main chunk.", instruction)

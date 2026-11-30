@@ -170,6 +170,26 @@ def _stack_heights(
     return heights
 
 
+def _split_signature_types(raw: str) -> tuple[str, ...]:
+    if not raw:
+        return ()
+    parts: list[str] = []
+    start = 0
+    paren = square = angle = 0
+    for index, character in enumerate(raw):
+        if character == "(": paren += 1
+        elif character == ")": paren -= 1
+        elif character == "[": square += 1
+        elif character == "]": square -= 1
+        elif character == "<": angle += 1
+        elif character == ">": angle -= 1
+        elif character == "," and paren == square == angle == 0:
+            parts.append(raw[start:index])
+            start = index + 1
+    parts.append(raw[start:])
+    return tuple(parts)
+
+
 def _execute_abstract_instruction(
     instruction: Instruction,
     stack: list[object],
@@ -222,6 +242,20 @@ def _execute_abstract_instruction(
     elif opcode is Opcode.JUMP_IF_FALSE:
         condition = _pop(stack)[0]
         return condition if type(condition) is bool else None
+    elif opcode is Opcode.MAKE_CLOSURE:
+        target = functions.get(instruction.operand)
+        if target is None:
+            raise ValueError(f"Unknown closure target '{instruction.operand}'.")
+        _pop(stack, len(target.capture_types))
+        stack.append(_UNKNOWN)
+    elif opcode is Opcode.CALL_INDIRECT:
+        signature = instruction.operand
+        close = signature.find(")")
+        raw = signature[3:close]
+        count = 0 if not raw else len(_split_signature_types(raw))
+        _pop(stack, count + 1)
+        if signature[close + 3:] != "void":
+            stack.append(_UNKNOWN)
     elif opcode is Opcode.CALL:
         target = functions.get(instruction.operand)
         arity = target.arity if target is not None else BUILTIN_ARITIES.get(instruction.operand)

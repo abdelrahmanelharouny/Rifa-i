@@ -667,6 +667,10 @@ def build_parser() -> argparse.ArgumentParser:
     remove_parser = package_commands.add_parser("remove", help="Remove a direct dependency.")
     remove_parser.add_argument("name", type=str)
 
+    build_parser = package_commands.add_parser("build", help="Resolve dependencies and compile the package entry to verified bytecode.")
+    build_parser.add_argument("--locked", action="store_true", help="Require an existing, unchanged rifai.lock.")
+    build_parser.add_argument("--no-optimize", action="store_true", help="Disable IR and bytecode optimization.")
+
     install_parser = package_commands.add_parser("install", help="Install dependencies from rifai.lock when possible.")
     install_parser.add_argument("--locked", action="store_true", help="Require an existing, unchanged lockfile.")
 
@@ -691,6 +695,9 @@ def build_parser() -> argparse.ArgumentParser:
     workspace_commands.add_parser("list", help="List workspace packages.")
     workspace_commands.add_parser("graph", help="Print local dependency edges.")
     workspace_commands.add_parser("check", help="Validate members, paths, and dependency cycles.")
+    workspace_build_parser = workspace_commands.add_parser("build", help="Build every package in dependency order.")
+    workspace_build_parser.add_argument("--locked", action="store_true", help="Require an unchanged lockfile for every package.")
+    workspace_build_parser.add_argument("--no-optimize", action="store_true", help="Disable compiler optimizations.")
 
     registry_parser = package_commands.add_parser("registry-serve", help="Run the reference Rifa'i registry server.")
     registry_parser.add_argument("--root", type=Path, default=Path("./rifai-registry"), help="Filesystem registry root.")

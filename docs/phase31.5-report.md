@@ -10,7 +10,7 @@ Phase 31.5 stabilizes the compiler and developer tooling after the Phase 31 work
 
 - Removed enum equality and inequality operations from the global common-subexpression elimination (CSE) reuse set.
 - Enum payloads are immutable as tagged values, but payloads may contain mutable reference-backed arrays. Reusing an earlier equality result after an array mutation can therefore change observable program behavior.
-- CSE remains available for operations whose results are safe to reuse under the current memory model. Equality can be re-enabled only after heap-memory versioning or equivalent invalidation is implemented.
+- CSE remains available for primitive equality, whose operands are immutable scalar values. Enum equality remains excluded until heap-memory versioning or equivalent invalidation is implemented.
 
 ### 2. Debug Adapter Protocol hardening
 

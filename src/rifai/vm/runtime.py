@@ -38,9 +38,6 @@ class EnumValue:
         object.__setattr__(self, "payloads", tuple(self.payloads))
 
 
-RuntimeValue = int | float | bool | str | ArrayValue | StructValue | EnumValue | ClosureValue
-
-
 @dataclass(frozen=True, slots=True)
 class ClosureValue:
     """Immutable callable with a target function and value-snapshot captures."""
@@ -51,6 +48,9 @@ class ClosureValue:
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "captures", tuple(self.captures))
+
+
+RuntimeValue = int | float | bool | str | ArrayValue | StructValue | EnumValue | ClosureValue
 
 
 @dataclass(frozen=True, slots=True)

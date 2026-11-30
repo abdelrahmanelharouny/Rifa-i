@@ -183,6 +183,31 @@ class VirtualMachine:
         self.enable_superinstructions = enable_superinstructions
 
     @staticmethod
+    def _parse_function_type_signature(value: str) -> tuple[tuple[str, ...], str] | None:
+        if not isinstance(value, str) or not value.startswith("fn("):
+            return None
+        depth = 0
+        close = -1
+        for index, character in enumerate(value[2:], start=2):
+            if character == "(":
+                depth += 1
+            elif character == ")":
+                depth -= 1
+                if depth == 0:
+                    close = index
+                    break
+        if close < 0 or not value.startswith("->", close + 1):
+            return None
+        raw = value[3:close]
+        parameters = VirtualMachine._split_function_type_arguments(raw)
+        result = value[close + 3:]
+        if not result or any(not VirtualMachine._valid_runtime_type_name(item) or item == "void" for item in parameters):
+            return None
+        if result != "void" and not VirtualMachine._valid_runtime_type_name(result):
+            return None
+        return parameters, result
+
+    @staticmethod
     def _split_function_type_arguments(value: str) -> tuple[str, ...]:
         if not value:
             return ()
@@ -1123,12 +1148,11 @@ class VirtualMachine:
                 signature = "fn(" + ",".join(target.parameter_types) + ")->" + target.return_type
                 push(ClosureValue(target.name, signature, captures), instruction)
             elif opcode is Opcode.CALL_INDIRECT:
-                if not frame.returns_value and frame.is_main is False:
-                    pass
-                close = instruction.operand.find(")")
-                arity = 0 if instruction.operand[3:close] == "" else len(
-                    tuple(item for item in self._split_function_type_arguments(instruction.operand[3:close]))
-                )
+                parsed_signature = self._parse_function_type_signature(instruction.operand)
+                if parsed_signature is None:
+                    raise fault("Indirect call has a malformed function signature.", instruction)
+                parameter_types, declared_return_type = parsed_signature
+                arity = len(parameter_types)
                 if len(stack) < arity + 1:
                     raise fault("Not enough values for indirect function call.", instruction)
                 argument_base = len(stack) - arity - 1
@@ -1137,6 +1161,8 @@ class VirtualMachine:
                     raise fault("Indirect call requires a closure value.", instruction)
                 if closure.signature != instruction.operand:
                     raise fault("Indirect call signature does not match the closure type.", instruction)
+                if closure.signature != "fn(" + ",".join(parameter_types) + ")->" + declared_return_type:
+                    raise fault("Indirect call signature is malformed.", instruction)
                 target = functions.get(closure.function_name)
                 if target is None:
                     raise fault("Closure references a missing function body.", instruction)

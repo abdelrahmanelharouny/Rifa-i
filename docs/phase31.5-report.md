@@ -49,4 +49,4 @@ The generic external object-storage registry interface still uses GET/PUT and do
 
 ## Validation
 
-Pull request #32 CI passed on commit `d57e14cac24b0fa38b0a80dd91d4dd37c94eb112`: 494 Python tests passed on Linux in 10.30 seconds; 29 Native Runtime and Win32 file-capability tests passed on Windows in 17.50 seconds. All CI smoke steps also passed, including the developer tooling, package manager, Phase 31 package/workspace builds, debugger, and the examples and validation steps for Phases 10–26.
+Pull request #32 CI passed on commit `596be34880fe38b52f0bc19f27c0e88534a09daa`: 495 Python tests passed on Linux in 9.85 seconds; 29 Native Runtime and Win32 file-capability tests passed on Windows in 16.53 seconds. All CI smoke steps also passed, including the developer tooling, package manager, Phase 31 package/workspace builds, debugger, and the examples and validation steps for Phases 10–26.

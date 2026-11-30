@@ -19,6 +19,7 @@ from rifai.bytecode.module import (
     NOMINAL_TYPES_FORMAT_VERSION,
     ALGEBRAIC_TYPES_FORMAT_VERSION,
     GENERIC_TYPES_FORMAT_VERSION,
+    CLOSURES_FORMAT_VERSION,
     DEBUG_INFO_FORMAT_VERSION,
     FORMAT_VERSION,
     FUNCTIONS_FORMAT_VERSION,
@@ -153,19 +154,33 @@ def _chunk_from_json(raw: object) -> CodeChunk:
     )
 
 
-def _function_to_json(function: BytecodeFunction) -> dict[str, object]:
-    return {
+def _function_to_json(
+    function: BytecodeFunction,
+    *,
+    allow_captures: bool = False,
+) -> dict[str, object]:
+    payload: dict[str, object] = {
         "name": function.name,
         "parameter_types": list(function.parameter_types),
         "return_type": function.return_type,
         "chunk": _chunk_to_json(function.chunk),
     }
+    if allow_captures:
+        payload["capture_types"] = list(function.capture_types)
+    elif function.capture_types:
+        raise BytecodeFormatError("Closure captures require bytecode version 8.")
+    return payload
 
 
-def _function_from_json(raw: object) -> BytecodeFunction:
-    if not isinstance(raw, dict) or set(raw) != {
-        "name", "parameter_types", "return_type", "chunk"
-    }:
+def _function_from_json(
+    raw: object,
+    *,
+    allow_captures: bool = False,
+) -> BytecodeFunction:
+    expected = {"name", "parameter_types", "return_type", "chunk"}
+    if allow_captures:
+        expected.add("capture_types")
+    if not isinstance(raw, dict) or set(raw) != expected:
         raise BytecodeFormatError("Malformed function metadata.")
     name = raw["name"]
     parameter_types = raw["parameter_types"]
@@ -178,11 +193,17 @@ def _function_from_json(raw: object) -> BytecodeFunction:
         raise BytecodeFormatError("Function parameter_types must be a string array.")
     if not isinstance(return_type, str):
         raise BytecodeFormatError("Function return_type must be a string.")
+    raw_captures = raw.get("capture_types", [])
+    if not isinstance(raw_captures, list) or any(
+        not isinstance(item, str) for item in raw_captures
+    ):
+        raise BytecodeFormatError("Function capture_types must be a string array.")
     return BytecodeFunction(
         name=name,
         chunk=_chunk_from_json(raw["chunk"]),
         parameter_types=tuple(parameter_types),
         return_type=return_type,
+        capture_types=tuple(raw_captures),
     )
 
 
@@ -201,6 +222,36 @@ def _valid_debug_type_name(
         return value in {"int[]", "float[]", "bool[]", "string[]"}
     if value in {"int", "float", "bool", "string"}:
         return True
+    if value.startswith("fn(") and allow_generic_types:
+        depth = 0
+        close = -1
+        for index, character in enumerate(value[2:], start=2):
+            if character == "(":
+                depth += 1
+            elif character == ")":
+                depth -= 1
+                if depth == 0:
+                    close = index
+                    break
+        if close < 0 or not value.startswith("->", close + 1):
+            return False
+        raw_params = value[3:close]
+        params: list[str] = []
+        start = 0
+        paren = square = angle = 0
+        for index, character in enumerate(raw_params):
+            if character == "(": paren += 1
+            elif character == ")": paren -= 1
+            elif character == "[": square += 1
+            elif character == "]": square -= 1
+            elif character == "<": angle += 1
+            elif character == ">": angle -= 1
+            elif character == "," and paren == square == angle == 0:
+                params.append(raw_params[start:index])
+                start = index + 1
+        if raw_params:
+            params.append(raw_params[start:])
+        return all(_valid_debug_type_name(item, allow_nominal=allow_nominal, allow_generic_types=True) for item in params) and _valid_debug_type_name(value[close + 3:], allow_nominal=allow_nominal, allow_generic_types=True)
     return (
         allow_nominal
         and value != "void"
@@ -319,12 +370,12 @@ def _unique_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
 
 
 class BytecodeSerializer:
-    """Encode and decode bytecode versions 1 through 7.
+    """Encode and decode bytecode versions 1 through 8.
 
     Version 1 stores a main chunk, version 2 adds function chunks, version 3
     adds optional embedded debug metadata, version 4 adds primitive typed arrays,
     version 5 adds nominal struct/enum operations, version 6 adds algebraic enum
-    payloads, and version 7 adds recursive and nominal typed arrays. Older
+    payloads, version 7 adds recursive and nominal typed arrays, and version 8 adds closures. Older
     versions remain readable.
     """
 
@@ -337,11 +388,11 @@ class BytecodeSerializer:
             DEBUG_INFO_FORMAT_VERSION, COLLECTIONS_FORMAT_VERSION,
             NOMINAL_TYPES_FORMAT_VERSION,
             ALGEBRAIC_TYPES_FORMAT_VERSION,
-            GENERIC_TYPES_FORMAT_VERSION,
+            GENERIC_TYPES_FORMAT_VERSION, CLOSURES_FORMAT_VERSION,
         ):
             raise BytecodeFormatError(
                 f"Cannot write bytecode version {module.format_version}; "
-                "supported versions are 1 through 7."
+                "supported versions are 1 through 8."
             )
         if module.format_version < FUNCTIONS_FORMAT_VERSION and module.functions:
             raise BytecodeFormatError("Version 1 bytecode cannot contain function chunks.")
@@ -360,7 +411,10 @@ class BytecodeSerializer:
             }
             if module.format_version >= FUNCTIONS_FORMAT_VERSION:
                 payload["functions"] = [
-                    _function_to_json(function) for function in module.functions
+                    _function_to_json(
+                        function,
+                        allow_captures=module.format_version >= CLOSURES_FORMAT_VERSION,
+                    ) for function in module.functions
                 ]
             if module.format_version >= DEBUG_INFO_FORMAT_VERSION:
                 payload["debug_info"] = _debug_info_to_json(
@@ -411,7 +465,7 @@ class BytecodeSerializer:
             DEBUG_INFO_FORMAT_VERSION, COLLECTIONS_FORMAT_VERSION,
             NOMINAL_TYPES_FORMAT_VERSION,
             ALGEBRAIC_TYPES_FORMAT_VERSION,
-            GENERIC_TYPES_FORMAT_VERSION,
+            GENERIC_TYPES_FORMAT_VERSION, CLOSURES_FORMAT_VERSION,
         ):
             raise BytecodeFormatError(
                 f"Unsupported bytecode version {version!r}; supported versions are 1 through 7."
@@ -438,11 +492,17 @@ class BytecodeSerializer:
         raw_functions = payload.get("functions", [])
         if not isinstance(raw_functions, list):
             raise BytecodeFormatError("Function table must be an array.")
-        functions = tuple(_function_from_json(item) for item in raw_functions)
+        functions = tuple(
+            _function_from_json(
+                item,
+                allow_captures=version >= CLOSURES_FORMAT_VERSION,
+            )
+            for item in raw_functions
+        )
         debug_info = _debug_info_from_json(
                 payload.get("debug_info"),
                 allow_nominal=version >= NOMINAL_TYPES_FORMAT_VERSION,
-                allow_generic_types=version >= GENERIC_TYPES_FORMAT_VERSION,
+                allow_generic_types=version >= CLOSURES_FORMAT_VERSION,
             )
         return BytecodeModule(
             constants=constants,

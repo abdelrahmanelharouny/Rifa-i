@@ -420,7 +420,7 @@ class BytecodeSerializer:
                 payload["debug_info"] = _debug_info_to_json(
                     module.debug_info,
                     allow_nominal=module.format_version >= NOMINAL_TYPES_FORMAT_VERSION,
-                    allow_generic_types=module.format_version >= GENERIC_TYPES_FORMAT_VERSION,
+                    allow_generic_types=module.format_version >= CLOSURES_FORMAT_VERSION,
                 )
             encoded = json.dumps(
                 payload,
@@ -468,7 +468,7 @@ class BytecodeSerializer:
             GENERIC_TYPES_FORMAT_VERSION, CLOSURES_FORMAT_VERSION,
         ):
             raise BytecodeFormatError(
-                f"Unsupported bytecode version {version!r}; supported versions are 1 through 7."
+                f"Unsupported bytecode version {version!r}; supported versions are 1 through 8."
             )
 
         expected_fields = {"magic", "format_version", "source_name", "constants", "main"}

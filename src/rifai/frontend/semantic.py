@@ -16,6 +16,7 @@ from rifai.frontend.ast_nodes import (
     ExpressionStatement,
     FunctionCallExpression,
     FunctionDeclaration,
+    LambdaExpression,
     GroupingExpression,
     IndexAssignmentStatement,
     IndexExpression,
@@ -48,6 +49,7 @@ from rifai.frontend.symbol_table import FunctionSymbol, SymbolTable, VariableSym
 from rifai.frontend.tokens import TokenType
 from rifai.frontend.types import (
     ArrayType,
+    FunctionType,
     RifaiType,
     StaticType,
     UserDefinedType,
@@ -96,6 +98,10 @@ class SemanticResult:
     enum_constructor_bindings: dict[int, tuple[EnumDeclaration, EnumVariant]]
     match_variant_bindings: dict[int, EnumVariant]
     pattern_bindings: dict[int, tuple[VariableSymbol, ...]]
+    function_reference_bindings: dict[int, FunctionSymbol]
+    indirect_call_bindings: dict[int, VariableSymbol]
+    lambda_function_bindings: dict[int, FunctionSymbol]
+    lambda_captures: dict[int, tuple[VariableSymbol, ...]]
 
     @property
     def is_valid(self) -> bool:
@@ -120,6 +126,15 @@ class SemanticResult:
         return self.function_bindings.get(id(node))
 
 
+@dataclass(slots=True)
+class _LambdaContext:
+    """Lexical capture state for one lambda currently being analyzed."""
+
+    scope: object
+    captures: list[VariableSymbol]
+    aliases: dict[int, VariableSymbol]
+
+
 class SemanticAnalyzer:
     """Performs scope resolution, static type checking, and return-path validation."""
 
@@ -139,6 +154,12 @@ class SemanticAnalyzer:
         self._enum_constructor_bindings: dict[int, tuple[EnumDeclaration, EnumVariant]] = {}
         self._match_variant_bindings: dict[int, EnumVariant] = {}
         self._pattern_bindings: dict[int, tuple[VariableSymbol, ...]] = {}
+        self._function_reference_bindings: dict[int, FunctionSymbol] = {}
+        self._indirect_call_bindings: dict[int, VariableSymbol] = {}
+        self._lambda_function_bindings: dict[int, FunctionSymbol] = {}
+        self._lambda_captures: dict[int, tuple[VariableSymbol, ...]] = {}
+        self._lambda_contexts: list[_LambdaContext] = []
+        self._captured_symbol_ids: set[int] = set()
         self._loop_depth = 0
 
     def analyze(self, program: Program) -> SemanticResult:
@@ -158,6 +179,12 @@ class SemanticAnalyzer:
         self._enum_constructor_bindings = {}
         self._match_variant_bindings = {}
         self._pattern_bindings = {}
+        self._function_reference_bindings = {}
+        self._indirect_call_bindings = {}
+        self._lambda_function_bindings = {}
+        self._lambda_captures = {}
+        self._lambda_contexts = []
+        self._captured_symbol_ids = set()
         self._loop_depth = 0
 
         self._collect_type_declarations(program)
@@ -198,6 +225,10 @@ class SemanticAnalyzer:
             enum_constructor_bindings=dict(self._enum_constructor_bindings),
             match_variant_bindings=dict(self._match_variant_bindings),
             pattern_bindings=dict(self._pattern_bindings),
+            function_reference_bindings=dict(self._function_reference_bindings),
+            indirect_call_bindings=dict(self._indirect_call_bindings),
+            lambda_function_bindings=dict(self._lambda_function_bindings),
+            lambda_captures=dict(self._lambda_captures),
         )
 
     def _error(self, span: SourceSpan, message: str) -> None:
@@ -252,12 +283,74 @@ class SemanticAnalyzer:
     def _resolve_type(self, name: str) -> StaticType | None:
         resolved = type_from_name(name)
         if resolved is not None:
-            return resolved
+            # Built-in parsing handles nested primitive function signatures.
+            if not isinstance(resolved, FunctionType):
+                return resolved
+            return self._resolve_function_type(name)
+        if name.startswith("fn("):
+            return self._resolve_function_type(name)
         if name.endswith("[]"):
             element = self._resolve_type(name[:-2])
-            if element is not None and element not in (RifaiType.VOID, RifaiType.ERROR):
+            if element is not None and element is not RifaiType.VOID and not is_error_type(element):
                 return ArrayType(element)
         return self._nominal_types.get(name)
+
+    @staticmethod
+    def _split_type_list(value: str) -> tuple[str, ...] | None:
+        if not value:
+            return ()
+        parts: list[str] = []
+        start = 0
+        paren = square = angle = 0
+        for index, character in enumerate(value):
+            if character == "(":
+                paren += 1
+            elif character == ")":
+                paren -= 1
+            elif character == "[":
+                square += 1
+            elif character == "]":
+                square -= 1
+            elif character == "<":
+                angle += 1
+            elif character == ">":
+                angle -= 1
+            elif character == "," and paren == square == angle == 0:
+                parts.append(value[start:index])
+                start = index + 1
+            if min(paren, square, angle) < 0:
+                return None
+        if paren or square or angle:
+            return None
+        parts.append(value[start:])
+        return tuple(parts)
+
+    def _resolve_function_type(self, name: str) -> FunctionType | None:
+        if not name.startswith("fn("):
+            return None
+        depth = 0
+        close = -1
+        for index, character in enumerate(name[2:], start=2):
+            if character == "(":
+                depth += 1
+            elif character == ")":
+                depth -= 1
+                if depth == 0:
+                    close = index
+                    break
+        if close < 0 or not name.startswith("->", close + 1):
+            return None
+        raw_parameters = self._split_type_list(name[3:close])
+        if raw_parameters is None:
+            return None
+        parameters = tuple(self._resolve_type(item) for item in raw_parameters)
+        result = self._resolve_type(name[close + 3:])
+        if result is None or any(
+            item is None or item is RifaiType.VOID or is_error_type(item)
+            for item in parameters
+        ):
+            return None
+        return FunctionType(tuple(item for item in parameters if item is not None), result)
 
     # --- Pass 1: Function signature collection -------------------------------
 

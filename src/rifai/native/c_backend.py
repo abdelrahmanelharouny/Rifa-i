@@ -391,6 +391,10 @@ class NativeCompiler:
             function.name: f"rif_fn_{index}"
             for index, function in enumerate(module.functions)
         }
+        closure_names = {
+            function.name: f"rif_closure_adapter_{index}"
+            for index, function in enumerate(module.functions)
+        }
         constants = tuple(module.constants)
 
         source: list[str] = [
@@ -423,16 +427,25 @@ class NativeCompiler:
             source.append("")
 
         for function in module.functions:
-            types = function_types[function.name]
             parameters = ", ".join(
                 f"{_c_type(type_name)} arg{index}"
-                for index, type_name in enumerate(function.parameter_types)
+                for index, type_name in enumerate((*function.parameter_types, *function.capture_types))
             ) or "void"
             source.append(
                 f"static {_c_type(function.return_type)} "
                 f"{function_names[function.name]}({parameters});"
             )
+        for function in module.functions:
+            source.append(
+                f"static rif_value {closure_names[function.name]}(size_t, const rif_value *, size_t, const rif_value *);"
+            )
         if module.functions:
+            source.append("")
+
+        for function in module.functions:
+            source.extend(self._emit_closure_adapter(
+                function, closure_names[function.name], function_names[function.name]
+            ))
             source.append("")
 
         for function in module.functions:

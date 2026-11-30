@@ -148,6 +148,17 @@ class IRSideEffectAnalysis:
         )
 
 
+    @classmethod
+    def is_commonable(
+        cls,
+        operation: IROperation,
+        value_types: dict[int, str | None],
+    ) -> bool:
+        """Allow equality CSE only when operands are immutable primitive values."""
+        if operation.opcode in (Opcode.EQUAL, Opcode.NOT_EQUAL):
+            return cls.is_speculatable(operation, value_types)
+        return cls().effects(operation.opcode).commonable
+
     @staticmethod
     def is_speculatable(
         operation: IROperation,

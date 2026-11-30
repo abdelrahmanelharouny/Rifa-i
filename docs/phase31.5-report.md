@@ -32,7 +32,7 @@ Phase 31.5 stabilizes the compiler and developer tooling after the Phase 31 work
 
 ## Regression coverage
 
-- Optimized and unoptimized IR execution are compared on enum equality/inequality where an array nested in an enum payload is mutated between comparisons.
+- Optimized and unoptimized IR execution are compared on enum equality/inequality where a nested array or mutable struct in an enum payload is mutated between comparisons.
 - DAP tests cover duplicate headers, oversized header blocks, and an untrusted bytecode file whose absolute source_name points outside the selected project.
 - Lexer tests lower the host integer conversion threshold temporarily and assert a structured lexer diagnostic is emitted.
 

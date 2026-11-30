@@ -424,3 +424,20 @@ def test_realistic_rifai_program() -> None:
         TokenType.SEMICOLON,
         TokenType.EOF,
     ]
+
+def test_oversized_integer_literal_reports_a_diagnostic_instead_of_raising() -> None:
+    import sys
+
+    previous_limit = sys.get_int_max_str_digits()
+    sys.set_int_max_str_digits(640)
+    try:
+        result = Lexer("9" * 700).scan_tokens()
+    finally:
+        sys.set_int_max_str_digits(previous_limit)
+
+    assert result.has_errors
+    assert len(result.diagnostics) == 1
+    diagnostic = result.diagnostics[0]
+    assert diagnostic.phase is DiagnosticPhase.LEXER
+    assert "decimal conversion limit" in diagnostic.message
+    assert result.tokens[-1].token_type is TokenType.EOF

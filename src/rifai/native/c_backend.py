@@ -66,7 +66,7 @@ _SUPPORTED_OPCODES = frozenset(
         Opcode.ADD, Opcode.SUBTRACT, Opcode.MULTIPLY, Opcode.DIVIDE, Opcode.MODULO,
         Opcode.EQUAL, Opcode.NOT_EQUAL, Opcode.LESS, Opcode.LESS_EQUAL,
         Opcode.GREATER, Opcode.GREATER_EQUAL, Opcode.AND, Opcode.OR,
-        Opcode.PRINT, Opcode.CALL,
+        Opcode.PRINT, Opcode.CALL, Opcode.MAKE_CLOSURE, Opcode.CALL_INDIRECT,
         Opcode.ARRAY_NEW_INT, Opcode.ARRAY_NEW_FLOAT, Opcode.ARRAY_NEW_BOOL,
         Opcode.ARRAY_NEW_STRING, Opcode.ARRAY_NEW_TYPED, Opcode.ARRAY_GET,
         Opcode.ARRAY_SET, Opcode.LENGTH, Opcode.ARRAY_PUSH, Opcode.ARRAY_POP,
@@ -77,13 +77,59 @@ _SUPPORTED_OPCODES = frozenset(
 _NUMERIC_TYPES = frozenset({"int", "float"})
 
 
+def _split_signature_types(value: str) -> tuple[str, ...]:
+    if not value:
+        return ()
+    parts: list[str] = []
+    start = 0
+    paren = square = angle = 0
+    for index, character in enumerate(value):
+        if character == "(": paren += 1
+        elif character == ")": paren -= 1
+        elif character == "[": square += 1
+        elif character == "]": square -= 1
+        elif character == "<": angle += 1
+        elif character == ">": angle -= 1
+        elif character == "," and paren == square == angle == 0:
+            parts.append(value[start:index])
+            start = index + 1
+    parts.append(value[start:])
+    return tuple(parts)
+
+
+def _parse_function_type(type_name: str) -> tuple[tuple[str, ...], str] | None:
+    if not isinstance(type_name, str) or not type_name.startswith("fn("):
+        return None
+    depth = 0
+    close = -1
+    for index, character in enumerate(type_name[2:], start=2):
+        if character == "(":
+            depth += 1
+        elif character == ")":
+            depth -= 1
+            if depth == 0:
+                close = index
+                break
+    if close < 0 or not type_name.startswith("->", close + 1):
+        return None
+    parameters = _split_signature_types(type_name[3:close])
+    result = type_name[close + 3:]
+    if not result or any(item == "void" or not _is_native_type(item) for item in parameters):
+        return None
+    if result != "void" and not _is_native_type(result):
+        return None
+    return parameters, result
+
+
 def _is_native_type(type_name: str, *, allow_void: bool = False) -> bool:
+    if not isinstance(type_name, str) or not type_name or type_name == "<error>":
+        return False
     if type_name == "void":
         return allow_void
     if type_name in {"int", "float", "bool", "string"}:
         return True
-    if not isinstance(type_name, str) or not type_name or type_name == "<error>":
-        return False
+    if type_name.startswith("fn("):
+        return _parse_function_type(type_name) is not None
     if type_name.endswith("[]"):
         return _is_native_type(type_name[:-2])
     if not (type_name[0].isalpha() or type_name[0] == "_"):
@@ -598,11 +644,11 @@ class NativeCompiler:
                 f"Native C11 backend does not support return type "
                 f"'{function.return_type}' in '{function.name}'."
             )
-        if len(function.parameter_types) != function.arity:
+        if len(function.parameter_types) + len(function.capture_types) != function.arity:
             raise NativeBackendError(
                 f"Function '{function.name}' has inconsistent parameter metadata."
             )
-        if any(not _is_native_type(item) for item in function.parameter_types):
+        if any(not _is_native_type(item) for item in (*function.parameter_types, *function.capture_types)):
             raise NativeBackendUnsupported(
                 f"Native C11 backend does not support parameter types in '{function.name}'."
             )
@@ -625,7 +671,7 @@ class NativeCompiler:
 
         for local in function.local_symbols:
             self._merge_type(locals_, str(local.slot), local.type_name, "local slot")
-        for index, type_name in enumerate(function.parameter_types):
+        for index, type_name in enumerate((*function.parameter_types, *function.capture_types)):
             self._merge_type(locals_, str(index), type_name, "parameter slot")
 
         block_ids = {block.block_id for block in function.blocks}
@@ -691,6 +737,10 @@ class NativeCompiler:
                         self._merge_type(locals_, str(operation.operand), local_type, "local slot")
                 if operation.opcode is Opcode.CALL:
                     self._validate_call(operation, values, module, function)
+                elif operation.opcode is Opcode.MAKE_CLOSURE:
+                    self._validate_closure_creation(operation, values, module, function)
+                elif operation.opcode is Opcode.CALL_INDIRECT:
+                    self._validate_indirect_call(operation, values, module, function)
 
             term = block.terminator
             if isinstance(term, (IRJump, IRBranch)):

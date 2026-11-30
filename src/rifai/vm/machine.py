@@ -18,6 +18,7 @@ from rifai.stdlib import BUILTIN_ARITIES, FILE_IO_FUNCTIONS
 from rifai.vm.heap import ManagedHeap
 from rifai.vm.runtime import (
     ArrayValue,
+    ClosureValue,
     StructValue,
     EnumValue,
     BytecodeValidationError,
@@ -182,9 +183,62 @@ class VirtualMachine:
         self.enable_superinstructions = enable_superinstructions
 
     @staticmethod
+    def _split_function_type_arguments(value: str) -> tuple[str, ...]:
+        if not value:
+            return ()
+        parts: list[str] = []
+        start = 0
+        paren = square = angle = 0
+        for index, character in enumerate(value):
+            if character == "(": paren += 1
+            elif character == ")": paren -= 1
+            elif character == "[": square += 1
+            elif character == "]": square -= 1
+            elif character == "<": angle += 1
+            elif character == ">": angle -= 1
+            elif character == "," and paren == square == angle == 0:
+                parts.append(value[start:index])
+                start = index + 1
+        parts.append(value[start:])
+        return tuple(parts)
+
+    @staticmethod
     def _valid_runtime_type_name(type_name: str) -> bool:
         if not isinstance(type_name, str) or not type_name or len(type_name) > 1024:
             return False
+        if type_name.startswith("fn("):
+            depth = 0
+            close = -1
+            for index, character in enumerate(type_name[2:], start=2):
+                if character == "(":
+                    depth += 1
+                elif character == ")":
+                    depth -= 1
+                    if depth == 0:
+                        close = index
+                        break
+            if close < 0 or not type_name.startswith("->", close + 1):
+                return False
+            raw = type_name[3:close]
+            parts: list[str] = []
+            start = 0
+            paren = square = angle = 0
+            for index, character in enumerate(raw):
+                if character == "(": paren += 1
+                elif character == ")": paren -= 1
+                elif character == "[": square += 1
+                elif character == "]": square -= 1
+                elif character == "<": angle += 1
+                elif character == ">": angle -= 1
+                elif character == "," and paren == square == angle == 0:
+                    parts.append(raw[start:index])
+                    start = index + 1
+            if raw:
+                parts.append(raw[start:])
+            result = type_name[close + 3:]
+            return all(VirtualMachine._valid_runtime_type_name(item) and item != "void" for item in parts) and (
+                result == "void" or VirtualMachine._valid_runtime_type_name(result)
+            )
         if type_name.endswith("[]"):
             return VirtualMachine._valid_runtime_type_name(type_name[:-2])
         return type_name in {"int", "float", "bool", "string"} or (
@@ -194,6 +248,8 @@ class VirtualMachine:
 
     @staticmethod
     def _matches_type(value: RuntimeValue, type_name: str) -> bool:
+        if type_name.startswith("fn("):
+            return isinstance(value, ClosureValue) and value.signature == type_name
         if type_name.endswith("[]"):
             element_type = type_name[:-2]
             return (
@@ -239,7 +295,7 @@ class VirtualMachine:
         for name, value in (initial_globals or {}).items():
             if not isinstance(name, str) or not name:
                 raise ValueError("Initial global names must be non-empty strings.")
-            if type(value) not in (int, float, bool, str) and not isinstance(value, (ArrayValue, StructValue, EnumValue)):
+            if type(value) not in (int, float, bool, str) and not isinstance(value, (ArrayValue, StructValue, EnumValue, ClosureValue)):
                 raise ValueError(f"Initial global {name!r} has an unsupported value.")
             if isinstance(value, (StructValue, EnumValue)) and not self._matches_type(value, value.type_name):
                 raise ValueError(f"Initial global {name!r} has an invalid nominal value.")
@@ -594,7 +650,7 @@ class VirtualMachine:
             # Primitive values do not belong to the managed object heap.
             # Avoid a Python method call (and root-generator allocation) for
             # the overwhelmingly common scalar push path.
-            if isinstance(value, (ArrayValue, StructValue)):
+            if isinstance(value, (ArrayValue, StructValue, ClosureValue)):
                 heap.track(value, runtime_roots() if self.gc_enabled else ())
 
         while frames:
@@ -1048,6 +1104,68 @@ class VirtualMachine:
                     raise fault("JUMP_IF_FALSE requires a boolean condition.", instruction)
                 if not condition:
                     next_ip = instruction.operand
+            elif opcode is Opcode.MAKE_CLOSURE:
+                target = functions.get(instruction.operand)
+                if target is None:
+                    raise fault(f"Undefined closure target '{instruction.operand}'.", instruction)
+                capture_count = len(target.capture_types)
+                if len(stack) < capture_count:
+                    raise fault("Not enough values to create closure captures.", instruction)
+                captures = tuple(stack[-capture_count:]) if capture_count else ()
+                if capture_count:
+                    del stack[-capture_count:]
+                for index, (value, expected) in enumerate(zip(captures, target.capture_types), start=1):
+                    if not self._matches_type(value, expected):
+                        raise fault(
+                            f"Capture {index} of '{target.name}' expected '{expected}'.",
+                            instruction,
+                        )
+                signature = "fn(" + ",".join(target.parameter_types) + ")->" + target.return_type
+                push(ClosureValue(target.name, signature, captures), instruction)
+            elif opcode is Opcode.CALL_INDIRECT:
+                if not frame.returns_value and frame.is_main is False:
+                    pass
+                close = instruction.operand.find(")")
+                arity = 0 if instruction.operand[3:close] == "" else len(
+                    tuple(item for item in self._split_function_type_arguments(instruction.operand[3:close]))
+                )
+                if len(stack) < arity + 1:
+                    raise fault("Not enough values for indirect function call.", instruction)
+                argument_base = len(stack) - arity - 1
+                closure = stack[argument_base]
+                if not isinstance(closure, ClosureValue):
+                    raise fault("Indirect call requires a closure value.", instruction)
+                if closure.signature != instruction.operand:
+                    raise fault("Indirect call signature does not match the closure type.", instruction)
+                target = functions.get(closure.function_name)
+                if target is None:
+                    raise fault("Closure references a missing function body.", instruction)
+                if len(target.capture_types) != len(closure.captures) or target.arity != arity:
+                    raise fault("Closure environment does not match its function signature.", instruction)
+                local_values: list[RuntimeValue | object] = stack[argument_base + 1:]
+                for index, expected in enumerate(target.parameter_types):
+                    if not self._matches_type(local_values[index], expected):
+                        raise fault(f"Argument {index + 1} of closure expected '{expected}'.", instruction)
+                for index, (value, expected) in enumerate(zip(closure.captures, target.capture_types), start=1):
+                    if not self._matches_type(value, expected):
+                        raise fault(f"Capture {index} of closure expected '{expected}'.", instruction)
+                local_values.extend(closure.captures)
+                local_values.extend([_UNINITIALIZED] * (target.chunk.local_count - len(local_values)))
+                del stack[argument_base:]
+                if len(frames) >= self.max_call_depth:
+                    raise fault(f"Call stack limit ({self.max_call_depth}) exceeded.", instruction)
+                frame.ip = next_ip
+                frames.append(_CallFrame(
+                    chunk=target.chunk,
+                    instructions=function_instructions[target.name],
+                    name=target.name,
+                    locals=local_values,
+                    ip=0,
+                    stack_base=argument_base,
+                    returns_value=target.returns_value,
+                    return_type=target.return_type,
+                ))
+                continue
             elif opcode is Opcode.CALL:
                 target = functions.get(instruction.operand)
                 if target is None and instruction.operand in BUILTIN_ARITIES:
@@ -1178,6 +1296,8 @@ class VirtualMachine:
                         f"Call stack limit ({self.max_call_depth}) exceeded.",
                         instruction,
                     )
+                if target.capture_types:
+                    raise fault(f"Function '{target.name}' requires a closure environment.", instruction)
                 arity = target.arity
                 if len(stack) < arity:
                     raise fault("Not enough arguments on the operand stack.", instruction)

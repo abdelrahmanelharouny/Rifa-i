@@ -121,11 +121,13 @@ class IRFunction:
     parameter_types: tuple[str, ...] = ()
     return_type: str = "void"
     local_symbols: tuple[IRLocal, ...] = ()
+    capture_types: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "blocks", tuple(self.blocks))
         object.__setattr__(self, "parameter_types", tuple(self.parameter_types))
         object.__setattr__(self, "local_symbols", tuple(self.local_symbols))
+        object.__setattr__(self, "capture_types", tuple(self.capture_types))
 
 
 @dataclass(frozen=True, slots=True)
@@ -212,6 +214,7 @@ class IRModule:
                 "return_type": function.return_type,
                 "local_count": function.local_count,
                 "arity": function.arity,
+                "capture_types": list(function.capture_types),
                 "locals": [
                     {"slot": item.slot, "name": item.name, "type": item.type_name}
                     for item in function.local_symbols

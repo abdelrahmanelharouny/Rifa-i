@@ -64,6 +64,10 @@ class Opcode(str, Enum):
     ENUM_IS = "ENUM_IS"
     ENUM_GET = "ENUM_GET"
 
+    # First-class function values and lexical closures (bytecode v8).
+    MAKE_CLOSURE = "MAKE_CLOSURE"
+    CALL_INDIRECT = "CALL_INDIRECT"
+
     HALT = "HALT"
 
 
@@ -100,7 +104,7 @@ _INTEGER_OPERAND_OPCODES = frozenset(
     }
 )
 _STRING_OPERAND_OPCODES = frozenset(
-    {Opcode.LOAD_GLOBAL, Opcode.STORE_GLOBAL, Opcode.CALL, Opcode.STRUCT_NEW, Opcode.FIELD_GET, Opcode.FIELD_SET, Opcode.ENUM_NEW, Opcode.ENUM_NEW_PAYLOAD, Opcode.ENUM_IS, Opcode.ENUM_GET, Opcode.ARRAY_NEW_TYPED}
+    {Opcode.LOAD_GLOBAL, Opcode.STORE_GLOBAL, Opcode.CALL, Opcode.STRUCT_NEW, Opcode.FIELD_GET, Opcode.FIELD_SET, Opcode.ENUM_NEW, Opcode.ENUM_NEW_PAYLOAD, Opcode.ENUM_IS, Opcode.ENUM_GET, Opcode.ARRAY_NEW_TYPED, Opcode.MAKE_CLOSURE, Opcode.CALL_INDIRECT}
 )
 
 
@@ -118,7 +122,7 @@ def stack_requirement(opcode: Opcode) -> int:
     if opcode in {
         Opcode.POP, Opcode.STORE_LOCAL, Opcode.STORE_GLOBAL, Opcode.PRINT,
         Opcode.JUMP_IF_FALSE, Opcode.NEGATE, Opcode.NOT, Opcode.FIELD_GET,
-        Opcode.ENUM_IS, Opcode.ENUM_GET,
+        Opcode.ENUM_IS, Opcode.ENUM_GET, Opcode.MAKE_CLOSURE,
     }:
         return 1
     if opcode in {

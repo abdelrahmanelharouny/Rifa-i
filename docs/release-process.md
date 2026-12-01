@@ -121,10 +121,15 @@ place it in package metadata.
 ## Publication prerequisites and owner decisions
 
 The repository workflow can build and validate artifacts without publishing
-them. A public 1.0.0 distribution remains blocked until the owner explicitly
-selects and records the Python package's license and ownership terms. The
-VS Code extension's existing MIT metadata is separate and does not
-automatically license the Python distribution.
+them. The Python package's MIT license and ownership terms are now recorded:
+`pyproject.toml` declares the SPDX expression `MIT`, `license-files`
+includes the root `LICENSE`, and CI verifies both files are present in the
+wheel and source distribution. The VS Code extension's existing MIT metadata
+is separate from the Python package metadata.
+
+Before public publication, the maintainer must still verify that all
+first-party contributions may be distributed under MIT and that any
+third-party code or assets retain required notices and compatible terms.
 
 Before PyPI publication, independently verify that the `rifai` project name
 is available or controlled by the intended owner, configure the GitHub
@@ -141,9 +146,11 @@ requires an authorized publisher account and secret token.
 - [ ] Wheel and source distribution pass `twine check`.
 - [ ] Clean-wheel install includes standard-library modules and native runtime.
 - [ ] Native compiler smoke test succeeds on supported CI platforms.
-- [ ] Legal license and ownership terms are explicitly selected for the Python
-      distribution before first public publication; this process does not
-      infer or invent them.
+- [x] The Python distribution declares MIT using PEP 639 and includes the
+      complete root LICENSE text in wheel and source distributions.
+- [ ] The maintainer confirms that all first-party contributions are
+      authorized for MIT distribution and that third-party notices/terms are
+      preserved.
 - [ ] PyPI trusted publishing is configured before enabling the opt-in
       publishing variable.
 - [ ] VSIX is installed and smoke-tested before Marketplace distribution.

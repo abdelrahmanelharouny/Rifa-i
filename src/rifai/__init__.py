@@ -66,6 +66,14 @@ from rifai.ir import (
     IRVerifier,
 )
 from rifai.errors.diagnostics import Diagnostic, DiagnosticPhase
+from rifai.performance import (
+    PerformanceDataError,
+    analyze_profile_document,
+    compare_benchmark_documents,
+    render_benchmark_comparison,
+    render_profile_advice,
+    summarize_timing_samples,
+)
 from rifai.native import (
     NativeBackendError,
     NativeBackendUnsupported,
@@ -172,6 +180,12 @@ __all__ = [
     "Compiler",
     "Diagnostic",
     "DiagnosticPhase",
+    "PerformanceDataError",
+    "analyze_profile_document",
+    "compare_benchmark_documents",
+    "render_benchmark_comparison",
+    "render_profile_advice",
+    "summarize_timing_samples",
     "DebugFrameSnapshot",
     "DebugLocalSnapshot",
     "DebuggerResult",

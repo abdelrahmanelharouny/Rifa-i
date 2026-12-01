@@ -340,6 +340,7 @@ def _debug_info_from_json(
     *,
     allow_nominal: bool = False,
     allow_generic_types: bool = False,
+    allow_function_types: bool = False,
 ) -> BytecodeDebugInfo | None:
     if raw is None:
         return None
@@ -374,6 +375,7 @@ def _debug_info_from_json(
                     type_name,
                     allow_nominal=allow_nominal,
                     allow_generic_types=allow_generic_types,
+                    allow_function_types=allow_function_types,
                 )
             ):
                 raise BytecodeFormatError("Debug local-symbol fields have invalid types.")

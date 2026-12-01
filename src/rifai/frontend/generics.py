@@ -323,6 +323,32 @@ class GenericSpecializer:
                 continue
             self._trait_implementations.add(implementation_key)
 
+            required_associated = set(trait.associated_types)
+            supplied_associated: dict[str, str] = {}
+            for associated_name, associated_annotation in declaration.associated_types:
+                if associated_name not in required_associated:
+                    self._error(
+                        associated_annotation.span,
+                        f"Trait '{trait_name}' does not declare associated type '{associated_name}'.",
+                    )
+                    continue
+                associated_value = associated_annotation.name
+                if associated_value == "void" or not self._is_known_concrete_type(associated_value):
+                    self._error(
+                        associated_annotation.span,
+                        f"Associated type '{associated_name}' for '{concrete_type}' must resolve to a known value type, got '{associated_value}'.",
+                    )
+                    continue
+                supplied_associated[associated_name] = associated_value
+            for associated_name in sorted(required_associated - supplied_associated.keys()):
+                self._error(
+                    declaration.span,
+                    f"Trait '{trait_name}' requires associated type '{associated_name}' for '{concrete_type}'.",
+                )
+            canonical_target = self._canonical_type_name(concrete_type)
+            self._associated_type_bindings[(trait_name, concrete_type)] = supplied_associated
+            self._associated_type_bindings[(trait_name, canonical_target)] = supplied_associated
+
             signatures: dict[str, TraitMethodSignature] = {
                 signature.name: signature for signature in trait.methods
             }
@@ -348,10 +374,14 @@ class GenericSpecializer:
                     continue
 
                 if implementation is not None:
-                    method = self._replace_self_types(implementation, concrete_type)
+                    method = self._replace_self_types(
+                        implementation, concrete_type, supplied_associated
+                    )
                     assert isinstance(method, FunctionDeclaration)
                     expected_params = tuple(
-                        self._replace_self_types(item.type_annotation, concrete_type).name
+                        self._replace_self_types(
+                            item.type_annotation, concrete_type, supplied_associated
+                        ).name
                         for item in signature.params
                     )
                     actual_params = tuple(item.type_annotation.name for item in method.params)
@@ -365,7 +395,9 @@ class GenericSpecializer:
                             method.span,
                             f"Implementation method '{method_name}' must declare its first parameter as 'self: {concrete_type}'.",
                         )
-                    expected_return = self._replace_self_types(signature.return_type, concrete_type).name
+                    expected_return = self._replace_self_types(
+                        signature.return_type, concrete_type, supplied_associated
+                    ).name
                     if method.return_type.name != expected_return:
                         self._error(
                             method.return_type.span,
@@ -378,11 +410,15 @@ class GenericSpecializer:
                 else:
                     assert signature.body is not None
                     params = tuple(
-                        self._replace_self_types(item, concrete_type)
+                        self._replace_self_types(item, concrete_type, supplied_associated)
                         for item in signature.params
                     )
-                    return_type = self._replace_self_types(signature.return_type, concrete_type)
-                    body = self._replace_self_types(deepcopy(signature.body), concrete_type)
+                    return_type = self._replace_self_types(
+                        signature.return_type, concrete_type, supplied_associated
+                    )
+                    body = self._replace_self_types(
+                        deepcopy(signature.body), concrete_type, supplied_associated
+                    )
                     span = signature.span
 
                 digest = sha256(

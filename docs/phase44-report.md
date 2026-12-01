@@ -19,12 +19,12 @@ feature freeze intact.
 - Added a **128-level** recursion budget when validating nested runtime values
   supplied by an embedding host. Over-deep values fail validation rather than
   leaking a host `RecursionError`.
-- Hardened the LSP JSON boundary to convert JSON decoder recursion overflow
-  into a JSON-RPC parse error response. DAP already had a corresponding
-  protocol-level `RecursionError` boundary and remains unchanged.
+- Added a shared **128-container** JSON nesting limit before decoding untrusted
+  LSP and DAP payloads. Excessive nesting becomes a protocol-level error;
+  decoder `RecursionError` remains handled as a final defensive boundary.
 - Added deterministic adversarial regression tests for deeply nested
   parentheses, unary operators, generic types, blocks, bytecode type metadata,
-  runtime arrays, and LSP JSON payloads.
+  runtime arrays, and deeply nested LSP/DAP JSON payloads.
 - Added deterministic source-input fuzzing (**160 generated sources**) and
   bytecode mutation testing (**192 bit-mutated bytecode samples**, with
   truncation cases) without adding a third-party fuzzing dependency.
@@ -57,7 +57,7 @@ merge commit are recorded here after the checks complete.
 - [x] Recursive parser entry points use one bounded nesting budget.
 - [x] Bytecode verifier rejects pathological recursive type metadata safely.
 - [x] Host-provided deeply nested runtime values fail closed.
-- [x] LSP JSON decoder recursion overflow produces a protocol error response.
+- [x] LSP and DAP enforce the shared JSON nesting limit before decoding.
 - [x] Deterministic adversarial source and bytecode mutation tests added.
 - [x] Windows CI includes the new security regression suite.
 - [x] Language feature freeze, bytecode v8, and Native ABI preserved.

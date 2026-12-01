@@ -271,6 +271,7 @@ class RegistryRequestHandler(BaseHTTPRequestHandler):
                 return
             resource, representation = resolved
             data = self.adapter.read(resource)
+            value: dict[str, Any] | None = None
             if representation in {"json", "version"}:
                 value = json.loads(data.decode("utf-8"))
                 if resource == "catalog.json":
@@ -278,20 +279,28 @@ class RegistryRequestHandler(BaseHTTPRequestHandler):
                 elif resource.startswith("index/"):
                     _validate_registry_index(Path(resource).stem, value)
             if representation == "version":
-                index = value
+                assert value is not None
                 version = urlsplit(self.path).path.strip("/").split("/")[-1]
-                metadata = index.get("versions", {}).get(version)
+                metadata = value.get("versions", {}).get(version)
                 if metadata is None:
                     self._json(404, {"error": "Package version not found."})
                     return
                 result = dict(metadata)
-                result["name"] = index["name"]
+                result["name"] = value["name"]
                 result["version"] = version
                 self._json(200, result)
             else:
-                self._send(200, data, "application/json" if representation == "json" else "application/gzip")
+                content_type = "application/json" if representation == "json" else "application/gzip"
+                self._send(200, data, content_type)
         except FileNotFoundError:
-              def do_PUT(self) -> None:
+            if urlsplit(self.path).path in {"/catalog.json", "/v1/catalog", "/v1/catalog.json"}:
+                self._json(200, {"schema": 1, "packages": []})
+            else:
+                self._json(404, {"error": "Registry resource not found."})
+        except (RegistryServerError, PackageError, UnicodeDecodeError, json.JSONDecodeError, OSError) as exc:
+            self._json(400, {"error": str(exc)})
+
+    def do_PUT(self) -> None:
         if not self._authorized(write=True):
             self._json(403, {"error": "A publish bearer token is required."})
             return

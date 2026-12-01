@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.47.0 — Phase 46
+
+- Added profile-driven hotspot analysis for functions, source lines, opcodes, and runtime pressure categories.
+- Added evidence-labeled optimization leads and the rifai analyze-profile CLI command; no automatic source rewriting or speedup prediction is performed.
+- Added median absolute deviation, standard deviation, coefficient of variation, and retained raw timing samples to VM/compiler and native benchmark reports.
+- Added environment-aware pipeline/native benchmark comparison and the rifai compare-benchmarks command, including a baseline option for pipeline runs.
+- Preserved source syntax, runtime semantics, bytecode v8, Native C11 ABI, package protocol, and the dependency-free runtime.
 ## 0.46.0 — Phase 45
 
 - Added opt-in VM profiling with opcode, function, source-line, stack-depth, output, heap, and execution-time counters.

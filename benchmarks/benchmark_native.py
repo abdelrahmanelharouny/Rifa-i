@@ -9,7 +9,6 @@ from __future__ import annotations
 import argparse
 import json
 import platform
-import statistics
 import subprocess
 import sys
 import tempfile
@@ -21,6 +20,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
 from rifai import Compiler, NativeCompiler, VirtualMachine
+from rifai.performance import summarize_timing_samples
 
 
 def build_source(iterations: int) -> tuple[str, tuple[str, ...]]:
@@ -44,12 +44,7 @@ def measure(call: Callable[[], object], repeat: int, warmup: int) -> dict[str, f
         started = time.perf_counter_ns()
         call()
         samples.append((time.perf_counter_ns() - started) / 1_000_000)
-    return {
-        "median_ms": statistics.median(samples),
-        "best_ms": min(samples),
-        "mean_ms": statistics.fmean(samples),
-        "max_ms": max(samples),
-    }
+    return summarize_timing_samples(samples)
 
 
 def run_native(executable: Path, expected: tuple[str, ...]) -> None:
@@ -116,8 +111,11 @@ def main(argv: list[str] | None = None) -> int:
         if native_stats["median_ms"] > 0 else 0.0
     )
     report = {
+        "schema_version": 1,
+        "benchmark_suite": "native-vm",
         "environment": {
             "python": platform.python_version(),
+            "implementation": platform.python_implementation(),
             "platform": platform.platform(),
             "processor": platform.processor() or "unknown",
             "iterations": args.iterations,

@@ -14,7 +14,7 @@ import sys
 import tempfile
 import time
 from pathlib import Path
-from typing import Callable
+from typing import Any, Callable
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
@@ -36,7 +36,7 @@ def build_source(iterations: int) -> tuple[str, tuple[str, ...]]:
     return source, (str(iterations * (iterations - 1) // 2),)
 
 
-def measure(call: Callable[[], object], repeat: int, warmup: int) -> dict[str, float]:
+def measure(call: Callable[[], object], repeat: int, warmup: int) -> dict[str, Any]:
     for _ in range(warmup):
         call()
     samples: list[float] = []

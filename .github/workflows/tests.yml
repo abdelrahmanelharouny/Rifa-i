@@ -209,6 +209,14 @@ jobs:
           /tmp/rifai-phase25-native > /tmp/rifai-phase25-native.txt
           python -c "from pathlib import Path; actual=Path('/tmp/rifai-phase25-native.txt').read_text(encoding='utf-8').strip().splitlines(); expected=['1234567890123456789012345678901234567900', '12', '6', 'point=16', 'Result.Success(Point{x: 7, y: 9})']; assert actual == expected, actual"
           
+      - name: Verify Phase 32 first-class functions and closures
+        run: |
+          rifai check examples/phase32_closures.rif
+          rifai run examples/phase32_closures.rif > /tmp/rifai-phase32.txt
+          python -c "from pathlib import Path; actual=Path('/tmp/rifai-phase32.txt').read_text(encoding='utf-8').strip().splitlines(); expected=['42', '10', '42']; print('Phase 32 output:', actual); assert actual == expected"
+          rifai inspect examples/phase32_closures.rif --output /tmp/rifai-phase32.json
+          python -c "import json; p=json.load(open('/tmp/rifai-phase32.json', encoding='utf-8')); assert p['success'] and p['stages']['bytecode']['format_version'] == 8"
+
       - name: Verify Phase 26 native memory and runtime limits
         run: |
           rifai --version

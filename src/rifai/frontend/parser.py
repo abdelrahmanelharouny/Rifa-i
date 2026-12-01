@@ -111,6 +111,15 @@ class Parser:
             self._tokens = tuple(tokens)
         self._index = 0
         self._diagnostics: list[Diagnostic] = []
+        # Enum declarations are collected from the complete token stream so
+        # constructors stay distinguishable from receiver methods even when
+        # an enum is declared later in the source file.
+        self._enum_names = {
+            self._tokens[index + 1].lexeme
+            for index, token in enumerate(self._tokens[:-1])
+            if token.token_type is TokenType.ENUM
+            and self._tokens[index + 1].token_type is TokenType.IDENTIFIER
+        }
 
     def parse(self) -> ParseResult:
         """Parse the token stream into a Program AST and accumulated diagnostics."""
@@ -1132,6 +1141,19 @@ class Parser:
                             arguments=arguments,
                             span=SourceSpan.between(expression.span, close),
                             type_arguments=enum_object.type_arguments,
+                        )
+                    elif (
+                        isinstance(expression.object, VariableExpression)
+                        and expression.object.name in self._enum_names
+                    ):
+                        enum_object = expression.object
+                        expression = EnumConstructorExpression(
+                            enum_name=enum_object.name,
+                            enum_token=enum_object.token,
+                            variant_name=expression.name,
+                            variant_token=expression.name_token,
+                            arguments=arguments,
+                            span=SourceSpan.between(expression.span, close),
                         )
                     else:
                         expression = MethodCallExpression(

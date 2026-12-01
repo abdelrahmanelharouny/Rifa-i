@@ -308,7 +308,7 @@ jobs:
           /tmp/rifai-wheel-venv/bin/rifai-twinspec --help
           /tmp/rifai-wheel-venv/bin/rifai profile --help
           /tmp/rifai-wheel-venv/bin/rifai analyze-profile --help
-/tmp/rifai-wheel-venv/bin/rifai compare-benchmarks --help
+          /tmp/rifai-wheel-venv/bin/rifai compare-benchmarks --help
           /tmp/rifai-wheel-venv/bin/rifai twinspec examples/twinspec/arithmetic.twinspec.toml --targets vm --seed 42 --cases 5 --no-minimize
           /tmp/rifai-wheel-venv/bin/python - <<'PY'
           from importlib.resources import files

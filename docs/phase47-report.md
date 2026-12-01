@@ -42,9 +42,25 @@ present.
 
 ## Validation evidence
 
-The Phase 47 pull request CI is the source of truth for this phase's automated
-validation. This report must be updated with the final successful run and
-test totals before the phase is marked complete.
+The final implementation validation passed in
+[GitHub Actions run 46767151462](https://github.com/abdelrahmanelharouny/Rifa-i/actions/runs/46767151462),
+on commit `d2af482c80cbe54dd0270af7af9bd6326b59842e`:
+
+- **CPython 3.11:** 657 tests passed.
+- **CPython 3.12:** 657 tests passed.
+- **CPython 3.13:** 657 tests passed.
+- **CPython 3.14:** 657 tests passed.
+- **Windows native runtime:** 108 tests passed.
+- **VS Code extension:** VSIX packaging and archive inspection passed.
+- **Python distributions:** wheel and source distribution built successfully and passed Twine validation.
+- **Isolated wheel smoke:** the built wheel installed outside the source checkout and its CLI/resources smoke checks passed.
+- **Production acceptance audit:** the non-strict report completed successfully in the Python CI matrix and surfaced unresolved owner gates without hiding them.
+
+The published-release strict preflight was not executed as a successful release:
+the repository currently has no selected Python package license and the owner
+attestations are not configured. This is intentional fail-closed behavior, not
+a skipped production requirement. The strict gate's tag, license, attestation,
+and all-PASS decision logic is covered by the Phase 47 regression tests.
 
 ## Completion criteria
 
@@ -56,5 +72,21 @@ test totals before the phase is marked complete.
 - [x] Published-release workflow runs strict preflight before building artifacts.
 - [x] Regression tests cover the acceptance-gate decision logic.
 - [x] Language feature freeze, bytecode v8, native ABI, and package protocol remain unchanged.
-- [ ] Final Phase 47 CI run is green and recorded in this report.
+- [x] Final Phase 47 CI run is green and recorded in this report.
 - [ ] Owner-controlled release gates are completed before a public stable release.
+
+## Remaining owner-controlled release gates
+
+| Gate | Current status | Action required |
+|---|---|---|
+| Python package license | BLOCKED | Owner selects the license, adds its full text, and declares it in package metadata. |
+| PyPI project ownership | PENDING | Verify the package name is controlled by the intended publisher. |
+| PyPI Trusted Publisher | PENDING | Configure and verify the repository/workflow/environment binding. |
+| VS Code Marketplace | PENDING | Verify publisher account and distribution credentials. |
+| Main branch protection | PENDING | Enable and verify required reviews and CI checks. |
+| Local Windows/VS Code acceptance | PENDING | Complete the clean-machine checklist and record the tested commit/environment. |
+
+Phase 47's repository implementation and automated acceptance suite are
+complete. Rifa'i is **not yet cleared for public stable 1.0.0 production
+release** until every remaining owner-controlled gate is completed and a
+strict report for the exact release tag returns READY.

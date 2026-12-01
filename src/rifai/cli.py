@@ -544,12 +544,12 @@ def _run_profile_command(
         if failure is not None:
             document["diagnostic"] = failure
 
-    rendered = json.dumps(document, ensure_ascii=False, indent=2) + "\\n"
+    rendered = json.dumps(document, ensure_ascii=False, indent=2) + "\n"
     if output_path is None:
         sys.stdout.write(rendered)
     else:
         try:
-            output_path.write_text(rendered, encoding="utf-8", newline="\\n")
+            output_path.write_text(rendered, encoding="utf-8", newline="\n")
         except OSError as exc:
             print(f"[io] Could not write {output_path}: {exc}", file=sys.stderr)
             return 1

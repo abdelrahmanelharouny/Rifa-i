@@ -285,7 +285,7 @@ class Parser:
         concrete_type = self._parse_type_annotation("Expected a concrete type after 'for'.")
         if semi := self._match(TokenType.SEMICOLON):
             return TraitImplementation(
-                trait_name=trait.lexeme,
+                trait_name=trait_name,
                 trait_token=trait,
                 type_annotation=concrete_type,
                 span=SourceSpan.between(keyword, semi),

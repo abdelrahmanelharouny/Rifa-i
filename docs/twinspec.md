@@ -87,7 +87,7 @@ matching generator. Generator names must be Rifa'i identifiers.
 | Kind | Options | Generated values |
 |---|---|---|
 | `int` | `min`, `max` | Inclusive arbitrary-precision integer range |
-| `float` | `min`, `max` | Finite floating-point range, rounded to 8 decimal places |
+| `float` | `min`, `max` | Finite floating-point range rendered with round-trip decimal precision |
 | `bool` | none | `true` or `false` |
 | `string` | `min_length`, `max_length`, `alphabet` | Bounded strings from the supplied alphabet |
 

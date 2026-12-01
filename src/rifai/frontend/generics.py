@@ -1023,10 +1023,13 @@ class GenericSpecializer:
             if name == "Iterator" or name.endswith("__Iterator") or name.endswith("::Iterator")
         ]
         if len(iterator_traits) != 1:
-            self._error(
-                span,
-                "for-in requires an array or exactly one declared 'Iterator' trait.",
+            message = (
+                "for-in requires an array or a value implementing 'Iterator'; "
+                "import '@std/iter' to use the standard iterator protocol."
+                if not iterator_traits
+                else "for-in requires exactly one visible 'Iterator' trait; multiple declarations are ambiguous."
             )
+            self._error(span, message)
             return replace(statement, iterable=iterable)
 
         iterator_trait = iterator_traits[0]

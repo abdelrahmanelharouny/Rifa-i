@@ -351,7 +351,7 @@ def main(argv: list[str] | None = None) -> int:
             print("Could not compare benchmark baseline: " + str(exc), file=sys.stderr)
             return 2
         report["baseline_comparison"] = comparison
-        print("\\n" + render_benchmark_comparison(comparison))
+        print("\n" + render_benchmark_comparison(comparison))
     print("\nTiming is informational; compare runs on the same machine and Python build.")
     if args.json is not None:
         try:

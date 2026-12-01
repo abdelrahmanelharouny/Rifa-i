@@ -4,9 +4,12 @@ from __future__ import annotations
 import argparse
 import bisect
 import json
+import re
 import sys
-from dataclasses import dataclass, fields
+from dataclasses import dataclass, fields, replace
+from pathlib import Path
 from typing import Any, BinaryIO
+from urllib.parse import unquote, urlparse
 
 from rifai import __version__
 from rifai.formatter import FormatError, format_source
@@ -15,13 +18,25 @@ from rifai.frontend.lexer import LexResult, Lexer
 from rifai.frontend.parser import Parser
 from rifai.frontend.semantic import SemanticAnalyzer
 from rifai.frontend.generics import GenericSpecializer
+from rifai.frontend.modules import ModuleResolver
+from rifai.compiler import Compiler
+from rifai.frontend.ast_nodes import ImportDeclaration
 from rifai.frontend.symbol_table import FunctionSymbol, VariableSymbol
 from rifai.frontend.tokens import Token, TokenType
 
 MAX_MESSAGE_BYTES = 16 *  1024 * 1024
 MAX_HEADER_BYTES = 8192
-KEYWORDS = ("fn", "let", "return", "if", "else", "while", "for", "break", "continue", "match", "print", "import", "struct", "enum", "true", "false", "and", "or", "not", "len", "push", "pop")
-TYPES = ("int", "float", "bool", "string", "int[]", "float[]", "bool[]", "string[]", "int[][]", "float[][]", "bool[][]", "string[][]", "void")
+KEYWORDS = (
+    "fn", "let", "return", "if", "else", "while", "for", "in", "break",
+    "continue", "match", "print", "import", "as", "struct", "enum",
+    "trait", "impl", "type", "pub", "public", "private", "true", "false",
+    "and", "or", "not", "len", "push", "pop",
+)
+TYPES = (
+    "int", "float", "bool", "string", "void", "Self",
+    "int[]", "float[]", "bool[]", "string[]",
+    "int[][]", "float[][]", "bool[][]", "string[][]",
+)
 
 
 class ProtocolError(Exception):
@@ -58,18 +73,67 @@ class Occurrence:
     declaration: bool
 
 
-def _analyze(source: str) -> Analysis:
+def _analyze(source: str, source_name: str | None = None) -> Analysis:
     lex = Lexer(source).scan_tokens()
     if lex.has_errors:
         return Analysis(source, lex, None, None, lex.diagnostics)
     parsed = Parser(lex.tokens).parse()
     if parsed.has_errors:
         return Analysis(source, lex, parsed.program, None, parsed.diagnostics)
-    specialized = GenericSpecializer().specialize(parsed.program)
+
+    program = parsed.program
+    if any(isinstance(item, ImportDeclaration) for item in program.declarations):
+        expanded, expanded_source, import_diagnostics = ModuleResolver(
+            Compiler._remap_module_locations
+        ).expand(program, source, source_name)
+        if import_diagnostics:
+            return Analysis(source, lex, program, None, import_diagnostics)
+
+        # Dependencies precede the root module in the flattened program.
+        # Restore root positions for document features and move imported
+        # declarations outside the current document's coordinate space.
+        root_declaration_count = sum(
+            not isinstance(item, ImportDeclaration) for item in program.declarations
+        )
+        root_marker = expanded_source.rfind("// module: ")
+        if root_marker < 0:
+            return Analysis(source, lex, program, None, ())
+        root_source_start = expanded_source.find("\n", root_marker)
+        root_source_start = len(expanded_source) if root_source_start < 0 else root_source_start + 1
+        line_offset = expanded_source[:root_source_start].count("\n")
+        char_offset = root_source_start
+        declarations = list(expanded.declarations)
+        imported_count = max(0, len(declarations) - root_declaration_count)
+        for index, declaration in enumerate(declarations):
+            declarations[index] = Compiler._remap_module_locations(
+                declaration, -line_offset, -char_offset
+            )
+        program = replace(expanded, declarations=tuple(declarations))
+
+    specialized = GenericSpecializer().specialize(program)
     if not specialized.is_valid:
-        return Analysis(source, lex, parsed.program, None, specialized.diagnostics)
+        diagnostics = tuple(
+            item for item in specialized.diagnostics
+            if getattr(item, "start_offset", 0) >= 0
+        )
+        return Analysis(source, lex, program, None, diagnostics)
     semantic = SemanticAnalyzer().analyze(specialized.program)
-    return Analysis(source, lex, specialized.program, semantic, semantic.diagnostics)
+    diagnostics = tuple(
+        item for item in semantic.diagnostics
+        if getattr(item, "start_offset", 0) >= 0
+    )
+    return Analysis(source, lex, specialized.program, semantic, diagnostics)
+
+
+def _source_path(uri: str) -> str | None:
+    """Convert a local file URI to a path for relative and standard imports."""
+    parsed = urlparse(uri)
+    if parsed.scheme != "file":
+        return None
+    path = unquote(parsed.path)
+    if parsed.netloc:
+        path = f"//{parsed.netloc}{path}"
+    return str(Path(path).expanduser().resolve())
 
 
 def _walk(node: ASTNode):
@@ -85,15 +149,25 @@ def _walk(node: ASTNode):
 
 
 def _display_function_name(name: str) -> str:
+    name = re.sub(r"__m_[0-9a-f]{12}__", "", name)
     prefix = "__rifai_generic_"
     if name.startswith(prefix):
-        return name[len(prefix):].rsplit("_", 1)[0]
+        name = name[len(prefix):].rsplit("_", 1)[0]
     return name
 
 
+def _display_type_name(name: str) -> str:
+    return re.sub(r"__m_[0-9a-f]{12}__", "", name)
+
+
 def _signature(symbol: FunctionSymbol) -> str:
-    args = ", ".join(f"{p.name}: {p.rifai_type.value}" for p in symbol.params)
-    return f"{_display_function_name(symbol.name)}({args}) -> {symbol.return_type.value}"
+    args = ", ".join(
+        f"{p.name}: {_display_type_name(p.rifai_type.value)}" for p in symbol.params
+    )
+    return (
+        f"{_display_function_name(symbol.name)}({args}) -> "
+        f"{_display_type_name(symbol.return_type.value)}"
+    )
 
 
 def _line_starts(source: str) -> list[int]:
@@ -182,7 +256,11 @@ def _occurrences(analysis: Analysis) -> list[Occurrence]:
             token, symbol, declaration = node.name_token, semantic.function_for(node), True
         elif isinstance(node, FunctionCallExpression):
             token, symbol = node.callee_token, semantic.function_for(node)
-        if token is not None and symbol is not None:
+        if (
+            token is not None
+            and symbol is not None
+            and 0 <= token.start_offset <= token.end_offset <= len(analysis.source)
+        ):
             result.append(Occurrence(token, symbol, declaration))
     return result
 
@@ -191,7 +269,7 @@ def _symbol_detail(symbol: VariableSymbol | FunctionSymbol) -> str:
     if isinstance(symbol, FunctionSymbol):
         return _signature(symbol)
     scope = "global" if symbol.is_global else ("parameter" if symbol.is_parameter else "local")
-    return f"{scope} {symbol.rifai_type.value}"
+    return f"{scope} {_display_type_name(symbol.rifai_type.value)}"
 
 
 class LanguageServer:
@@ -211,7 +289,7 @@ class LanguageServer:
                                    "params": {"uri": uri, "diagnostics": diagnostics}})
 
     def _store(self, uri: str, source: str, version: int) -> None:
-        analysis = _analyze(source)
+        analysis = _analyze(source, _source_path(uri))
         self.documents[uri] = Document(uri, source, version, analysis)
         self._publish(uri, source, analysis)
 
@@ -348,12 +426,17 @@ class LanguageServer:
                                   "detail": "struct type", "insertText": declaration.name,
                                   "sortText": "0" + declaration.name})
                 elif isinstance(declaration, EnumDeclaration):
-                    label = declaration.name
+                    label = _display_function_name(declaration.name)
                     if declaration.type_parameters:
                         label += "<" + ", ".join(item.lexeme for item in declaration.type_parameters) + ">"
-                    items.append({"label": label, "filterText": declaration.name, "kind": 13,
-                                  "detail": "enum type", "insertText": declaration.name,
-                                  "sortText": "0" + declaration.name})
+                    items.append({"label": label, "filterText": label, "kind": 13,
+                                  "detail": "enum type", "insertText": label,
+                                  "sortText": "0" + label})
+                elif type(declaration).__name__ == "TraitDeclaration":
+                    label = _display_function_name(declaration.name)
+                    items.append({"label": label, "filterText": label, "kind": 8,
+                                  "detail": "trait", "insertText": label,
+                                  "sortText": "0" + label})
         if prefix:
             items = [item for item in items if item.get("filterText", item["label"]).startswith(prefix)]
         return {"isIncomplete": False, "items": items}
@@ -455,7 +538,7 @@ class LanguageServer:
         semantic = analysis.semantic
         output = []
         for node in analysis.program.declarations:
-            if isinstance(node, FunctionDeclaration):
+            if isinstance(node, FunctionDeclaration) and node.span.start_offset >= 0:
                 symbol = semantic.function_for(node)
                 if symbol is None:
                     continue
@@ -476,7 +559,7 @@ class LanguageServer:
                 output.append({"name": symbol.name, "kind": 12, "detail": _signature(symbol),
                                "range": _range(doc.source, node.span.start_offset, node.span.end_offset),
                                "selectionRange": _token_range(doc.source, node.name_token), "children": children})
-            elif isinstance(node, VariableDeclaration):
+            elif isinstance(node, VariableDeclaration) and node.span.start_offset >= 0:
                 item = semantic.variable_for(node)
                 if item is not None:
                     output.append({"name": item.name, "kind": 13, "detail": item.rifai_type.value,

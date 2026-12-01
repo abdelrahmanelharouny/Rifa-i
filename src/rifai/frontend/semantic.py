@@ -38,6 +38,7 @@ from rifai.frontend.ast_nodes import (
     SourceSpan,
     Statement,
     UnaryExpression,
+    TryExpression,
     VariableDeclaration,
     VariableExpression,
     WhileStatement,
@@ -855,6 +856,8 @@ class SemanticAnalyzer:
             result_type = self._analyze_enum_constructor(expr)
         elif isinstance(expr, MatchExpression):
             result_type = self._analyze_match_expression(expr)
+        elif isinstance(expr, TryExpression):
+            result_type = self._analyze_try_expression(expr)
         elif isinstance(expr, UnaryExpression):
             result_type = self._analyze_unary(expr)
         elif isinstance(expr, BinaryExpression):
@@ -1191,6 +1194,79 @@ class SemanticAnalyzer:
         self._lambda_captures[id(expression)] = tuple(context.captures)
         self._lambda_capture_sources[id(expression)] = tuple(context.sources)
         return FunctionType(tuple(parameter_types), return_type)
+
+    def _analyze_try_expression(self, expr: TryExpression) -> StaticType:
+        """Validate postfix ? and return the Result success payload type."""
+        actual_type = self._analyze_expression(expr.expression)
+        if (
+            expr.result_type_name is None
+            or expr.output_result_type_name is None
+            or expr.success_type_name is None
+            or expr.error_type_name is None
+        ):
+            self._error(
+                expr.span,
+                "Postfix '?' could not resolve its Result propagation types.",
+            )
+            return RifaiType.ERROR
+
+        expected_input = self._resolve_type(expr.result_type_name)
+        if expected_input is None or is_error_type(actual_type) or actual_type != expected_input:
+            if not is_error_type(actual_type):
+                self._error(
+                    expr.expression.span,
+                    f"Postfix '?' expected '{expr.result_type_name}', got '{actual_type.value}'.",
+                )
+            return RifaiType.ERROR
+
+        if self._current_function is None:
+            self._error(expr.span, "Postfix '?' is only allowed inside a function.")
+            return RifaiType.ERROR
+
+        current_return_name = self._current_function.return_type.value
+        if current_return_name != expr.output_result_type_name:
+            self._error(
+                expr.span,
+                f"Postfix '?' requires the enclosing function to return '{expr.output_result_type_name}'.",
+            )
+            return RifaiType.ERROR
+
+        input_enum = self._enum_declarations.get(expr.result_type_name)
+        output_enum = self._enum_declarations.get(expr.output_result_type_name)
+        if input_enum is None or output_enum is None:
+            self._error(expr.span, "Postfix '?' requires concrete Result enum declarations.")
+            return RifaiType.ERROR
+
+        def payload_type(enum: EnumDeclaration, variant_name: str) -> str | None:
+            variant = next((item for item in enum.variants if item.name == variant_name), None)
+            if variant is None or len(variant.payload_types) != 1:
+                return None
+            return variant.payload_types[0].name
+
+        input_success = payload_type(input_enum, "Ok")
+        input_error = payload_type(input_enum, "Err")
+        output_success = payload_type(output_enum, "Ok")
+        output_error = payload_type(output_enum, "Err")
+        if (
+            input_success != expr.success_type_name
+            or input_error != expr.error_type_name
+            or output_success is None
+            or output_error != expr.error_type_name
+        ):
+            self._error(
+                expr.span,
+                "Postfix '?' requires compatible Result<T, E> enums with one-value Ok and Err variants.",
+            )
+            return RifaiType.ERROR
+
+        success_type = self._resolve_type(expr.success_type_name)
+        if success_type is None or success_type is RifaiType.VOID or is_error_type(success_type):
+            self._error(
+                expr.span,
+                f"Invalid Result success payload type '{expr.success_type_name}'.",
+            )
+            return RifaiType.ERROR
+        return success_type
 
     def _analyze_unary(self, expr: UnaryExpression) -> RifaiType:
         operand_type = self._analyze_expression(expr.operand)

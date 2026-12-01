@@ -394,13 +394,22 @@ def _benchmark_environment(document: Mapping[str, Any]) -> dict[str, Any]:
         raise PerformanceDataError(
             "Benchmark environment is missing: " + ", ".join(missing) + "."
         )
+    for key in ("python", "platform", "processor"):
+        if not isinstance(env[key], str) or not env[key]:
+            raise PerformanceDataError(f"Benchmark environment {key} must be a non-empty string.")
+    iterations = env["iterations"]
+    if type(iterations) is not int or iterations < 1:
+        raise PerformanceDataError("Benchmark environment iterations must be a positive integer.")
     # Older native benchmark files did not record the Python implementation.
+    implementation = env.get("implementation", "unknown")
+    if not isinstance(implementation, str) or not implementation:
+        raise PerformanceDataError("Benchmark environment implementation must be a string.")
     return {
         "python": env["python"],
-        "implementation": env.get("implementation", "unknown"),
+        "implementation": implementation,
         "platform": env["platform"],
         "processor": env["processor"],
-        "iterations": env["iterations"],
+        "iterations": iterations,
     }
 
 
@@ -445,6 +454,20 @@ def compare_benchmark_documents(
     for path in sorted(set(base_metrics) & set(candidate_metrics)):
         old = base_metrics[path]
         new = candidate_metrics[path]
+        for metric, data in (("baseline", old), ("candidate", new)):
+            if "sample_count" in data and (
+                type(data["sample_count"]) is not int or data["sample_count"] < 1
+            ):
+                raise PerformanceDataError(f"{path} has an invalid {metric} sample_count.")
+            if "mad_ms" in data:
+                mad = data["mad_ms"]
+                if (
+                    isinstance(mad, bool)
+                    or not isinstance(mad, (int, float))
+                    or not math.isfinite(float(mad))
+                    or mad < 0
+                ):
+                    raise PerformanceDataError(f"{path} has an invalid {metric} MAD.")
         old_median = old.get("median_ms")
         new_median = new.get("median_ms")
         for value, label in ((old_median, "baseline median"), (new_median, "candidate median")):
@@ -527,7 +550,7 @@ def render_benchmark_comparison(report: Mapping[str, Any]) -> str:
     for item in report["comparisons"]:
         delta = item["relative_improvement_percent"]
         delta_text = (
-            f"{delta:+.2f}% candidate improvement"
+            f"{delta:+.2f}% relative improvement (positive is faster)"
             if delta is not None else "not comparable"
         )
         lines.append(

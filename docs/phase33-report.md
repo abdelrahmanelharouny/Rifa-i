@@ -103,11 +103,11 @@ The examples directory includes examples/phase33_advanced_traits.rif, and CI exe
 
 ## Validation
 
-Pull request [#34](https://github.com/abdelrahmanelharouny/Rifa-i/pull/34) CI passed on commit `e9c4cf02008041be2852e319aa4cbbbe510878d9`.
+Pull request [#34](https://github.com/abdelrahmanelharouny/Rifa-i/pull/34) CI passed on commit `371d2c564a538b17218417f012cc6d0b499dc272`.
 
-- Linux, Python 3.11: **533 passed** in 17.19 seconds.
-- Windows native runtime and Win32 file-capability suite: **29 passed** in 22.28 seconds.
+- Linux, Python 3.11: **533 passed** in 13.71 seconds.
+- Windows native runtime and Win32 file-capability suite: **29 passed** in 11.90 seconds.
 - Phase 33 CLI smoke: `rifai check`, `rifai run`, and `rifai inspect` all passed; output was `42` and `Rendered: 42`, and inspection confirmed bytecode v8.
 - The complete repository test suite and both platform jobs passed.
 
-Workflow run: [46672656709](https://github.com/abdelrahmanelharouny/Rifa-i/actions/runs/46672656709).
+Workflow run: [46673190269](https://github.com/abdelrahmanelharouny/Rifa-i/actions/runs/46673190269).

@@ -14,7 +14,7 @@ from rifai.frontend.ast_nodes import (
     Expression, ExpressionStatement, ForStatement, FunctionCallExpression,
     FunctionDeclaration, LambdaExpression, GroupingExpression, IfStatement, IndexAssignmentStatement,
     IndexExpression, LiteralExpression, MatchExpression, MemberAssignmentStatement,
-    MemberExpression, MethodCallExpression, PrintStatement, Program, ReturnStatement, SourceSpan,
+    MemberExpression, MethodCallExpression, TryExpression, PrintStatement, Program, ReturnStatement, SourceSpan,
     Statement, StructDeclaration, TraitMethodSignature, TypeAnnotation, TypeApplicationExpression, UnaryExpression,
     VariableDeclaration, VariableExpression, WhileStatement, TraitDeclaration,
     TraitImplementation,
@@ -72,6 +72,7 @@ class GenericSpecializer:
         self._method_dispatch: dict[tuple[str, str], str | None] = {}
         self._method_return_types: dict[tuple[str, str], str] = {}
         self._trait_method_functions: list[FunctionDeclaration] = []
+        self._current_return_type: str | None = None
 
     def specialize(self, program: Program) -> GenericSpecializationResult:
         self.__init__()
@@ -125,6 +126,16 @@ class GenericSpecializer:
 
         if self._diagnostics:
             return GenericSpecializationResult(program, tuple(self._diagnostics))
+
+        # Resolve non-generic return types before rewriting bodies so postfix ?
+        # works with forward-declared functions returning Result values.
+        for declaration in program.declarations:
+            if isinstance(declaration, FunctionDeclaration) and not declaration.type_parameters:
+                self._function_returns[declaration.name] = self._specialize_type_name(
+                    declaration.return_type.name,
+                    declaration.return_type.span,
+                    {},
+                )
 
         globals_: dict[str, str] = {}
         rewritten: list[Statement] = []
@@ -768,7 +779,12 @@ class GenericSpecializer:
         )
         return_type = self._specialize_annotation(function.return_type, {})
         env = {p.name: p.type_annotation.name for p in params}
-        body = self._rewrite_block(function.body, env, {})
+        previous_return_type = self._current_return_type
+        self._current_return_type = return_type.name
+        try:
+            body = self._rewrite_block(function.body, env, {})
+        finally:
+            self._current_return_type = previous_return_type
         self._function_returns[function.name] = return_type.name
         return replace(function, params=params, return_type=return_type, body=body)
 
@@ -975,6 +991,54 @@ class GenericSpecializer:
         env: dict[str, str],
         substitutions: dict[str, str],
     ) -> Expression:
+        if isinstance(expr, TryExpression):
+            value = self._rewrite_expression(expr.expression, env, substitutions)
+            input_type = self._infer_expression_type(value, env)
+            input_descriptor = self._type_descriptors.get(input_type or "")
+            if (
+                input_descriptor is None
+                or input_descriptor[0] != "Result"
+                or input_descriptor[2] != "enum"
+                or len(input_descriptor[1]) != 2
+            ):
+                self._error(
+                    expr.span,
+                    "Postfix '?' requires a value of type Result<T, E>.",
+                )
+                return replace(expr, expression=value)
+
+            output_type = self._current_return_type
+            output_descriptor = self._type_descriptors.get(output_type or "")
+            if (
+                output_descriptor is None
+                or output_descriptor[0] != "Result"
+                or output_descriptor[2] != "enum"
+                or len(output_descriptor[1]) != 2
+            ):
+                self._error(
+                    expr.span,
+                    "Postfix '?' is only valid inside a function returning Result<U, E>.",
+                )
+                return replace(expr, expression=value)
+
+            input_success, input_error = input_descriptor[1]
+            _output_success, output_error = output_descriptor[1]
+            if input_error != output_error:
+                self._error(
+                    expr.span,
+                    f"Cannot propagate Result error type '{input_error}' into return error type '{output_error}'.",
+                )
+                return replace(expr, expression=value)
+
+            return replace(
+                expr,
+                expression=value,
+                result_type_name=input_type,
+                output_result_type_name=output_type,
+                success_type_name=input_success,
+                error_type_name=input_error,
+            )
+
         if isinstance(expr, MethodCallExpression):
             receiver = self._rewrite_expression(expr.receiver, env, substitutions)
             arguments = tuple(
@@ -1123,7 +1187,12 @@ class GenericSpecializer:
             return_type = self._specialize_annotation(
                 expr.return_type, substitutions
             )
-            body = self._rewrite_block(expr.body, local_env, substitutions)
+            previous_return_type = self._current_return_type
+            self._current_return_type = return_type.name
+            try:
+                body = self._rewrite_block(expr.body, local_env, substitutions)
+            finally:
+                self._current_return_type = previous_return_type
             return replace(
                 expr,
                 params=params,
@@ -1309,7 +1378,12 @@ class GenericSpecializer:
         self._specialized_returns[name] = return_type.name
 
         local_env = {parameter.name: parameter.type_annotation.name for parameter in params}
-        body = self._rewrite_block(deepcopy(template.body), local_env, substitutions)
+        previous_return_type = self._current_return_type
+        self._current_return_type = return_type.name
+        try:
+            body = self._rewrite_block(deepcopy(template.body), local_env, substitutions)
+        finally:
+            self._current_return_type = previous_return_type
         specialized = replace(placeholder, body=body)
         self._specializations[key] = specialized
         self._specialization_list[self._specialization_positions[key]] = specialized
@@ -1327,6 +1401,8 @@ class GenericSpecializer:
             return "fn(" + ",".join(
                 item.type_annotation.name for item in expr.params
             ) + ")->" + expr.return_type.name
+        if isinstance(expr, TryExpression):
+            return expr.success_type_name
         if isinstance(expr, LiteralExpression):
             if isinstance(expr.value, bool): return "bool"
             if isinstance(expr.value, int): return "int"

@@ -12,14 +12,14 @@ from rifai.frontend.ast_nodes import (
     ArrayLiteralExpression, AssignmentStatement, BinaryExpression, BlockStatement,
     BreakStatement, ContinueStatement, EnumConstructorExpression, EnumDeclaration,
     Expression, ExpressionStatement, ForStatement, FunctionCallExpression,
-    FunctionDeclaration, LambdaExpression, GroupingExpression, IfStatement, IndexAssignmentStatement,
+    FunctionDeclaration, LambdaExpression, GroupingExpression, IfStatement, ForInStatement, IndexAssignmentStatement,
     IndexExpression, LiteralExpression, MatchExpression, MemberAssignmentStatement,
     MemberExpression, MethodCallExpression, TryExpression, PrintStatement, Program, ReturnStatement, SourceSpan,
     Statement, StructDeclaration, TraitMethodSignature, TypeAnnotation, TypeApplicationExpression, UnaryExpression,
     VariableDeclaration, VariableExpression, WhileStatement, TraitDeclaration,
     TraitImplementation,
 )
-from rifai.frontend.tokens import Token
+from rifai.frontend.tokens import Token, TokenType
 from rifai.frontend.types import type_from_name
 from rifai.stdlib import BUILTIN_FUNCTIONS
 
@@ -71,6 +71,7 @@ class GenericSpecializer:
         self._trait_declarations: dict[str, TraitDeclaration] = {}
         self._method_dispatch: dict[tuple[str, str], str | None] = {}
         self._method_return_types: dict[tuple[str, str], str] = {}
+        self._associated_type_bindings: dict[tuple[str, str], dict[str, str]] = {}
         self._trait_method_functions: list[FunctionDeclaration] = []
         self._current_return_type: str | None = None
 
@@ -207,15 +208,24 @@ class GenericSpecializer:
         owner, concrete_arguments, _kind = descriptor
         return owner + "<" + ",".join(concrete_arguments) + ">"
 
-    def _replace_self_types(self, value: object, concrete_type: str) -> object:
-        """Replace the trait-only Self type recursively without changing names or spans."""
+    def _replace_self_types(
+        self,
+        value: object,
+        concrete_type: str,
+        associated_types: dict[str, str] | None = None,
+    ) -> object:
+        """Substitute Self and Self::Associated references in a trait implementation."""
         if isinstance(value, TypeAnnotation):
-            # Substitute Self lexically here; concrete generic types and their
-            # bounds are specialized later, after the full trait registry exists.
+            associated = associated_types or {}
+            specialized = re.sub(
+                r"(?<![A-Za-z0-9_])Self::([A-Za-z_][A-Za-z0-9_]*)",
+                lambda match: associated.get(match.group(1), match.group(0)),
+                value.name,
+            )
             specialized = re.sub(
                 r"(?<![A-Za-z0-9_])Self(?![A-Za-z0-9_])",
                 lambda _match: concrete_type,
-                value.name,
+                specialized,
             )
             return replace(value, name=specialized)
         if isinstance(value, tuple):
@@ -233,9 +243,25 @@ class GenericSpecializer:
         return value
 
     def _validate_trait_declaration(self, trait: TraitDeclaration) -> None:
-        """Validate trait contracts even when no concrete type implements them."""
+        """Validate method contracts and associated-type references."""
+        associated = set(trait.associated_types)
+        if len(associated) != len(trait.associated_types):
+            self._error(SourceSpan.from_token(trait.name_token),
+                        f"Trait '{trait.name}' declares an associated type more than once.")
         seen: set[str] = set()
         for method in trait.methods:
+            annotations = [item.type_annotation for item in method.params]
+            annotations.append(method.return_type)
+            for annotation in annotations:
+                for referenced in re.findall(
+                    r"(?<![A-Za-z0-9_])Self::([A-Za-z_][A-Za-z0-9_]*)",
+                    annotation.name,
+                ):
+                    if referenced not in associated:
+                        self._error(
+                            annotation.span,
+                            f"Trait '{trait.name}' references undeclared associated type 'Self::{referenced}'.",
+                        )
             if method.name in seen:
                 self._error(
                     method.span,

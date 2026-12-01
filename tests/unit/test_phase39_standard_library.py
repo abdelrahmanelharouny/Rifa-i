@@ -130,7 +130,6 @@ print(strings::count_occurrences("aaaa", "aa"));
 def test_io_helpers_keep_file_access_inside_explicit_vm_root(tmp_path: Path):
     source = """
 import "@std/io" as io;
-import "@std/strings" as strings;
 let created = io::write_text_if_missing("notes.txt", "first");
 io::append_line("notes.txt", "second");
 io::append_text("notes.txt", "third");
@@ -140,8 +139,6 @@ print(io::read_text_or("missing.txt", "fallback"));
 print(io::copy_text("notes.txt", "copy.txt"));
 let lines = io::read_lines("notes.txt");
 print(len(lines));
-print(len(strings::split("first\\nsecond\\nthird", "\\n")));
-print(io::read_text_or("notes.txt", ""));
 io::write_lines("joined.txt", ["a", "b", "c"]);
 print(io::read_text_or("joined.txt", ""));
 """

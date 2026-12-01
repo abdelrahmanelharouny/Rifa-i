@@ -1,6 +1,6 @@
-# Rifa'i Language Specification (Version 7.2 — Phase 34)
+# Rifa'i Language Specification (Bytecode v8 — Phase 42 Audit)
 
-Rifa'i (.rif) is a statically typed, block-structured language compiled into portable stack bytecode (.rbc) and executed by the Rifa'i VM. The language includes relative source modules, nominal records and algebraic enums, exhaustive matching, inferred local variables, bounded generics, generic structs and enums, recursive homogeneous arrays, capability-controlled text file I/O, and first-class functions with lexical closures.
+Rifa'i (.rif) is a statically typed, block-structured language compiled through verified typed IR. The default compiler emits portable stack bytecode v8 for the reference Python-hosted VM; the optional Native C11 target compiles the same verified IR directly into a standalone executable. This document is the current source-language contract for the 1.0 candidate. Bytecode container compatibility is versioned separately: the serializer, verifier, and VM support versions 1–8, while the compiler emits v8.
 
 ## 1. Lexical structure
 
@@ -78,7 +78,7 @@ let summary = match (Result.Ok(7)) {
 };
 ~~~
 
-Every declared variant must appear exactly once unless a final wildcard arm is present. Duplicate arms, a wildcard before the final arm, mismatched enum names, unknown variants, incorrect payload binding counts, and arm result-type mismatches are compile-time errors. All arms must return the same non-void type. Payload bindings exist only inside their arm. Matching a non-enum value is rejected. Match expressions can be nested and used in declarations, returns, arguments, and other expressions.
+Every enum variant must be covered by an unguarded arm unless a final unguarded wildcard is present. Guarded arms do not contribute to exhaustiveness, even when their guard is a constant `true`; an unguarded arm covers its variant and makes later arms for that variant unreachable. Duplicate unguarded arms, an unguarded wildcard before the final arm, mismatched enum names, unknown variants, incorrect payload binding counts, and arm result-type mismatches are compile-time errors. All arms must return the same non-void type. Payload bindings exist only inside their arm. Matching a non-enum value is rejected. Match expressions can be nested and used in declarations, returns, arguments, and other expressions. Guard syntax and evaluation order are specified in Section 13.
 
 ## 3. Modules and imports
 
@@ -516,18 +516,21 @@ analyzable.
 
 The VS Code grammar covers the current language surface, including generic
 function declarations, traits and implementations, visibility modifiers,
-associated type declarations, `for-in` bindings, `Self::Item`, and the
-postfix Result-propagation operator. The formatter and parser remain the
-source of truth for syntax acceptance; TextMate highlighting is presentation
-only and does not replace semantic diagnostics.
+associated type declarations, `for-in` bindings, `Self::Item`, the postfix
+Result-propagation operator, and guarded enum-match arms. The `if` token in a
+match guard reuses the existing keyword; semantic guard validity remains the
+compiler's responsibility. The formatter and parser remain the source of
+truth for syntax acceptance; TextMate highlighting is presentation only and
+does not replace semantic diagnostics.
 
 The Python VM and the native C11 target share verified typed IR. Generic
 specialization, trait dispatch, associated type substitution, generalized
 iterator lowering, and Result propagation occur before backend execution.
 Closures are represented by bytecode v8 closure values in the VM and typed C11
 closure adapters in native executables. The integrated Phase 36 regression
-program exercises these features together and compares output on both
-backends with compiler optimization enabled and disabled.
+program and the Phase 41 guarded-matching regression exercise these features
+and compare VM/native behavior with compiler optimization enabled and
+disabled.
 
 Runtime parity is semantic rather than implementation-identical. The VM
 executes verified bytecode and accounts bytecode steps and operand-stack

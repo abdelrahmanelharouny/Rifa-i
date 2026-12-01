@@ -33,6 +33,25 @@ def test_inspect_exports_all_pipeline_stages_as_json_safe_data() -> None:
     json.dumps(snapshot, ensure_ascii=False)
 
 
+def test_inspect_resolves_standard_library_modules_before_specialization() -> None:
+    source = """
+import "@std/result";
+fn convert(value: Result<int, string>) -> Result<string, string> {
+    let number: int = value?;
+    return Result<string, string>.Ok(to_string(number));
+}
+let value = convert(Result<int, string>.Ok(42));
+print(match (value) {
+    Result.Ok(text) => text,
+    Result.Err(error) => error,
+});
+"""
+    snapshot = inspect_source(source, source_name="phase34-inspect.rif")
+    assert snapshot["success"] is True, snapshot["diagnostics"]
+    assert snapshot["stages"]["modules"]["success"] is True
+    assert snapshot["stages"]["bytecode"]["format_version"] == 8
+
+
 def test_inspect_reports_frontend_errors_without_claiming_success() -> None:
     snapshot = inspect_source("let value: int = true;\n")
     assert snapshot["success"] is False

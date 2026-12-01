@@ -36,7 +36,7 @@ Rifa'i (.rif) is a custom statically typed programming language with a Python-ho
 - **Phase 30 — Advanced Language Evolution (Core Delivered):** Added compile-time marker traits, array `for-in` loops, and generic typed `Result<T, E>` helpers. Capturing closures, method-bearing traits, advanced error propagation, and generalized iterators are deferred to a future language-features phase.
 - **Phase 31 — Workspace Build System (Complete):** Adds manifest-driven package builds and dependency-first workspace builds that produce verified bytecode artifacts.
 - **Phase 31.5 — Compiler Stabilization & Security Hardening (Complete):** Makes global CSE safe for mutable enum payloads while preserving primitive equality reuse; confines debugger source lookup; bounds and validates DAP headers; reports oversized integer literals as lexer diagnostics; and adds regression coverage. See [the Phase 31.5 report](docs/phase31.5-report.md).
-- **Phase 32 — First-Class Functions & Lexical Closures (Implementation Complete; CI Validation In Progress):** Adds structural `fn(...) -> ...` types, named function values, typed lambda expressions, by-value lexical captures, nested-capture forwarding, indirect calls, bytecode v8, VM/GC support, and typed C11 native closure adapters. See [the Phase 32 report](docs/phase32-report.md).
+- **Phase 32 — First-Class Functions & Lexical Closures (Complete):** Adds structural `fn(...) -> ...` types, named function values, typed lambda expressions, by-value lexical captures, nested-capture forwarding, indirect calls, bytecode v8, VM/GC support, and typed C11 native closure adapters. See [the Phase 32 report](docs/phase32-report.md).
 
 ## Quick Start
 

@@ -914,6 +914,55 @@ class GenericSpecializer:
         env: dict[str, str],
         substitutions: dict[str, str],
     ) -> Expression:
+        if isinstance(expr, MethodCallExpression):
+            receiver = self._rewrite_expression(expr.receiver, env, substitutions)
+            arguments = tuple(
+                self._rewrite_expression(item, env, substitutions)
+                for item in expr.arguments
+            )
+
+            # Preserve enum construction syntax, including the existing
+            # non-generic Enum.Variant(args) form and generic Enum<T>.Variant.
+            if isinstance(receiver, TypeApplicationExpression):
+                receiver = self._rewrite_expression(receiver, env, substitutions)
+            if isinstance(receiver, VariableExpression) and receiver.name in self._enums:
+                return EnumConstructorExpression(
+                    enum_name=receiver.name,
+                    enum_token=receiver.token,
+                    variant_name=expr.name,
+                    variant_token=expr.name_token,
+                    arguments=arguments,
+                    span=expr.span,
+                )
+            if isinstance(receiver, VariableExpression) and receiver.name in self._generic_enums:
+                self._error(
+                    expr.span,
+                    f"Generic enum variant '{receiver.name}.{expr.name}' requires explicit type arguments, e.g. {receiver.name}<int>.{expr.name}.",
+                )
+                return expr
+
+            receiver_type = self._infer_expression_type(receiver, env)
+            if receiver_type is None:
+                self._error(
+                    expr.span,
+                    f"Cannot resolve receiver type for method '{expr.name}'.",
+                )
+                return expr
+            canonical_type = self._canonical_type_name(receiver_type)
+            target = self._method_dispatch.get((canonical_type, expr.name))
+            if target is None:
+                self._error(
+                    expr.span,
+                    f"Type '{canonical_type}' has no available trait method '{expr.name}'.",
+                )
+                return expr
+            return FunctionCallExpression(
+                callee=target,
+                callee_token=replace(expr.name_token, lexeme=target),
+                arguments=(receiver, *arguments),
+                span=expr.span,
+            )
+
         if isinstance(expr, FunctionCallExpression):
             args = tuple(self._rewrite_expression(a, env, substitutions) for a in expr.arguments)
             rewritten = replace(expr, arguments=args) if args != expr.arguments else expr
@@ -1230,6 +1279,14 @@ class GenericSpecializer:
             return left
         if isinstance(expr, MatchExpression):
             return self._infer_expression_type(expr.arms[0].body, env) if expr.arms else None
+        if isinstance(expr, MethodCallExpression):
+            if isinstance(expr.receiver, VariableExpression) and expr.receiver.name in self._enums:
+                return expr.receiver.name
+            receiver_type = self._infer_expression_type(expr.receiver, env)
+            if receiver_type is None:
+                return None
+            canonical_type = self._canonical_type_name(receiver_type)
+            return self._method_return_types.get((canonical_type, expr.name))
         if isinstance(expr, FunctionCallExpression):
             if expr.callee in self._specialized_returns: return self._specialized_returns[expr.callee]
             if expr.callee in self._structs: return expr.callee

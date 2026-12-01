@@ -1,0 +1,771 @@
+"""Deterministic property testing and VM/native differential verification.
+
+TwinSpec is a tooling layer. It generates Rifa'i source-level property cases,
+then uses the existing compiler, reference VM, and Native C11 backend without
+changing language syntax, bytecode, or runtime semantics.
+"""
+
+from __future__ import annotations
+
+import argparse
+from dataclasses import asdict, dataclass
+import hashlib
+import json
+import math
+import random
+import re
+import subprocess
+import sys
+import tempfile
+import tomllib
+from collections.abc import Callable, Sequence
+from pathlib import Path
+from typing import Any
+
+from rifai.compiler import Compiler
+from rifai.native import NativeBackendError, NativeCompiler
+from rifai.vm.machine import VirtualMachine
+from rifai.vm.runtime import BytecodeValidationError, VMRuntimeError
+
+
+_IDENTIFIER = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+_PLACEHOLDER = re.compile(r"\{([A-Za-z_][A-Za-z0-9_]*)\}")
+_ALLOWED_TARGETS = frozenset({"vm", "native"})
+_MAX_CASES = 10_000
+_MAX_GENERATED_STRING = 256
+
+
+class TwinSpecError(ValueError):
+    """Raised when a TwinSpec suite is malformed or unsafe to execute."""
+
+
+@dataclass(frozen=True, slots=True)
+class GeneratorSpec:
+    name: str
+    kind: str
+    minimum: int | float | None = None
+    maximum: int | float | None = None
+    min_length: int = 0
+    max_length: int = 16
+    alphabet: str = "abcdefghijklmnopqrstuvwxyz0123456789"
+
+
+@dataclass(frozen=True, slots=True)
+class PropertySpec:
+    name: str
+    program: str
+    source_name: str
+    expression: str
+    cases: int
+    generators: tuple[GeneratorSpec, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class SuiteSpec:
+    path: Path
+    name: str
+    properties: tuple[PropertySpec, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class ExecutionOutcome:
+    backend: str
+    success: bool
+    output: tuple[str, ...] = ()
+    error: str = ""
+
+
+@dataclass(frozen=True, slots=True)
+class PropertyOutcome:
+    name: str
+    passed: bool
+    cases: int
+    failed_cases: tuple[dict[str, Any], ...]
+    backend_results: tuple[ExecutionOutcome, ...]
+    compile_error: str = ""
+    minimized_inputs: dict[str, Any] | None = None
+    minimized_source: str = ""
+    failure_artifact: str = ""
+
+
+def parse_targets(value: str | Sequence[str]) -> tuple[str, ...]:
+    """Parse and validate a comma-separated target list."""
+    raw = value.split(",") if isinstance(value, str) else list(value)
+    targets = tuple(item.strip().lower() for item in raw if item.strip())
+    if not targets:
+        raise TwinSpecError("At least one target is required: vm, native.")
+    if len(set(targets)) != len(targets):
+        raise TwinSpecError("Target names must not be repeated.")
+    invalid = sorted(set(targets) - _ALLOWED_TARGETS)
+    if invalid:
+        raise TwinSpecError(
+            "Unsupported target(s): " + ", ".join(invalid) + ". Choose vm and/or native."
+        )
+    return targets
+
+
+def _positive_integer(value: Any, label: str, *, maximum: int = _MAX_CASES) -> int:
+    if type(value) is not int or not 1 <= value <= maximum:
+        raise TwinSpecError(f"{label} must be an integer between 1 and {maximum}.")
+    return value
+
+
+def _parse_generator(data: Any, property_name: str) -> GeneratorSpec:
+    if not isinstance(data, dict):
+        raise TwinSpecError(f"Every generator in property {property_name!r} must be a TOML table.")
+    allowed = {"name", "kind", "min", "max", "min_length", "max_length", "alphabet"}
+    unknown = sorted(set(data) - allowed)
+    if unknown:
+        raise TwinSpecError(
+            f"Unknown generator option(s) in {property_name!r}: {', '.join(unknown)}."
+        )
+    name = data.get("name")
+    kind = data.get("kind")
+    if not isinstance(name, str) or not _IDENTIFIER.fullmatch(name):
+        raise TwinSpecError(f"Generator names in {property_name!r} must be Rifa'i identifiers.")
+    if kind not in {"int", "float", "bool", "string"}:
+        raise TwinSpecError(
+            f"Generator {name!r} in {property_name!r} has unsupported kind {kind!r}; "
+            "use int, float, bool, or string."
+        )
+
+    if kind in {"int", "float"}:
+        minimum = data.get("min", -100 if kind == "int" else -100.0)
+        maximum = data.get("max", 100 if kind == "int" else 100.0)
+        expected = int if kind == "int" else (int, float)
+        if type(minimum) not in (expected if isinstance(expected, tuple) else (expected,)):
+            raise TwinSpecError(f"Generator {name!r} has an invalid minimum for {kind}.")
+        if type(maximum) not in (expected if isinstance(expected, tuple) else (expected,)):
+            raise TwinSpecError(f"Generator {name!r} has an invalid maximum for {kind}.")
+        if kind == "float":
+            minimum, maximum = float(minimum), float(maximum)
+            if not math.isfinite(minimum) or not math.isfinite(maximum):
+                raise TwinSpecError(f"Generator {name!r} float bounds must be finite.")
+        if minimum > maximum:
+            raise TwinSpecError(f"Generator {name!r} minimum must not exceed maximum.")
+        return GeneratorSpec(name, kind, minimum=minimum, maximum=maximum)
+
+    if kind == "bool":
+        if set(data) != {"name", "kind"}:
+            raise TwinSpecError(f"Boolean generator {name!r} accepts only name and kind.")
+        return GeneratorSpec(name, kind)
+
+    min_length = data.get("min_length", 0)
+    max_length = data.get("max_length", 16)
+    if type(min_length) is not int or type(max_length) is not int:
+        raise TwinSpecError(f"String generator {name!r} length bounds must be integers.")
+    if not 0 <= min_length <= max_length <= _MAX_GENERATED_STRING:
+        raise TwinSpecError(
+            f"String generator {name!r} lengths must satisfy "
+            f"0 <= min_length <= max_length <= {_MAX_GENERATED_STRING}."
+        )
+    alphabet = data.get("alphabet", "abcdefghijklmnopqrstuvwxyz0123456789")
+    if not isinstance(alphabet, str) or not alphabet:
+        raise TwinSpecError(f"String generator {name!r} alphabet must be a non-empty string.")
+    if any(ord(char) < 32 or char == "\x00" for char in alphabet):
+        raise TwinSpecError(f"String generator {name!r} alphabet cannot contain control characters.")
+    return GeneratorSpec(
+        name, kind, min_length=min_length, max_length=max_length, alphabet=alphabet
+    )
+
+
+def load_suite(path: str | Path, *, cases_override: int | None = None) -> SuiteSpec:
+    """Load and validate a version-1 TwinSpec TOML suite."""
+    suite_path = Path(path).resolve()
+    try:
+        document = tomllib.loads(suite_path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as exc:
+        raise TwinSpecError(f"Could not read TwinSpec suite {suite_path}: {exc}") from exc
+
+    metadata = document.get("twinspec", {})
+    if not isinstance(metadata, dict):
+        raise TwinSpecError("[twinspec] must be a TOML table.")
+    if set(metadata) - {"version", "name"}:
+        raise TwinSpecError("[twinspec] accepts only version and name.")
+    if metadata.get("version") != 1:
+        raise TwinSpecError("TwinSpec suite version must be 1.")
+    suite_name = metadata.get("name", suite_path.stem)
+    if not isinstance(suite_name, str) or not suite_name.strip():
+        raise TwinSpecError("TwinSpec suite name must be a non-empty string.")
+
+    raw_properties = document.get("properties")
+    if not isinstance(raw_properties, list) or not raw_properties:
+        raise TwinSpecError("A TwinSpec suite must define at least one [[properties]] table.")
+
+    properties: list[PropertySpec] = []
+    seen_names: set[str] = set()
+    for index, raw in enumerate(raw_properties, start=1):
+        if not isinstance(raw, dict):
+            raise TwinSpecError(f"Property #{index} must be a TOML table.")
+        allowed = {"name", "program", "source_file", "expression", "cases", "generator"}
+        unknown = sorted(set(raw) - allowed)
+        if unknown:
+            raise TwinSpecError(
+                f"Unknown option(s) in property #{index}: {', '.join(unknown)}."
+            )
+        name = raw.get("name")
+        if not isinstance(name, str) or not name.strip():
+            raise TwinSpecError(f"Property #{index} needs a non-empty name.")
+        if name in seen_names:
+            raise TwinSpecError(f"Duplicate property name: {name!r}.")
+        seen_names.add(name)
+
+        has_program = isinstance(raw.get("program"), str)
+        has_source_file = isinstance(raw.get("source_file"), str)
+        if has_program == has_source_file:
+            raise TwinSpecError(
+                f"Property {name!r} must define exactly one of program or source_file."
+            )
+        if has_program:
+            program = raw["program"]
+            source_name = str(suite_path.with_name(f"{suite_path.stem}.{index}.rif"))
+        else:
+            source_path = (suite_path.parent / raw["source_file"]).resolve()
+            try:
+                program = source_path.read_text(encoding="utf-8")
+            except (OSError, UnicodeDecodeError) as exc:
+                raise TwinSpecError(
+                    f"Could not read source_file for property {name!r}: {exc}"
+                ) from exc
+            source_name = str(source_path)
+
+        expression = raw.get("expression")
+        if not isinstance(expression, str) or not expression.strip():
+            raise TwinSpecError(f"Property {name!r} needs a non-empty boolean expression.")
+
+        raw_generators = raw.get("generator")
+        if not isinstance(raw_generators, list) or not raw_generators:
+            raise TwinSpecError(
+                f"Property {name!r} must define at least one [[properties.generator]] table."
+            )
+        generators = tuple(_parse_generator(item, name) for item in raw_generators)
+        generator_names = [item.name for item in generators]
+        if len(generator_names) != len(set(generator_names)):
+            raise TwinSpecError(f"Property {name!r} has duplicate generator names.")
+
+        placeholders = set(_PLACEHOLDER.findall(expression))
+        missing = sorted(placeholders - set(generator_names))
+        unused = sorted(set(generator_names) - placeholders)
+        if missing:
+            raise TwinSpecError(
+                f"Property {name!r} references undefined generator(s): {', '.join(missing)}."
+            )
+        if unused:
+            raise TwinSpecError(
+                f"Property {name!r} has unused generator(s): {', '.join(unused)}."
+            )
+
+        configured_cases = _positive_integer(
+            raw.get("cases", 100), f"cases for property {name!r}"
+        )
+        count = cases_override if cases_override is not None else configured_cases
+        count = _positive_integer(count, f"case count for property {name!r}")
+        properties.append(
+            PropertySpec(name, program, source_name, expression, count, generators)
+        )
+
+    return SuiteSpec(suite_path, suite_name, tuple(properties))
+
+
+def _generate_value(generator: GeneratorSpec, rng: random.Random) -> int | float | bool | str:
+    if generator.kind == "int":
+        return rng.randint(int(generator.minimum), int(generator.maximum))
+    if generator.kind == "float":
+        value = rng.uniform(float(generator.minimum), float(generator.maximum))
+        return round(value, 8)
+    if generator.kind == "bool":
+        return bool(rng.getrandbits(1))
+    length = rng.randint(generator.min_length, generator.max_length)
+    return "".join(rng.choice(generator.alphabet) for _ in range(length))
+
+
+def generate_inputs(
+    property_spec: PropertySpec, *, seed: int
+) -> tuple[dict[str, int | float | bool | str], ...]:
+    """Generate stable inputs independent of Python's randomized hash seed."""
+    digest = hashlib.sha256(property_spec.name.encode("utf-8")).digest()
+    property_seed = seed ^ int.from_bytes(digest[:8], "big")
+    rng = random.Random(property_seed)
+    return tuple(
+        {
+            generator.name: _generate_value(generator, rng)
+            for generator in property_spec.generators
+        }
+        for _ in range(property_spec.cases)
+    )
+
+
+def _rifai_string(value: str) -> str:
+    replacements = {
+        "\\": "\\\\",
+        '"': '\\"',
+        "\n": "\\n",
+        "\r": "\\r",
+        "\t": "\\t",
+    }
+    return '"' + "".join(replacements.get(char, char) for char in value) + '"'
+
+
+def _literal(value: int | float | bool | str) -> str:
+    if type(value) is bool:
+        return "true" if value else "false"
+    if type(value) is int:
+        return str(value)
+    if type(value) is float:
+        rendered = f"{value:.8f}".rstrip("0").rstrip(".")
+        if "." not in rendered:
+            rendered += ".0"
+        return rendered
+    return _rifai_string(value)
+
+
+def render_expression(
+    property_spec: PropertySpec, values: dict[str, int | float | bool | str]
+) -> str:
+    """Replace only named TwinSpec placeholders, leaving all other text intact."""
+    def replace(match: re.Match[str]) -> str:
+        name = match.group(1)
+        if name not in values:
+            raise TwinSpecError(f"No generated value was provided for {name!r}.")
+        return _literal(values[name])
+
+    return _PLACEHOLDER.sub(replace, property_spec.expression)
+
+
+def render_program(
+    property_spec: PropertySpec,
+    cases: Sequence[dict[str, int | float | bool | str]],
+) -> str:
+    """Append one bool-typed assertion branch per generated property input."""
+    lines = [property_spec.program.rstrip(), "", "// Generated by Rifa'i TwinSpec."]
+    for values in cases:
+        expression = render_expression(property_spec, values)
+        lines.extend((
+            f"if ({expression}) {{",
+            "    print(true);",
+            "} else {",
+            "    print(false);",
+            "}",
+        ))
+    return "\n".join(lines) + "\n"
+
+
+def _error_text(diagnostics: Sequence[Any]) -> str:
+    return "\n".join(
+        str(getattr(item, "message", item)) for item in diagnostics
+    )
+
+
+def _run_targets(
+    source: str,
+    source_name: str,
+    targets: tuple[str, ...],
+    *,
+    compiler: str | None,
+    compile_timeout: int,
+    run_timeout: float,
+    max_steps: int,
+) -> tuple[ExecutionOutcome, ...] | str:
+    """Compile once, then execute the exact same verified IR on selected targets."""
+    compilation = Compiler().compile(source, source_name=source_name)
+    if not compilation.is_success or compilation.ir_module is None or compilation.module is None:
+        return "Compilation failed:\n" + _error_text(compilation.diagnostics)
+
+    outcomes: list[ExecutionOutcome] = []
+    for target in targets:
+        if target == "vm":
+            try:
+                result = VirtualMachine(
+                    max_steps=max_steps,
+                    allow_file_io=False,
+                    enable_superinstructions=False,
+                ).execute(compilation.module)
+                outcomes.append(ExecutionOutcome("vm", True, tuple(result.output)))
+            except (VMRuntimeError, BytecodeValidationError) as exc:
+                outcomes.append(ExecutionOutcome("vm", False, error=str(exc)))
+            continue
+
+        try:
+            with tempfile.TemporaryDirectory(prefix="rifai-twinspec-") as folder:
+                executable = Path(folder) / ("program.exe" if sys.platform == "win32" else "program")
+                build = NativeCompiler(
+                    compile_timeout=compile_timeout,
+                    allow_file_io=False,
+                    max_steps=max_steps,
+                ).compile(
+                    compilation.ir_module,
+                    executable,
+                    compiler=compiler,
+                    optimization=2,
+                )
+                completed = subprocess.run(
+                    [str(build.executable_path)],
+                    check=False,
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    timeout=run_timeout,
+                )
+                output = tuple(completed.stdout.replace("\r\n", "\n").replace("\r", "\n").splitlines())
+                if completed.returncode != 0:
+                    detail = completed.stderr.strip() or f"native process exited with code {completed.returncode}"
+                    outcomes.append(
+                        ExecutionOutcome("native", False, output, detail)
+                    )
+                else:
+                    outcomes.append(ExecutionOutcome("native", True, output))
+        except (NativeBackendError, OSError, ValueError, subprocess.TimeoutExpired) as exc:
+            outcomes.append(ExecutionOutcome("native", False, error=str(exc)))
+
+    return tuple(outcomes)
+
+
+def _find_failures(
+    outcomes: tuple[ExecutionOutcome, ...] | str,
+    case_count: int,
+) -> tuple[dict[str, Any], ...]:
+    if isinstance(outcomes, str):
+        return ({"index": 0, "reason": outcomes},)
+    unsuccessful = [item for item in outcomes if not item.success]
+    if unsuccessful:
+        earliest = min((len(item.output) for item in unsuccessful), default=0)
+        index = min(earliest, max(0, case_count - 1))
+        errors = "; ".join(f"{item.backend}: {item.error}" for item in unsuccessful)
+        return ({"index": index, "reason": "Execution failed: " + errors},)
+
+    by_backend = {item.backend: item.output for item in outcomes}
+    failures: list[dict[str, Any]] = []
+    for index in range(case_count):
+        values = {
+            backend: output[index] if index < len(output) else "<missing output>"
+            for backend, output in by_backend.items()
+        }
+        non_true = [f"{backend} returned {value!r}" for backend, value in values.items() if value != "true"]
+        different = len(set(values.values())) > 1
+        if non_true or different:
+            reason = "; ".join(non_true)
+            if different:
+                reason = (reason + "; " if reason else "") + "backend outputs differ"
+            failures.append({"index": index, "reason": reason, "outputs": values})
+
+    for backend, output in by_backend.items():
+        if len(output) != case_count:
+            index = min(len(output), max(0, case_count - 1))
+            if not any(item["index"] == index for item in failures):
+                failures.append({
+                    "index": index,
+                    "reason": f"{backend} produced {len(output)} output line(s), expected {case_count}.",
+                })
+    return tuple(sorted(failures, key=lambda item: item["index"]))
+
+
+def _single_case_fails(
+    property_spec: PropertySpec,
+    values: dict[str, int | float | bool | str],
+    targets: tuple[str, ...],
+    *,
+    compiler: str | None,
+    compile_timeout: int,
+    run_timeout: float,
+    max_steps: int,
+) -> bool:
+    source = render_program(property_spec, [values])
+    outcomes = _run_targets(
+        source, property_spec.source_name, targets,
+        compiler=compiler, compile_timeout=compile_timeout,
+        run_timeout=run_timeout, max_steps=max_steps,
+    )
+    return bool(_find_failures(outcomes, 1))
+
+
+def _shrink_candidates(generator: GeneratorSpec, value: Any) -> tuple[Any, ...]:
+    candidates: list[Any] = []
+    if generator.kind == "int":
+        current = int(value)
+        candidates.append(0)
+        while current:
+            current = int(current / 2)
+            candidates.append(current)
+    elif generator.kind == "float":
+        current = float(value)
+        candidates.extend((0.0, round(current / 2.0, 8)))
+        for precision in range(0, 7):
+            candidates.append(round(float(value), precision))
+    elif generator.kind == "bool":
+        candidates.append(False)
+    else:
+        text = str(value)
+        candidates.append("")
+        if text:
+            candidates.append(text[: len(text) // 2])
+            chunk = max(1, len(text) // 2)
+            for start in range(0, len(text), chunk):
+                candidates.append(text[:start] + text[start + chunk :])
+            for index in range(len(text)):
+                candidates.append(text[:index] + text[index + 1 :])
+    result: list[Any] = []
+    for candidate in candidates:
+        if candidate != value and candidate not in result:
+            result.append(candidate)
+    return tuple(result)
+
+
+def minimize_failure(
+    property_spec: PropertySpec,
+    original: dict[str, int | float | bool | str],
+    targets: tuple[str, ...],
+    *,
+    compiler: str | None = None,
+    compile_timeout: int = 120,
+    run_timeout: float = 10.0,
+    max_steps: int = 1_000_000,
+    budget: int = 64,
+) -> dict[str, int | float | bool | str]:
+    """Greedily shrink one failing case while preserving its failure."""
+    if type(budget) is not int or budget < 0:
+        raise TwinSpecError("minimize budget must be a non-negative integer.")
+    current = dict(original)
+    attempts = 0
+    changed = True
+    while changed and attempts < budget:
+        changed = False
+        for generator in property_spec.generators:
+            for candidate in _shrink_candidates(generator, current[generator.name]):
+                if attempts >= budget:
+                    break
+                attempts += 1
+                trial = dict(current)
+                trial[generator.name] = candidate
+                if _single_case_fails(
+                    property_spec, trial, targets,
+                    compiler=compiler, compile_timeout=compile_timeout,
+                    run_timeout=run_timeout, max_steps=max_steps,
+                ):
+                    current = trial
+                    changed = True
+                    break
+            if changed or attempts >= budget:
+                break
+    return current
+
+
+def _safe_slug(value: str) -> str:
+    slug = re.sub(r"[^A-Za-z0-9_-]+", "-", value).strip("-_").lower()
+    return (slug or "property")[:48]
+
+
+def _write_failure_artifacts(
+    directory: Path,
+    suite: SuiteSpec,
+    property_spec: PropertySpec,
+    seed: int,
+    failures: tuple[dict[str, Any], ...],
+    initial_inputs: dict[str, Any],
+    minimized_inputs: dict[str, Any] | None,
+) -> tuple[str, str]:
+    directory.mkdir(parents=True, exist_ok=True)
+    stem = f"{_safe_slug(property_spec.name)}-seed-{seed}-case-{failures[0]['index']:04d}"
+    initial = initial_inputs
+    minimized = minimized_inputs if minimized_inputs is not None else initial
+    source = render_program(property_spec, [minimized])
+    source_path = directory / f"{stem}.rif"
+    json_path = directory / f"{stem}.json"
+    source_path.write_text(source, encoding="utf-8", newline="\n")
+    payload = {
+        "format": "rifai.twinspec.failure.v1",
+        "suite": suite.name,
+        "suite_path": str(suite.path),
+        "property": property_spec.name,
+        "seed": seed,
+        "first_failing_case": failures[0],
+        "failing_cases": list(failures),
+        "initial_inputs": initial,
+        "minimized_inputs": minimized,
+        "source_file": source_path.name,
+        "reproduction": f"rifai run {source_path}",
+    }
+    json_path.write_text(
+        json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    return str(json_path), str(source_path)
+
+
+def run_twinspec(
+    path: str | Path,
+    *,
+    targets: str | Sequence[str] = ("vm", "native"),
+    seed: int = 42,
+    cases: int | None = None,
+    compiler: str | None = None,
+    compile_timeout: int = 120,
+    run_timeout: float = 10.0,
+    max_steps: int = 1_000_000,
+    minimize: bool = True,
+    minimize_budget: int = 64,
+    failures_dir: str | Path = "twinspec-failures",
+    json_output: str | Path | None = None,
+    output_fn: Callable[[str], None] = print,
+) -> int:
+    """Run deterministic generated properties on selected execution targets."""
+    try:
+        selected_targets = parse_targets(targets)
+        if type(seed) is not int or not 0 <= seed <= 2**64 - 1:
+            raise TwinSpecError("seed must be an integer between 0 and 2^64-1.")
+        if cases is not None:
+            _positive_integer(cases, "case override")
+        if type(compile_timeout) is not int or compile_timeout < 1:
+            raise TwinSpecError("compile timeout must be a positive integer.")
+        if isinstance(run_timeout, bool) or not isinstance(run_timeout, (int, float)) or run_timeout <= 0:
+            raise TwinSpecError("run timeout must be a positive number.")
+        if type(max_steps) is not int or max_steps < 1:
+            raise TwinSpecError("max_steps must be a positive integer.")
+        if type(minimize_budget) is not int or minimize_budget < 0:
+            raise TwinSpecError("minimize budget must be a non-negative integer.")
+        suite = load_suite(path, cases_override=cases)
+    except TwinSpecError as exc:
+        output_fn(f"TwinSpec configuration error: {exc}")
+        return 2
+
+    report: dict[str, Any] = {
+        "format": "rifai.twinspec.report.v1",
+        "suite": suite.name,
+        "suite_path": str(suite.path),
+        "seed": seed,
+        "targets": list(selected_targets),
+        "properties": [],
+        "passed": True,
+    }
+
+    for property_spec in suite.properties:
+        generated = generate_inputs(property_spec, seed=seed)
+        source = render_program(property_spec, generated)
+        outcomes = _run_targets(
+            source,
+            property_spec.source_name,
+            selected_targets,
+            compiler=compiler,
+            compile_timeout=compile_timeout,
+            run_timeout=float(run_timeout),
+            max_steps=max_steps,
+        )
+        failures = _find_failures(outcomes, len(generated))
+        minimized_inputs = None
+        failure_artifact = ""
+        minimized_source = ""
+        if failures:
+            report["passed"] = False
+            first_index = min(failures[0]["index"], len(generated) - 1)
+            initial_inputs = generated[first_index]
+            if minimize and not isinstance(outcomes, str):
+                minimized_inputs = minimize_failure(
+                    property_spec,
+                    initial_inputs,
+                    selected_targets,
+                    compiler=compiler,
+                    compile_timeout=compile_timeout,
+                    run_timeout=float(run_timeout),
+                    max_steps=max_steps,
+                    budget=minimize_budget,
+                )
+            else:
+                minimized_inputs = dict(initial_inputs)
+            json_path, source_path = _write_failure_artifacts(
+                Path(failures_dir),
+                suite,
+                property_spec,
+                seed,
+                failures,
+                initial_inputs,
+                minimized_inputs,
+            )
+            failure_artifact = json_path
+            minimized_source = source_path
+
+        property_report = {
+            "name": property_spec.name,
+            "passed": not failures,
+            "cases": len(generated),
+            "failed_cases": list(failures),
+            "backend_results": [asdict(item) for item in outcomes] if not isinstance(outcomes, str) else [],
+            "compile_error": outcomes if isinstance(outcomes, str) else "",
+            "minimized_inputs": minimized_inputs,
+            "failure_artifact": failure_artifact,
+            "minimized_source": minimized_source,
+        }
+        report["properties"].append(property_report)
+        if failures:
+            output_fn(
+                f"FAIL {property_spec.name}: {len(failures)} failing case(s) "
+                f"out of {len(generated)}; first: {failures[0]['reason']}"
+            )
+            if minimized_inputs is not None:
+                output_fn(f"  minimized inputs: {json.dumps(minimized_inputs, ensure_ascii=False, sort_keys=True)}")
+            if failure_artifact:
+                output_fn(f"  reproducer: {minimized_source}")
+                output_fn(f"  failure report: {failure_artifact}")
+        else:
+            output_fn(
+                f"PASS {property_spec.name}: {len(generated)} case(s) "
+                f"on {', '.join(selected_targets)}"
+            )
+
+    passed = sum(1 for item in report["properties"] if item["passed"])
+    failed = len(report["properties"]) - passed
+    total_cases = sum(item["cases"] for item in report["properties"])
+    output_fn(
+        f"TwinSpec: {passed} propert(y/ies) passed, {failed} failed; "
+        f"{total_cases} generated case(s), seed={seed}."
+    )
+
+    if json_output is not None:
+        destination = Path(json_output)
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        destination.write_text(
+            json.dumps(report, ensure_ascii=False, indent=2) + "\n",
+            encoding="utf-8",
+            newline="\n",
+        )
+        output_fn(f"JSON report: {destination}")
+    return 0 if report["passed"] else 1
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    """Standalone entrypoint for environments that prefer rifai-twinspec."""
+    parser = argparse.ArgumentParser(
+        prog="rifai-twinspec",
+        description="Run deterministic Rifa'i property tests on VM and Native C11.",
+    )
+    parser.add_argument("suite", type=Path)
+    parser.add_argument("--targets", default="vm,native")
+    parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument("--cases", type=int)
+    parser.add_argument("--compiler")
+    parser.add_argument("--compile-timeout", type=int, default=120)
+    parser.add_argument("--run-timeout", type=float, default=10.0)
+    parser.add_argument("--max-steps", type=int, default=1_000_000)
+    parser.add_argument("--failures-dir", type=Path, default=Path("twinspec-failures"))
+    parser.add_argument("--json-output", type=Path)
+    parser.add_argument("--no-minimize", action="store_true")
+    parser.add_argument("--minimize-budget", type=int, default=64)
+    args = parser.parse_args(list(argv) if argv is not None else None)
+    return run_twinspec(
+        args.suite,
+        targets=args.targets,
+        seed=args.seed,
+        cases=args.cases,
+        compiler=args.compiler,
+        compile_timeout=args.compile_timeout,
+        run_timeout=args.run_timeout,
+        max_steps=args.max_steps,
+        minimize=not args.no_minimize,
+        minimize_budget=args.minimize_budget,
+        failures_dir=args.failures_dir,
+        json_output=args.json_output,
+    )
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

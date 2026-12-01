@@ -1412,6 +1412,7 @@ class VirtualMachine:
                     profiler.record_call(target.name)
                 frames.append(
                     _CallFrame(
+                        chunk=target.chunk,
                         instructions=function_instructions[target.name],
                         name=target.name,
                         locals=local_values,

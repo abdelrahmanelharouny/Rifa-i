@@ -881,8 +881,250 @@ class GenericSpecializer:
         statements = tuple(self._rewrite_statement(s, local, substitutions) for s in block.statements)
         return replace(block, statements=statements) if statements != block.statements else block
 
+    @staticmethod
+    def _synthetic_token(
+        text: str,
+        span: SourceSpan,
+        token_type: TokenType = TokenType.IDENTIFIER,
+        literal: object = None,
+    ) -> Token:
+        return Token(
+            token_type=token_type,
+            lexeme=text,
+            literal=literal,
+            line=span.line,
+            column=span.column,
+            start_offset=span.start_offset,
+            end_offset=span.end_offset,
+        )
+
+    def _lower_for_in_statement(
+        self,
+        statement: ForInStatement,
+        env: dict[str, str],
+        substitutions: dict[str, str],
+    ) -> Statement:
+        """Lower arrays and statically implemented Iterator values to ordinary control flow."""
+        iterable = self._rewrite_expression(statement.iterable, env, substitutions)
+        iterable_type = self._infer_expression_type(iterable, env)
+        if iterable_type is None:
+            self._error(
+                statement.iterable.span,
+                "Cannot determine the for-in source type; add an explicit type or use a typed iterator value.",
+            )
+            return replace(statement, iterable=iterable)
+
+        span = statement.span
+        iterable_token = self._synthetic_token(statement.temporary_name, span)
+        iterable_ref = VariableExpression(
+            name=statement.temporary_name,
+            token=iterable_token,
+            span=span,
+        )
+        iterable_type_token = self._synthetic_token(iterable_type, span)
+        iterable_annotation = TypeAnnotation(
+            name=iterable_type,
+            token=iterable_type_token,
+            span=span,
+        )
+        iterable_declaration = VariableDeclaration(
+            name=statement.temporary_name,
+            name_token=iterable_token,
+            type_annotation=iterable_annotation,
+            initializer=iterable,
+            span=span,
+        )
+
+        if iterable_type.endswith("[]"):
+            element_type = iterable_type[:-2]
+            index_token = self._synthetic_token(statement.index_name, span)
+            zero_token = self._synthetic_token("0", span, TokenType.INTEGER, 0)
+            one_token = self._synthetic_token("1", span, TokenType.INTEGER, 1)
+            zero = LiteralExpression(value=0, token=zero_token, span=span)
+            one = LiteralExpression(value=1, token=one_token, span=span)
+            index_ref = VariableExpression(
+                name=statement.index_name,
+                token=index_token,
+                span=span,
+            )
+            len_token = self._synthetic_token("len", span)
+            length = FunctionCallExpression(
+                callee="len",
+                callee_token=len_token,
+                arguments=(iterable_ref,),
+                span=span,
+            )
+            less_token = self._synthetic_token("<", span, TokenType.LESS)
+            condition = BinaryExpression(
+                left=index_ref,
+                operator=less_token,
+                right=length,
+                span=span,
+            )
+            plus_token = self._synthetic_token("+", span, TokenType.PLUS)
+            increment = AssignmentStatement(
+                name=statement.index_name,
+                name_token=index_token,
+                value=BinaryExpression(
+                    left=index_ref,
+                    operator=plus_token,
+                    right=one,
+                    span=span,
+                ),
+                span=span,
+            )
+            item_value = IndexExpression(
+                array=iterable_ref,
+                index=index_ref,
+                span=span,
+            )
+            binding_type_token = self._synthetic_token(element_type, span)
+            binding_declaration = VariableDeclaration(
+                name=statement.name,
+                name_token=statement.name_token,
+                type_annotation=TypeAnnotation(
+                    name=element_type,
+                    token=binding_type_token,
+                    span=span,
+                ),
+                initializer=item_value,
+                span=statement.body.span,
+            )
+            loop_body = BlockStatement(
+                statements=(binding_declaration, *statement.body.statements),
+                span=statement.body.span,
+            )
+            index_declaration = VariableDeclaration(
+                name=statement.index_name,
+                name_token=index_token,
+                type_annotation=TypeAnnotation(
+                    name="int",
+                    token=self._synthetic_token("int", span, TokenType.TYPE_INT),
+                    span=span,
+                ),
+                initializer=zero,
+                span=span,
+            )
+            loop = ForStatement(
+                initializer=index_declaration,
+                condition=condition,
+                increment=increment,
+                body=loop_body,
+                span=span,
+            )
+            lowered: Statement = BlockStatement(
+                statements=(iterable_declaration, loop),
+                span=span,
+            )
+            return self._rewrite_statement(lowered, dict(env), substitutions)
+
+        iterator_traits = [
+            name for name in self._trait_declarations
+            if name == "Iterator" or name.endswith("__Iterator") or name.endswith("::Iterator")
+        ]
+        if len(iterator_traits) != 1:
+            self._error(
+                span,
+                "for-in requires an array or exactly one declared 'Iterator' trait.",
+            )
+            return replace(statement, iterable=iterable)
+
+        iterator_trait = iterator_traits[0]
+        trait = self._trait_declarations[iterator_trait]
+        if "Item" not in trait.associated_types:
+            self._error(
+                trait.span,
+                "The 'Iterator' trait must declare the associated type 'Item'.",
+            )
+            return replace(statement, iterable=iterable)
+        signatures = {item.name: item for item in trait.methods}
+        has_next_signature = signatures.get("has_next")
+        next_signature = signatures.get("next")
+        if (
+            has_next_signature is None
+            or len(has_next_signature.params) != 1
+            or has_next_signature.return_type.name != "bool"
+            or next_signature is None
+            or len(next_signature.params) != 1
+            or next_signature.return_type.name != "Self::Item"
+        ):
+            self._error(
+                trait.span,
+                "The 'Iterator' trait must declare 'has_next(self: Self) -> bool' and 'next(self: Self) -> Self::Item'.",
+            )
+            return replace(statement, iterable=iterable)
+
+        canonical_type = self._canonical_type_name(iterable_type)
+        implemented = (
+            (iterator_trait, iterable_type) in self._trait_implementations
+            or (iterator_trait, canonical_type) in self._trait_implementations
+        )
+        if not implemented:
+            self._error(
+                statement.iterable.span,
+                f"for-in requires an array or a value implementing '{iterator_trait}'; got '{iterable_type}'.",
+            )
+            return replace(statement, iterable=iterable)
+        associated = (
+            self._associated_type_bindings.get((iterator_trait, iterable_type))
+            or self._associated_type_bindings.get((iterator_trait, canonical_type))
+            or {}
+        )
+        item_type = associated.get("Item")
+        if item_type is None:
+            self._error(
+                statement.iterable.span,
+                f"Iterator implementation for '{iterable_type}' has no concrete 'Item' type.",
+            )
+            return replace(statement, iterable=iterable)
+
+        has_next_token = self._synthetic_token("has_next", span)
+        has_next = MethodCallExpression(
+            receiver=iterable_ref,
+            name="has_next",
+            name_token=has_next_token,
+            arguments=(),
+            span=span,
+        )
+        next_token = self._synthetic_token("next", span)
+        next_value = MethodCallExpression(
+            receiver=iterable_ref,
+            name="next",
+            name_token=next_token,
+            arguments=(),
+            span=span,
+        )
+        item_token = self._synthetic_token(item_type, span)
+        item_declaration = VariableDeclaration(
+            name=statement.name,
+            name_token=statement.name_token,
+            type_annotation=TypeAnnotation(
+                name=item_type,
+                token=item_token,
+                span=span,
+            ),
+            initializer=next_value,
+            span=statement.body.span,
+        )
+        loop_body = BlockStatement(
+            statements=(item_declaration, *statement.body.statements),
+            span=statement.body.span,
+        )
+        loop = WhileStatement(
+            condition=has_next,
+            body=loop_body,
+            span=span,
+        )
+        lowered = BlockStatement(
+            statements=(iterable_declaration, loop),
+            span=span,
+        )
+        return self._rewrite_statement(lowered, dict(env), substitutions)
+
     def _rewrite_statement(self, stmt: Statement, env: dict[str, str],
                            substitutions: dict[str, str]) -> Statement:
+        if isinstance(stmt, ForInStatement):
+            return self._lower_for_in_statement(stmt, env, substitutions)
         if isinstance(stmt, VariableDeclaration):
             init = self._rewrite_expression(stmt.initializer, env, substitutions)
             annotation = self._specialize_annotation(stmt.type_annotation, substitutions)

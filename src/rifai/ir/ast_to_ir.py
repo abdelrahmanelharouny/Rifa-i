@@ -317,6 +317,7 @@ class ASTToIR:
 
     def _reset_function(self, name: str, roots, parameters, semantic: SemanticResult) -> None:
         self._active_capture_types = ()
+        self._active_parameters = tuple(parameters)
         self._function_name = name
         self._blocks = {}
         self._block_order = []
@@ -485,6 +486,10 @@ class ASTToIR:
             id(symbol): symbol
             for bindings in self._semantic.pattern_bindings.values()
             for symbol in bindings
+        })
+        symbols_by_id.update({
+            id(symbol): symbol
+            for symbol in getattr(self, "_active_parameters", ())
         })
         local_symbols = tuple(
             IRLocal(

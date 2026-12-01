@@ -67,7 +67,7 @@ _TYPE_TOKENS: Final[frozenset[TokenType]] = frozenset(
     }
 )
 
-MAX_PARSE_NESTING = 128
+MAX_PARSE_NESTING = 48
 
 
 def _bounded_nesting(method):

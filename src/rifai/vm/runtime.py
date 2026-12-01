@@ -246,6 +246,13 @@ class VMRuntimeError(RuntimeError):
         super().__init__(message)
         self.stack_frames = tuple(stack_frames)
         self.runtime_profile = runtime_profile
+        self.diagnostic = Diagnostic(
+            phase=DiagnosticPhase.VM,
+            message=message,
+            line=line,
+            column=column,
+        )
+
     def format_stack_trace(self) -> str:
         """Render captured source-aware VM frames, or return an empty string."""
         if not self.stack_frames:
@@ -254,14 +261,6 @@ class VMRuntimeError(RuntimeError):
             ["Runtime stack trace (most recent call last):"]
             + [frame.format() for frame in self.stack_frames]
         )
-
-        self.diagnostic = Diagnostic(
-            phase=DiagnosticPhase.VM,
-            message=message,
-            line=line,
-            column=column,
-        )
-
 
 class BytecodeValidationError(RuntimeError):
     """Raised when the VM is asked to execute invalid bytecode."""

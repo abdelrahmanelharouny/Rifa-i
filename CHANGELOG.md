@@ -4,7 +4,7 @@
 
 - Bounded recursive-descent parser nesting and report hostile nesting as structured parser diagnostics instead of exposing host recursion failures.
 - Bounded bytecode type-name validation and recursive checks of host-provided nested runtime values.
-- Converted deeply nested LSP JSON payloads into JSON-RPC parse errors, keeping the language server alive for subsequent messages.
+- Added a shared 128-container JSON nesting limit to LSP and DAP before decoding, with protocol-level errors for hostile payloads.
 - Added deterministic malformed-source fuzzing, bytecode mutation tests, and security regression coverage on Windows CI.
 - Preserved the language feature freeze, bytecode v8, Native C11 ABI, package protocol, and dependency-free runtime.
 

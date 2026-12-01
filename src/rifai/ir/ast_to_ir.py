@@ -38,6 +38,7 @@ from rifai.frontend.ast_nodes import (
     SourceSpan,
     Statement,
     UnaryExpression,
+    TryExpression,
     VariableDeclaration,
     VariableExpression,
     WhileStatement,
@@ -147,6 +148,8 @@ def _walk(root: ASTNode):
         yield from _walk(root.expression)
     elif isinstance(root, UnaryExpression):
         yield from _walk(root.operand)
+    elif isinstance(root, TryExpression):
+        yield from _walk(root.expression)
     elif isinstance(root, BinaryExpression):
         yield from _walk(root.left)
         yield from _walk(root.right)
@@ -216,6 +219,8 @@ def _walk_all(root: ASTNode):
         yield from _walk_all(root.expression)
     elif isinstance(root, UnaryExpression):
         yield from _walk_all(root.operand)
+    elif isinstance(root, TryExpression):
+        yield from _walk_all(root.expression)
     elif isinstance(root, BinaryExpression):
         yield from _walk_all(root.left)
         yield from _walk_all(root.right)
@@ -903,6 +908,81 @@ class ASTToIR:
         self._set_current(join_id)
         return join_value
 
+    def _compile_try_expression(self, expression: TryExpression) -> int:
+        """Lower Result<T, E>? into a success edge and an early Err return."""
+        if (
+            expression.result_type_name is None
+            or expression.output_result_type_name is None
+            or expression.success_type_name is None
+            or expression.error_type_name is None
+        ):
+            raise ValueError("Try expression is missing specialized Result metadata.")
+
+        result = self._compile_value(expression.expression)
+        is_ok = self._emit(
+            Opcode.ENUM_IS,
+            (result,),
+            output_type="bool",
+            operand=f"{expression.result_type_name}|Ok",
+            span=expression.span,
+        )
+        if is_ok is None:
+            raise RuntimeError("Result propagation tag check did not produce a boolean.")
+
+        success_block = self._new_block()
+        error_block = self._new_block()
+        join_block = self._new_block((expression.success_type_name,))
+        join_value = self._blocks[join_block].parameters[0].value_id
+        self._terminate(IRBranch(
+            condition=is_ok,
+            false_target=error_block,
+            true_target=success_block,
+            false_arguments=(),
+            true_arguments=(),
+            location=self._location(expression.span),
+        ))
+
+        self._set_current(error_block)
+        error_value = self._emit(
+            Opcode.ENUM_GET,
+            (result,),
+            output_type=expression.error_type_name,
+            operand=f"{expression.result_type_name}|Err|0|{expression.error_type_name}",
+            span=expression.span,
+        )
+        if error_value is None:
+            raise RuntimeError("Result propagation could not extract the Err payload.")
+        propagated = self._emit(
+            Opcode.ENUM_NEW_PAYLOAD,
+            (error_value,),
+            output_type=expression.output_result_type_name,
+            operand=f"{expression.output_result_type_name}|Err|{expression.error_type_name}",
+            span=expression.span,
+        )
+        if propagated is None:
+            raise RuntimeError("Result propagation could not construct the enclosing Err value.")
+        self._terminate(IRReturn(propagated, self._location(expression.span)))
+        self._set_current(None)
+
+        self._set_current(success_block)
+        success_value = self._emit(
+            Opcode.ENUM_GET,
+            (result,),
+            output_type=expression.success_type_name,
+            operand=f"{expression.result_type_name}|Ok|0|{expression.success_type_name}",
+            span=expression.span,
+        )
+        if success_value is None:
+            raise RuntimeError("Result propagation could not extract the Ok payload.")
+        self._terminate(IRJump(
+            join_block,
+            (success_value,),
+            False,
+            self._location(expression.span),
+        ))
+        self._set_current(join_block)
+        return join_value
+
     def _compile_match_expression(self, expression: MatchExpression) -> int:
         if self._semantic is None:
             raise RuntimeError("ASTToIR has no active semantic result.")
@@ -1107,6 +1187,8 @@ class ASTToIR:
             )
         elif isinstance(expression, MatchExpression):
             result = self._compile_match_expression(expression)
+        elif isinstance(expression, TryExpression):
+            result = self._compile_try_expression(expression)
         elif isinstance(expression, FunctionCallExpression):
             if self._semantic is None:
                 raise RuntimeError("ASTToIR has no active semantic result.")

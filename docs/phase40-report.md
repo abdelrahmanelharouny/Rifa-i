@@ -55,13 +55,13 @@ requests without changing the Rifa'i language or bytecode format.
 
 ## Validation
 
-The behavioral implementation passed PR CI run
-[46725158198](https://github.com/abdelrahmanelharouny/Rifa-i/actions/runs/46725158198):
+The final Phase 40 implementation and version/documentation commit passed PR CI run
+[46726007164](https://github.com/abdelrahmanelharouny/Rifa-i/actions/runs/46726007164):
 
 - **588 passed** on each of CPython 3.11, 3.12, 3.13, and 3.14.
-- **41 passed** in the Windows native runtime suite.
+- **49 passed** in the Windows native runtime suite, including the Phase 40 registry and lockfile regression tests.
 - VS Code VSIX package build and archive inspection succeeded.
-- Python wheel and source distribution built and validated; an isolated wheel
-  installation verified package resources and CLI execution.
+- Python 0.41.0 wheel and source distribution built and validated; an isolated
+  wheel installation verified packaged resources, version metadata, and CLI execution.
 
 The final version/documentation commit is revalidated by the PR workflow.

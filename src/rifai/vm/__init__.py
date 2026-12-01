@@ -10,6 +10,7 @@ from rifai.vm.machine import (
 from rifai.vm.debugger import DebuggerResult, InteractiveDebugger
 from rifai.vm.runtime import (
     ArrayValue,
+    ClosureValue,
     StructValue,
     EnumValue,
     BytecodeValidationError,
@@ -21,6 +22,7 @@ from rifai.vm.runtime import (
 
 __all__ = [
     "ArrayValue",
+    "ClosureValue",
     "StructValue",
     "EnumValue",
     "BytecodeValidationError",

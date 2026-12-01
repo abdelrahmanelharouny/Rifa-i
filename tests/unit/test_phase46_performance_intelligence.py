@@ -233,7 +233,7 @@ def test_cli_analyze_profile_writes_machine_readable_advice(
     advice = json.loads(output.read_text(encoding="utf-8"))
     assert advice["analyzer"] == "rifai-performance-advisor"
     assert advice["top_source_locations"][0]["location"] == "<main>:3"
-    assert capsys.readouterr().out == ""
+    assert "Analysis written to" in capsys.readouterr().out
 
 
 def test_cli_analyze_profile_text_and_benchmark_compare(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:

@@ -9,6 +9,9 @@ import pytest
 from rifai.cli import build_parser
 from rifai.twinspec import (
     TwinSpecError,
+    ExecutionOutcome,
+    _find_failures,
+    _PASS_MARKER,
     generate_inputs,
     load_suite,
     parse_targets,
@@ -100,6 +103,41 @@ def test_vm_only_twin_spec_passes_and_writes_machine_report(tmp_path: Path) -> N
     assert report["properties"][0]["backend_results"][0]["backend"] == "vm"
     assert not (tmp_path / "failures").exists()
     assert any("24 case(s)" in line for line in messages)
+
+
+
+def test_user_program_output_is_ignored_by_property_assertion_parser(tmp_path: Path) -> None:
+    suite_path = _write_suite(
+        tmp_path / "program-output.twinspec.toml",
+        expression="add({left}, {right}) == add({right}, {left})",
+    )
+    text = suite_path.read_text(encoding="utf-8")
+    text = text.replace(
+        'fn add(left: int, right: int) -> int {',
+        'print("program prelude");\nfn add(left: int, right: int) -> int {',
+    )
+    suite_path.write_text(text, encoding="utf-8")
+
+    code = run_twinspec(
+        suite_path,
+        targets="vm",
+        seed=15,
+        minimize=False,
+        failures_dir=tmp_path / "failures",
+        output_fn=lambda _: None,
+    )
+    assert code == 0
+
+
+def test_full_backend_output_divergence_is_reported_at_property_boundary() -> None:
+    outcomes = (
+        ExecutionOutcome("vm", True, ("vm prelude", _PASS_MARKER)),
+        ExecutionOutcome("native", True, ("native prelude", _PASS_MARKER)),
+    )
+    failures = _find_failures(outcomes, 1)
+    assert len(failures) == 1
+    assert failures[0]["index"] == 0
+    assert "backend outputs differ" in failures[0]["reason"]
 
 
 def test_failed_property_is_shrunk_and_saved_as_reproducer(tmp_path: Path) -> None:

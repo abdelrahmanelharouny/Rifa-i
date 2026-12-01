@@ -75,18 +75,18 @@ fn fallback_value() -> int { return 9; }
 fn is_positive(value: int) -> bool { return value > 0; }
 
 let parsed = convert::parse_int("-42");
-let mapped = map(parsed, plus_one);
+let mapped = map<int, int>(parsed, plus_one);
 let missing = convert::parse_int("4x2");
-let recovered = or_else(missing, fallback_value);
-let filtered = filter(parsed, is_positive);
+let recovered = or_else<int>(missing, fallback_value);
+let filtered = filter<int>(parsed, is_positive);
 let invalid_bool = convert::parse_bool("yes");
-print(unwrap_or(mapped, 0));
-print(unwrap_or(recovered, 0));
-print(is_some(filtered));
-print(is_none(invalid_bool));
-print(unwrap_or(convert::parse_int(""), 77));
-print(unwrap_or(convert::parse_int("+007"), 0));
-print(unwrap_or(convert::parse_bool("false"), true));
+print(unwrap_or<int>(mapped, 0));
+print(unwrap_or<int>(recovered, 0));
+print(is_some<int>(filtered));
+print(is_none<bool>(invalid_bool));
+print(unwrap_or<int>(convert::parse_int(""), 77));
+print(unwrap_or<int>(convert::parse_int("+007"), 0));
+print(unwrap_or<bool>(convert::parse_bool("false"), true));
 print(convert::int_to_bool(0));
 print(convert::float_to_bool(0.5));
 print(convert::float_to_int(8.9));
@@ -130,6 +130,7 @@ print(strings::count_occurrences("aaaa", "aa"));
 def test_io_helpers_keep_file_access_inside_explicit_vm_root(tmp_path: Path):
     source = """
 import "@std/io" as io;
+import "@std/strings" as strings;
 let created = io::write_text_if_missing("notes.txt", "first");
 io::append_line("notes.txt", "second");
 io::append_text("notes.txt", "third");
@@ -139,6 +140,8 @@ print(io::read_text_or("missing.txt", "fallback"));
 print(io::copy_text("notes.txt", "copy.txt"));
 let lines = io::read_lines("notes.txt");
 print(len(lines));
+print(len(strings::split("first\\nsecond\\nthird", "\\n")));
+print(io::read_text_or("notes.txt", ""));
 io::write_lines("joined.txt", ["a", "b", "c"]);
 print(io::read_text_or("joined.txt", ""));
 """
@@ -190,7 +193,7 @@ def test_native_file_helpers_match_vm_and_remain_root_confined(tmp_path: Path):
     source = """
 import "@std/io" as io;
 io::write_text_if_missing("source.txt", "Rifa'i");
-io::append_line("source.txt", "standard library");
+io::append_text("source.txt", "-standard library");
 print(io::copy_text("source.txt", "copy.txt"));
 print(io::read_text_or("copy.txt", ""));
 """

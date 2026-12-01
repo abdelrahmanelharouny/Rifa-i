@@ -46,10 +46,11 @@ Rifa'i (.rif) is a custom statically typed programming language with a Python-ho
 - **Phase 39 — Standard Library Expansion (Complete):** Adds generic Option and collection combinators, numeric and Unicode-aware string helpers, safe parsing, stepped iterators, and capability-respecting file conveniences. See [the Phase 39 report](docs/phase39-report.md).
 - **Phase 40 — Package Ecosystem Maturity (Complete):** Validates complete lockfile dependency graphs, tightens SemVer prerelease rules, hardens registry transport and immutable publishing, and checks package archives against their manifests. See [the Phase 40 report](docs/phase40-report.md).
 - **Phase 41 — Advanced Language Capabilities (Complete):** Adds guarded enum pattern matching with typed, short-circuiting guard expressions and preserves compile-time exhaustiveness. See [the Phase 41 report](docs/phase41-report.md).
+- **Phase 42 — Production Audit & Feature Freeze (Complete):** Aligns the current language specification, EBNF, architecture, and release policy; records the bytecode/runtime compatibility baseline and freezes the 1.0 candidate language surface. See [the Phase 42 report](docs/phase42-report.md).
 
 ## Releases
 
-The current development version is **0.42.0**. Release tags use the form `vX.Y.Z`; see [the release process](docs/release-process.md) for building, verifying, and publishing Python distributions and the VS Code extension. The package requires Python 3.11 or newer.
+The current development version is **0.43.0**. Release tags use the form `vX.Y.Z`; see [the release process](docs/release-process.md) for building, verifying, and publishing Python distributions and the VS Code extension. The package requires Python 3.11 or newer. The 1.0 candidate language surface is feature-frozen; remaining release gates are tracked in [the Phase 42 audit](docs/phase42-report.md).
 
 ## Quick Start
 

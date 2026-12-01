@@ -25,11 +25,13 @@ pub fn or_else<T: Display>(value: Option<T>, fallback: fn() -> Option<T>) -> Opt
 pub fn unwrap_or_else<T: Display>(value: Option<T>, fallback: fn() -> T) -> T {
     return match (value) { Option.Some(item) => item, Option.None => fallback(), };
 }
+fn filter_some<T: Display>(item: T, predicate: fn(T) -> bool) -> Option<T> {
+    if (predicate(item)) { return Option<T>.Some(item); }
+    return Option<T>.None;
+}
 pub fn filter<T: Display>(value: Option<T>, predicate: fn(T) -> bool) -> Option<T> {
     return match (value) {
-        Option.Some(item) => {
-            if (predicate(item)) { Option<T>.Some(item) } else { Option<T>.None }
-        },
+        Option.Some(item) => filter_some(item, predicate),
         Option.None => Option<T>.None,
     };
 }

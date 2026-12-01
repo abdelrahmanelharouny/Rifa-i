@@ -37,7 +37,7 @@ impl Iterator for StringChars {
     type Item = string;
     fn has_next(self: StringChars) -> bool { return self.index < len(self.source); }
     fn next(self: StringChars) -> string {
-        let value: string = substring(self.source, self.index, 1);
+        let value: string = substring(self.source, self.index, self.index + 1);
         self.index = self.index + 1; return value;
     }
 }

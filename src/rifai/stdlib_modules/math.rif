@@ -22,6 +22,23 @@ pub fn gcd(left: int, right: int) -> int {
     while (right != 0) { let remainder: int = left % right; left = right; right = remainder; }
     return left;
 }
+// Exact positive integer division without converting arbitrary-precision values to float.
+fn divide_positive(dividend: int, divisor: int) -> int {
+    if (divisor <= 0) { return 0; }
+    let quotient: int = 0;
+    let remainder: int = dividend;
+    while (remainder >= divisor) {
+        let chunk: int = divisor;
+        let factor: int = 1;
+        while (chunk <= remainder - chunk) {
+            chunk = chunk + chunk;
+            factor = factor + factor;
+        }
+        remainder = remainder - chunk;
+        quotient = quotient + factor;
+    }
+    return quotient;
+}
 pub fn sqrt_value(value: float) -> float { return sqrt(value); }
 pub fn min_int(left: int, right: int) -> int { if (left < right) { return left; } return right; }
 pub fn max_int(left: int, right: int) -> int { if (left > right) { return left; } return right; }
@@ -40,15 +57,17 @@ pub fn factorial(value: int) -> int {
 pub fn is_prime(value: int) -> bool {
     if (value < 2) { return false; }
     let divisor: int = 2;
-    while (divisor <= value / divisor) {
+    while (divisor * divisor <= value) {
         if (value % divisor == 0) { return false; }
         divisor = divisor + 1;
     }
     return true;
 }
 pub fn lcm(left: int, right: int) -> int {
-    if (left == 0 or right == 0) { return 0; }
-    return abs_int((left / gcd(left, right)) * right);
+    let a: int = abs_int(left);
+    let b: int = abs_int(right);
+    if (a == 0 or b == 0) { return 0; }
+    return divide_positive(a, gcd(a, b)) * b;
 }
 pub fn abs_float(value: float) -> float { if (value < 0.0) { return -value; } return value; }
 pub fn square_float(value: float) -> float { return value * value; }

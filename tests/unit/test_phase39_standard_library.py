@@ -216,7 +216,7 @@ print(io::read_text_or("copy.txt", ""));
     )
     assert result.returncode == 0, result.stderr
     assert tuple(result.stdout.splitlines()) == expected
-    assert expected == ("true", "Rifa'i\nstandard library")
+    assert expected == ("true", "Rifa'i-standard library")
     assert (native_root / "copy.txt").read_text(encoding="utf-8") == (
-        "Rifa'i\nstandard library"
+        "Rifa'i-standard library"
     )

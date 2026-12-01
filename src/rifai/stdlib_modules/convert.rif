@@ -21,7 +21,7 @@ pub fn parse_int(value: string) -> Option<int> {
     if (index >= length) { return Option<int>.None; }
     let result: int = 0;
     while (index < length) {
-        let character: string = substring(value, index, 1); let digit: int = -1;
+        let character: string = substring(value, index, index + 1); let digit: int = -1;
         if (character == "0") { digit = 0; }
         else if (character == "1") { digit = 1; }
         else if (character == "2") { digit = 2; }

@@ -307,7 +307,7 @@ jobs:
           /tmp/rifai-wheel-venv/bin/rifai --version
           /tmp/rifai-wheel-venv/bin/rifai-twinspec --help
           /tmp/rifai-wheel-venv/bin/rifai profile --help
-/tmp/rifai-wheel-venv/bin/rifai analyze-profile --help
+          /tmp/rifai-wheel-venv/bin/rifai analyze-profile --help
 /tmp/rifai-wheel-venv/bin/rifai compare-benchmarks --help
           /tmp/rifai-wheel-venv/bin/rifai twinspec examples/twinspec/arithmetic.twinspec.toml --targets vm --seed 42 --cases 5 --no-minimize
           /tmp/rifai-wheel-venv/bin/python - <<'PY'
@@ -331,8 +331,8 @@ jobs:
           printf 'print(40 + 2);\n' > /tmp/rifai-wheel-smoke/main.rif
           /tmp/rifai-wheel-venv/bin/rifai run /tmp/rifai-wheel-smoke/main.rif > /tmp/rifai-wheel-smoke/output.txt
           /tmp/rifai-wheel-venv/bin/rifai profile /tmp/rifai-wheel-smoke/main.rif --output /tmp/rifai-wheel-smoke/profile.json --no-optimize
-/tmp/rifai-wheel-venv/bin/rifai analyze-profile /tmp/rifai-wheel-smoke/profile.json --format json --output /tmp/rifai-wheel-smoke/advice.json
-python -c "import json; p=json.load(open('/tmp/rifai-wheel-smoke/advice.json', encoding='utf-8')); assert p['analyzer'] == 'rifai-performance-advisor' and p['summary']['instructions_executed'] > 0"
+          /tmp/rifai-wheel-venv/bin/rifai analyze-profile /tmp/rifai-wheel-smoke/profile.json --format json --output /tmp/rifai-wheel-smoke/advice.json
+          python -c "import json; p=json.load(open('/tmp/rifai-wheel-smoke/advice.json', encoding='utf-8')); assert p['analyzer'] == 'rifai-performance-advisor' and p['summary']['instructions_executed'] > 0"
           python -c "import json; p=json.load(open('/tmp/rifai-wheel-smoke/profile.json', encoding='utf-8')); assert p['status'] == 'success' and p['profile']['instructions_executed'] > 0"
           python -c "from pathlib import Path; assert Path('/tmp/rifai-wheel-smoke/output.txt').read_text(encoding='utf-8').strip() == '42'"
 

@@ -75,3 +75,19 @@ The native timing includes process startup and output capture; it is intended
 for repeatable same-machine comparisons, not a universal speed claim. The
 benchmark validates exact output parity before recording timings and enforces
 no machine-dependent threshold.
+
+## Phase 46 analysis and comparisons
+
+Both benchmark runners preserve raw timing samples and report median, median absolute deviation (MAD), population standard deviation, and coefficient of variation. This makes run-to-run spread visible alongside the median; it does not turn a small sample into a formal statistical guarantee.
+
+Save a pipeline baseline and compare a later run on the same machine and workload:
+
+~~~bash
+python benchmarks/benchmark_pipeline.py --iterations 5000 --repeat 7 --warmup 3 --json baseline.json
+python benchmarks/benchmark_pipeline.py --iterations 5000 --repeat 7 --warmup 3 --baseline baseline.json --json candidate.json
+rifai compare-benchmarks baseline.json candidate.json
+~~~
+
+The comparator checks the Python version and implementation, platform, processor identifier, and iteration count. A mismatch disables the percentage comparison instead of presenting cross-machine timing as a speedup. When both runs have at least three samples and MAD is available, changes are also compared with a descriptive variability band. This is a guard against over-reading noisy medians, not a confidence interval or statistical significance test. Older reports without MAD remain readable but are marked direction-only.
+
+Analyze a runtime profile using rifai analyze-profile profile.json. The advisor ranks frequently executed functions, source locations, and opcodes, then identifies scalar/control-flow, function-call, array/heap, and struct-field areas worth investigating. It reports instruction frequency rather than pretending to infer per-line wall-clock time. Use the existing workload suite to validate any candidate optimization after checking exact output parity.

@@ -307,7 +307,7 @@ def _execute_abstract_instruction(
         stack.append(_UNKNOWN)
     elif opcode is Opcode.ENUM_NEW_PAYLOAD:
         payload_text = instruction.operand.split("|", 2)[2]
-        count = len(payload_text.split(",")) if payload_text else 0
+        count = len(_split_signature_types(payload_text)) if payload_text else 0
         _pop(stack, count)
         stack.append(_UNKNOWN)
     elif opcode in (Opcode.ENUM_IS, Opcode.ENUM_GET):

@@ -31,3 +31,53 @@ pub fn error_or<T: Display, E: Display>(value: Result<T, E>, fallback: E) -> E {
         Result.Err(error) => error,
     };
 }
+
+pub fn map<T: Display, U: Display, E: Display>(
+    value: Result<T, E>,
+    transform: fn(T) -> U
+) -> Result<U, E> {
+    return match (value) {
+        Result.Ok(item) => Result<U, E>.Ok(transform(item)),
+        Result.Err(error) => Result<U, E>.Err(error),
+    };
+}
+
+pub fn map_err<T: Display, E: Display, F: Display>(
+    value: Result<T, E>,
+    transform: fn(E) -> F
+) -> Result<T, F> {
+    return match (value) {
+        Result.Ok(item) => Result<T, F>.Ok(item),
+        Result.Err(error) => Result<T, F>.Err(transform(error)),
+    };
+}
+
+pub fn and_then<T: Display, U: Display, E: Display>(
+    value: Result<T, E>,
+    transform: fn(T) -> Result<U, E>
+) -> Result<U, E> {
+    return match (value) {
+        Result.Ok(item) => transform(item),
+        Result.Err(error) => Result<U, E>.Err(error),
+    };
+}
+
+pub fn or_else<T: Display, E: Display, F: Display>(
+    value: Result<T, E>,
+    recover: fn(E) -> Result<T, F>
+) -> Result<T, F> {
+    return match (value) {
+        Result.Ok(item) => Result<T, F>.Ok(item),
+        Result.Err(error) => recover(error),
+    };
+}
+
+pub fn unwrap_or_else<T: Display, E: Display>(
+    value: Result<T, E>,
+    fallback: fn(E) -> T
+) -> T {
+    return match (value) {
+        Result.Ok(item) => item,
+        Result.Err(error) => fallback(error),
+    };
+}

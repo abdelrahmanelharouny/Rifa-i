@@ -385,9 +385,9 @@ def _run_targets(
                 outcomes.append(ExecutionOutcome("vm", False, error=str(exc)))
             continue
 
-        try:
-            with tempfile.TemporaryDirectory(prefix="rifai-twinspec-") as folder:
-                executable = Path(folder) / ("program.exe" if sys.platform == "win32" else "program")
+        with tempfile.TemporaryDirectory(prefix="rifai-twinspec-") as folder:
+            executable = Path(folder) / ("program.exe" if sys.platform == "win32" else "program")
+            try:
                 build = NativeCompiler(
                     compile_timeout=compile_timeout,
                     allow_file_io=False,
@@ -398,6 +398,13 @@ def _run_targets(
                     compiler=compiler,
                     optimization=2,
                 )
+            except (NativeBackendError, OSError, ValueError) as exc:
+                outcomes.append(
+                    ExecutionOutcome("native", False, error=f"native compilation failed: {exc}")
+                )
+                continue
+
+            try:
                 completed = subprocess.run(
                     [str(build.executable_path)],
                     check=False,
@@ -407,19 +414,26 @@ def _run_targets(
                     errors="replace",
                     timeout=run_timeout,
                 )
-                output = tuple(completed.stdout.replace("\r\n", "\n").replace("\r", "\n").splitlines())
-                if completed.returncode != 0:
-                    detail = completed.stderr.strip() or f"native process exited with code {completed.returncode}"
-                    outcomes.append(
-                        ExecutionOutcome("native", False, output, detail)
-                    )
-                else:
-                    outcomes.append(ExecutionOutcome("native", True, output))
-        except (NativeBackendError, OSError, ValueError, subprocess.TimeoutExpired) as exc:
-            outcomes.append(ExecutionOutcome("native", False, error=str(exc)))
+            except (OSError, subprocess.TimeoutExpired) as exc:
+                outcomes.append(
+                    ExecutionOutcome("native", False, error=f"native execution failed: {exc}")
+                )
+                continue
+
+            output = tuple(
+                completed.stdout.replace("\r\n", "\n").replace("\r", "\n").splitlines()
+            )
+            if completed.returncode != 0:
+                detail = completed.stderr.strip() or (
+                    f"native process exited with code {completed.returncode}"
+                )
+                outcomes.append(
+                    ExecutionOutcome("native", False, output, f"native runtime failed: {detail}")
+                )
+            else:
+                outcomes.append(ExecutionOutcome("native", True, output))
 
     return tuple(outcomes)
-
 
 def _find_failures(
     outcomes: tuple[ExecutionOutcome, ...] | str,
@@ -662,9 +676,48 @@ def run_twinspec(
         minimized_source = ""
         if failures:
             report["passed"] = False
+            # Runtime traps do not return the VM's partial captured output. Replay
+            # cases individually only on this exceptional path to locate the
+            # actual failing input instead of assuming that case zero failed.
+            if (
+                not isinstance(outcomes, str)
+                and any(not item.success for item in outcomes)
+                and not any(
+                    not item.success and item.error.startswith("native compilation failed:")
+                    for item in outcomes
+                )
+            ):
+                for isolated_index, isolated_values in enumerate(generated):
+                    isolated_source = render_program(property_spec, [isolated_values])
+                    isolated_outcomes = _run_targets(
+                        isolated_source,
+                        property_spec.source_name,
+                        selected_targets,
+                        compiler=compiler,
+                        compile_timeout=compile_timeout,
+                        run_timeout=float(run_timeout),
+                        max_steps=max_steps,
+                    )
+                    isolated_failures = _find_failures(isolated_outcomes, 1)
+                    if isolated_failures:
+                        failures = ({
+                            "index": isolated_index,
+                            "reason": isolated_failures[0]["reason"],
+                            "isolated": True,
+                        },)
+                        break
+
             first_index = min(failures[0]["index"], len(generated) - 1)
             initial_inputs = generated[first_index]
-            if minimize and not isinstance(outcomes, str):
+            can_minimize = (
+                minimize
+                and not isinstance(outcomes, str)
+                and not any(
+                    not item.success and item.error.startswith("native compilation failed:")
+                    for item in outcomes
+                )
+            )
+            if can_minimize:
                 minimized_inputs = minimize_failure(
                     property_spec,
                     initial_inputs,
@@ -677,15 +730,19 @@ def run_twinspec(
                 )
             else:
                 minimized_inputs = dict(initial_inputs)
-            json_path, source_path = _write_failure_artifacts(
-                Path(failures_dir),
-                suite,
-                property_spec,
-                seed,
-                failures,
-                initial_inputs,
-                minimized_inputs,
-            )
+            try:
+                json_path, source_path = _write_failure_artifacts(
+                    Path(failures_dir),
+                    suite,
+                    property_spec,
+                    seed,
+                    failures,
+                    initial_inputs,
+                    minimized_inputs,
+                )
+            except OSError as exc:
+                output_fn(f"TwinSpec could not write failure artifacts: {exc}")
+                return 2
             failure_artifact = json_path
             minimized_source = source_path
 
@@ -727,12 +784,16 @@ def run_twinspec(
 
     if json_output is not None:
         destination = Path(json_output)
-        destination.parent.mkdir(parents=True, exist_ok=True)
-        destination.write_text(
-            json.dumps(report, ensure_ascii=False, indent=2) + "\n",
-            encoding="utf-8",
-            newline="\n",
-        )
+        try:
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            destination.write_text(
+                json.dumps(report, ensure_ascii=False, indent=2) + "\n",
+                encoding="utf-8",
+                newline="\n",
+            )
+        except OSError as exc:
+            output_fn(f"TwinSpec could not write JSON report {destination}: {exc}")
+            return 2
         output_fn(f"JSON report: {destination}")
     return 0 if report["passed"] else 1
 

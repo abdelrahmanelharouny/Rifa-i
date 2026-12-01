@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.43.0 — Phase 42
+
+- Completed a production audit of the language, bytecode, VM/native targets, package ecosystem, and distribution workflow.
+- Aligned the language specification and formal EBNF with Phase 41 guarded matching and the current bytecode v8 contract.
+- Corrected stale architecture documentation that described the original scalar-only native backend instead of the current runtime.
+- Recorded the 1.0 candidate feature-freeze policy, compatibility boundaries, and owner-controlled publication gates.
+- No language syntax, runtime semantics, bytecode opcodes, native ABI, or external runtime dependencies were added or changed.
+
 ## 0.42.0 — Phase 41
 
 - Added guarded enum pattern matching with typed boolean guards evaluated after payload bindings.

@@ -8,42 +8,26 @@ Rifa'i is a statically typed programming language with a Python-hosted compiler,
   .rif source
       |
       v
-  Lexer ---------------------------- Phase 1
-      | tokens + lexical diagnostics
+  Lexer -> Recursive-Descent Parser -> Generic Specializer
+      | tokens       | immutable AST       | concrete instances
       v
-  Recursive-Descent Parser ---------- Phase 2
-      | immutable AST
+  Semantic Analyzer ------------------------------- Phase 2
+      | exact symbols + static types
       v
-  Generic Specializer --------------- Phase 18
-      | inferred type arguments + concrete function instances
+  Direct AST-to-IR Lowerer ------------------------ Phase 13
+      | typed values + explicit control-flow blocks
       v
-  Semantic Analyzer ---------------- Phase 2
-      | type information + exact symbol bindings
+  IR Pass Manager --------------------------------- Phases 11/12/14
+      | verify + optimize + analyze
       v
-  Direct AST-to-IR Lowerer ---------- Phase 13
-      | typed virtual values + explicit control-flow blocks
-      v
-  IR Multi-Pass Manager ------------- Phases 11/12/14
-      | verify + optimize + canonicalize + analyze
-      v
-  IR-to-Bytecode Lowerer ------------ Phases 11/13
-      | verified stack-bytecode module
-      v
-  Bytecode Backend Optimizer -------- Phases 5/10
-      | target-specific cleanup and constant-pool compaction
-      v
-  Bytecode Verifier ---------------- Phases 3/4/5/11/13/14
+  Verified typed IR
       |
-      +---------------------> Bytecode Serializer -> .rbc -> Python VM
+      +--> IR-to-Bytecode -> Bytecode Optimizer -> Bytecode Verifier
+      |                                  |
+      |                                  v
+      |                         Serializer -> .rbc -> Python VM
       |
-      +---------------------> Native C11 Backend ---------> Native executable
-                                  Phase 24
-      | versioned .rbc module
-      v
-  Rifa'i Virtual Machine ----------- Phase 3/4/5
-      | bounded execution + output + global state
-      v
-  Program result
+      +--> Native C11 Backend -> C source -> Clang/GCC -> executable
 ```
 
 Compiler.compile() orchestrates lexing/parsing, compile-time generic monomorphization, semantic analysis, direct AST-to-IR lowering, IR verification/optimization/analysis, IR-to-bytecode lowering, optional target-specific bytecode cleanup, and final bytecode verification. It stops at the first failing phase and returns structured diagnostics. Generic specialization emits ordinary concrete function declarations before semantic binding; no generic opcode or runtime type dispatch is introduced. The normal source-compilation path no longer generates bytecode as an intermediate input to IR. BytecodeToIR remains available for lifting existing verified modules, compatibility checks, and round-trip tooling.
@@ -98,7 +82,7 @@ When debugger observation is disabled, the VM may prepare a private runtime stre
 
 Function chunks can call any function in the module, including themselves and functions declared later. This supports direct recursion, mutual recursion, and forward references. A configurable call-depth limit prevents unbounded recursion from exhausting the host stack; execution, operand-stack, string-size, and captured-output limits are also enforced.
 
-## 5. Bytecode Versions
+## 6. Bytecode Versions
 
 - Version 1: Main chunk only; retained as a readable and executable legacy format.
 - Version 2: Adds a function table with typed signatures and function chunks, plus CALL and RETURN instructions.
@@ -115,7 +99,7 @@ The compiler emits bytecode v8 by default. The serializer, verifier, and VM reta
 
 The verifier checks the main chunk and every function chunk independently, including call targets, arity, local slots, jump targets, stack underflow, stack-height merge consistency, return-stack discipline, terminal instructions, source-map coordinates, and structural complexity bounds.
 
-## 6. Optimization
+## 7. Optimization
 
 Optimization is layered. The IR pass manager performs scalar constant propagation/folding, constant-branch simplification, unreachable-block removal, copy propagation, dead-code elimination, dominance-aware global common-subexpression elimination, and natural-loop loop-invariant code motion before lowering. A separate side-effect analysis classifies memory reads/writes, observable operations, potentially trapping instructions, and operations safe to speculate. Dead-code elimination removes only unused total/pure operations; loads, calls, array allocation/access/mutation, division, remainder, and other potentially faulting operations remain observable.
 
@@ -125,13 +109,13 @@ IR values may now be used multiple times or in dominated successor blocks. The I
 
 The bytecode optimizer remains a target-specific cleanup pass: conservative instruction folding, typed constant-pool deduplication/compaction, and safe stack-neutral no-op removal. It remaps absolute jump targets and preserves source locations. Compiler(optimize=False) disables both IR and backend transformations; ir_optimize can explicitly isolate the IR pass manager.
 
-## 7. Control-Flow Analysis
+## 8. Control-Flow Analysis
 
 Phase 9 adds a read-only control-flow graph (CFG) for the main bytecode chunk and each function chunk. Leaders are the entry instruction, jump targets, and instructions immediately following conditional/unconditional branches or terminators. Each basic block is represented by its first and last instruction offsets; successors encode branch and fall-through edges. A breadth-first traversal from the entry block classifies reachable and unreachable blocks. The analysis does not rewrite bytecode, alter stack behavior, or change the serialized v4 format.
 
 `rifai inspect` exports the CFG under `stages.bytecode.control_flow`, including block ranges, successors, edge counts, and reachable/unreachable instruction totals. This gives compiler tooling and future optimization passes a stable control-flow foundation without coupling analysis to execution.
 
-## 8. Intermediate Representation and Pass Manager
+## 9. Intermediate Representation and Pass Manager
 
 Phase 11 introduced the explicit-value IR model and the compatibility BytecodeToIR lifter. The lifter verifies its input and converts operand-stack entries to typed virtual values; stack merges become target block parameters. This remains useful for inspecting, migrating, and round-tripping verified bytecode modules.
 
@@ -152,7 +136,7 @@ Global CSE and LICM may create a value that is reused across several blocks. IRT
 
 The target-specific BytecodeOptimizer remains after lowering. Compiler(optimize=False) disables both optimization layers while retaining verification and analysis; ir_optimize can isolate the IR pass manager. CompilationResult exposes ir_origin, ir_module, ir_stats, and ir_analysis; rifai inspect exports the same information under its IR stages.
 
-## 9. Diagnostics, Limits, and CLI
+## 10. Diagnostics, Limits, and CLI
 
 Diagnostics identify the phase that emitted them and preserve source line/column coordinates when available. Generated instructions carry source locations into the VM. The VM exposes configurable positive-integer limits for executed instructions, operand-stack depth, call depth, integer bit length, string length, and total captured output. The verifier also bounds local slots per code chunk and constant-string sizes. The serializer caps bytecode files at 16 MiB and writes files using a temporary file plus atomic replacement.
 
@@ -162,7 +146,7 @@ Diagnostics identify the phase that emitted them and preserve source line/column
 - run program.rbc and vm program.rbc execute an existing bytecode module.
 - disasm program.rbc validates and displays bytecode.
 
-## 12. Phase 15: Modules, Nominal Types, and Runtime Capabilities
+## 11. Phase 15: Modules, Nominal Types, and Runtime Capabilities
 
 The parser recognizes top-level relative imports, struct declarations, and unit enums. Semantic analysis performs a type-declaration pre-pass before function signature collection, allowing nominal declarations to be referenced from fields, function parameters, return types, constructors, and other imported modules. Local declarations may omit annotations when an initializer determines an exact type.
 
@@ -174,7 +158,7 @@ The intrinsic library adds checked numeric, conversion, and string operations. F
 
 Bytecode v5 added nominal struct/unit-enum instruction contracts and allowed nominal names in function and debugger metadata. Bytecode v6 adds typed enum payload construction and enum pattern-test/payload-extraction instructions. Bytecode v7 adds typed construction for nested arrays and arrays of nominal values, plus recursive type names in signatures/debug metadata. Bytecode v8 adds closure capture metadata and MAKE_CLOSURE / CALL_INDIRECT. The serializer, verifier, and VM support bytecode versions 1–8; the direct source compiler emits v8. Compatibility APIs continue to lift and lower previously verified bytecode modules without upgrading their format.
 
-## 11. Project Phases
+## 12. Project Phases
 
 The current implementation is the result of the following milestones:
 
@@ -201,28 +185,43 @@ The current implementation is the result of the following milestones:
 - **Phase 39 — Standard-library expansion:** Generic optional values and collection algorithms, numeric and Unicode-aware string helpers, stepped iterators, safe parsing, and capability-respecting file helpers.
 - **Phase 40 — Package ecosystem maturity:** Closed-graph lockfile verification, strict SemVer prerelease admission, registry metadata/archive consistency checks, immutable local publishing, and redirect-safe registry transport.
 - **Phase 41 — Advanced language capabilities:** Typed pattern guards on enum match arms, lazy guard evaluation after payload binding, and exhaustiveness analysis that counts only unguarded coverage.
+- **Phase 42 — Production audit and feature freeze:** Aligns the language/grammar/architecture contract, records supported compatibility boundaries, and freezes the 1.0 candidate surface without changing language semantics or bytecode v8.
 
-## 14. Native C11 Backend
+## 13. Native C11 Backend
 
-Phase 24 adds an explicit alternate target that consumes the same verified,
-typed `IRModule` as the bytecode backend. The native backend does not convert
-IR to bytecode and does not embed a bytecode interpreter: it emits C11
-functions, typed SSA temporaries, local/global storage, block labels, edge
-copies, direct user-function calls, and conditional/unconditional gotos.
-Clang/GCC then compiles the generated C into a standalone executable.
+The native target is an opt-in compiler backend that consumes the same
+verified typed IR as the bytecode path. It emits C11 and invokes Clang, GCC,
+or a compatible C compiler to build a standalone executable. It does not
+serialize bytecode, bundle the Python VM, or silently fall back to
+interpretation.
 
-The initial native target intentionally supports a scalar subset: signed
-64-bit integers, doubles, booleans, UTF-8 C strings, scalar locals/globals,
-functions and recursion, IR control flow, arithmetic/comparisons, printing,
-and selected scalar/string built-ins. Arrays, structs, enums, payload matching,
-file I/O, and collection built-ins remain available through the VM but are
-rejected by the native backend with an explicit diagnostic. The backend never
-silently falls back to Python execution.
+The current supported language surface includes arbitrary-precision
+integers; primitive values; first-class functions and lexical closures;
+traits, default methods, associated types, and statically resolved generic
+bounds; arrays including nested and nominal-element arrays; structs; unit and
+payload enums; enum matching including guarded arms; generalized iterators;
+typed Result propagation; Unicode-aware string operations; and capability-
+gated file operations. The implementation details and complete list are
+maintained in `docs/native-backend.md`.
 
-Because the reference VM uses Python integers, native `int` is a documented
-signed 64-bit subset and traps on overflow. Floating-point output uses C
-round-trip formatting; native string handling is byte-oriented UTF-8 for its
-supported concatenation and search operations. The native target applies a
-1024-frame call-depth limit, a 16 MiB individual string limit, and a 64 MiB
-per-process cumulative allocation limit for dynamically created strings.
-See `docs/native-backend.md` for the complete contract.
+Native memory management uses tracing mark-and-sweep collection with
+liveness-aware roots. Resource limits are configurable. File I/O is disabled
+by default and, when explicitly enabled, is confined to the configured source
+root. Native resource counters intentionally use backend-specific units:
+VM steps count logical bytecode instructions, while native steps count IR
+operations and terminators; VM operand-stack depth and native C-frame-slot
+budgets are also different measurements.
+
+The native backend is not host-behavior-identical to the Python VM. Known
+boundaries include possible final-ULP differences from platform math
+libraries, unsupported embedded NUL characters in native strings, and the
+absence of VM-specific Python debugger hooks and host-provided initial-global
+injection. Unsupported IR or capabilities fail explicitly with
+`NativeBackendUnsupported`; they never trigger an interpreter fallback.
+
+The separate native FFI surface is ABI v1. It supports primitive
+`int`, `float`, `bool`, `string`, and `void` returns; integer crossings
+to C are checked signed 64-bit conversions. Aggregate ABI values and
+stateful exports are unsupported, string ownership is explicit, and FFI
+calls are serialized because native runtime state is process-global. See
+`docs/native-backend.md` and `docs/phase29-report.md` for the full contract.

@@ -18,6 +18,7 @@ from typing import Any, BinaryIO
 from rifai.bytecode.serializer import BytecodeFormatError, BytecodeSerializer
 from rifai.bytecode.verifier import BytecodeVerifier
 from rifai.compiler import Compiler
+from rifai.json_limits import JSONNestingError, enforce_json_nesting_limit
 from rifai.vm.machine import InstructionSnapshot, VirtualMachine
 from rifai.vm.runtime import BytecodeValidationError, VMRuntimeError, format_value
 from rifai.vm.inspection import InspectionError, resolve_inspection
@@ -165,8 +166,10 @@ class RifaIDebugAdapter:
         if len(payload) != length:
             raise DAPProtocolError("Unexpected EOF inside DAP message body.")
         try:
-            message = json.loads(payload.decode("utf-8"))
-        except (UnicodeDecodeError, json.JSONDecodeError, RecursionError) as exc:
+            decoded = payload.decode("utf-8")
+            enforce_json_nesting_limit(decoded)
+            message = json.loads(decoded)
+        except (UnicodeDecodeError, json.JSONDecodeError, JSONNestingError, RecursionError) as exc:
             raise DAPProtocolError(f"Invalid DAP JSON payload: {exc}") from exc
         if not isinstance(message, dict) or message.get("type") != "request":
             raise DAPProtocolError("Expected a DAP request object.")

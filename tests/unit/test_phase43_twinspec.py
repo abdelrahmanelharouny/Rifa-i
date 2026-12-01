@@ -187,6 +187,45 @@ alphabet = 'ab"\\\\'
     assert expression == r'identity("a\"b\\c") == "a\"b\\c"'
 
 
+
+def test_float_generator_preserves_narrow_ranges_and_decimal_precision(tmp_path: Path) -> None:
+    suite_path = tmp_path / "floats.twinspec.toml"
+    suite_path.write_text(
+        """[twinspec]
+version = 1
+
+[[properties]]
+name = "narrow float identity"
+program = \"\"\"
+fn identity(value: float) -> float {
+    return value;
+}
+\"\"\"
+expression = "identity({value}) == {value}"
+cases = 64
+
+[[properties.generator]]
+name = "value"
+kind = "float"
+min = 0.000000009
+max = 0.00000001
+""",
+        encoding="utf-8",
+    )
+    suite = load_suite(suite_path)
+    generated = generate_inputs(suite.properties[0], seed=20261201)
+    assert all(0.000000009 <= item["value"] <= 0.00000001 for item in generated)
+
+    code = run_twinspec(
+        suite_path,
+        targets="vm",
+        seed=20261201,
+        minimize=False,
+        failures_dir=tmp_path / "failures",
+        output_fn=lambda _: None,
+    )
+    assert code == 0
+
 def test_cli_parser_exposes_twinspec_options() -> None:
     args = build_parser().parse_args([
         "twinspec",

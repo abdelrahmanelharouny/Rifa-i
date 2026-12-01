@@ -7,13 +7,40 @@ package and the VS Code extension.
 
 - The Python distribution version is defined by `project.version` in
   `pyproject.toml` and mirrored by `rifai.__version__`.
-- Git tags use the exact prefix form `vX.Y.Z`, for example `v0.42.0`.
-- Bytecode compatibility is versioned separately. Phase 37 ships bytecode
-  v8; do not change its format version merely because the Python package
-  version changes.
+- Git tags use the exact prefix form `vX.Y.Z`, for example `v0.43.0`.
+- The Python package version and bytecode format version are independent.
+  The 1.0 candidate compiler emits bytecode v8; the serializer, verifier, and
+  VM retain support for v1–v8. A package release must not bump the bytecode
+  format unless the serialized contract actually changes.
 - The VS Code extension has its own version in
   `editors/vscode/package.json`. Bump it only when the extension itself
   changes; it does not have to match the Python distribution version.
+
+## 1.0 candidate feature freeze
+
+Phase 42 establishes the compatibility candidate for the first stable
+release. Until the 1.0.0 release decision, treat the following public
+contracts as frozen:
+
+- Source syntax, static typing rules, evaluation order, and runtime semantics.
+- The public `@std` module/function surface and documented behavior.
+- Bytecode v8 emission and the v1–v8 reader/verifier/VM compatibility range.
+- Native C11 behavior and documented resource/diagnostic boundaries.
+- Native FFI ABI v1, including its primitive-only types and ownership rules.
+- Package manifest/lockfile formats, SemVer resolution behavior, and registry
+  protocol v1.
+
+Only release-blocking fixes, security fixes, correctness fixes, diagnostics,
+documentation, tooling, and semantics-preserving performance work are in
+scope during the freeze. Such changes must preserve the existing contract
+and add regression coverage. A source-language or ABI change requires an
+explicit compatibility review, migration plan, and owner approval; otherwise
+it is deferred until after 1.0.0. New language experiments must remain
+opt-in and must not silently change the stable candidate grammar or runtime.
+
+The freeze is a project policy, not a claim that Rifa'i is already stable.
+The package remains classified as Alpha until the final release gates are
+met and the owner publishes 1.0.0.
 
 ## Verify a candidate release
 
@@ -46,7 +73,7 @@ isolated environment, checks these resources, and executes a small program.
 1. Merge the release-ready changes to `main` and verify the complete CI run.
 2. Confirm `pyproject.toml` and `src/rifai/__init__.py` contain the same
    version and that `CHANGELOG.md` describes the candidate.
-3. Create a Git tag matching that version (for example, `v0.42.0`) and publish
+3. Create a Git tag matching that version (for example, `v0.43.0`) and publish
    a GitHub Release for that tag.
 4. The `Release` workflow builds a wheel, source distribution, and VS Code
    VSIX, validates the Python distributions, and uploads them as workflow
@@ -84,6 +111,21 @@ Marketplace publishing is intentionally manual: it requires a Marketplace
 publisher account and a secret Personal Access Token. Use the publisher's
 approved credential workflow; never commit the token to the repository or
 place it in package metadata.
+
+## Publication prerequisites and owner decisions
+
+The repository workflow can build and validate artifacts without publishing
+them. A public 1.0.0 distribution remains blocked until the owner explicitly
+selects and records the Python package's license and ownership terms. The
+VS Code extension's existing MIT metadata is separate and does not
+automatically license the Python distribution.
+
+Before PyPI publication, independently verify that the `rifai` project name
+is available or controlled by the intended owner, configure the GitHub
+Trusted Publisher for this exact repository/workflow/environment, and only
+then enable `PYPI_PUBLISH_ENABLED=true`. Do not store a PyPI token in the
+repository. Marketplace publication remains a separate manual action and
+requires an authorized publisher account and secret token.
 
 ## Release review checklist
 

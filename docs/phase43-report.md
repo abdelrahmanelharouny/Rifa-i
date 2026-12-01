@@ -19,10 +19,13 @@ feature freeze remains intact.
 - Added source-level assertion generation. Each property batch is compiled
   once into verified typed IR and bytecode, then executed on the selected
   VM and/or Native targets.
-- Added comparison of boolean results, output count, runtime success, and
-  cross-target output equality.
+- Added tagged property-result markers so a program may print its own output
+  without confusing it with generated assertion results.
+- Added comparison of property truth values, marker counts, runtime success,
+  and full captured output across the selected backends.
 - Added bounded, deterministic failure shrinking for integer, float,
-  boolean, and string inputs.
+  boolean, and string inputs, with round-trip-safe decimal rendering for
+  narrow float ranges.
 - Added JSON failure records and minimized .rif reproducer files.
 - Added a JSON suite report, deterministic seed reporting, VM-only execution,
   target selection, case overrides, timeout/step budgets, and CLI entrypoints:
@@ -46,15 +49,23 @@ feature freeze remains intact.
 
 ## Validation
 
-Validation is performed by the Phase 43 pull-request workflow:
+Validated by GitHub Actions run
+[46747704910](https://github.com/abdelrahmanelharouny/Rifa-i/actions/runs/46747704910)
+on the Phase 43 pull request:
 
-- Complete Python suite on CPython 3.11, 3.12, 3.13, and 3.14.
-- Windows native-runtime job, including TwinSpec's VM/native parity test.
-- Python wheel/sdist build, Twine validation, and isolated-wheel installation.
-- VS Code VSIX package smoke test.
+- **613 passed** on each of CPython 3.11, 3.12, 3.13, and 3.14.
+- **70 passed** in the Windows native-runtime suite, including TwinSpec's
+  generated VM/native differential property test.
+- VS Code VSIX packaging and archive inspection passed.
+- Python **0.44.0** wheel and source distribution built successfully;
+  `twine check` passed.
+- The wheel installed outside the repository. The installed
+  `rifai-twinspec --help` command succeeded, and the installed
+  `rifai twinspec` command ran the sample arithmetic suite: **3 properties
+  passed, 15 generated cases, seed 42**.
+- The ordinary installed-wheel Rifa'i CLI smoke program printed `42`.
 
-Final pass counts and the workflow run identifier are recorded after CI
-finishes. The phase is not considered complete until all required jobs pass.
+All required jobs in the workflow completed successfully.
 
 ## Known limits
 
@@ -78,4 +89,4 @@ finishes. The phase is not considered complete until all required jobs pass.
 - [x] Bounded failure shrinking and persisted reproducers.
 - [x] CLI, standalone command, documentation, and example suite.
 - [x] Phase 42 language feature freeze preserved.
-- [ ] Phase 43 CI passes on the committed branch.
+- [x] Phase 43 CI passes on the committed branch (run 46747704910).

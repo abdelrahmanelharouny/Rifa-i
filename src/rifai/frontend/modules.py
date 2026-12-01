@@ -22,7 +22,6 @@ from rifai.frontend.ast_nodes import (
     StructDeclaration,
     TraitDeclaration,
     TraitImplementation,
-    FunctionCallExpression,
     TypeAnnotation,
     TypeApplicationExpression,
     VariableDeclaration,

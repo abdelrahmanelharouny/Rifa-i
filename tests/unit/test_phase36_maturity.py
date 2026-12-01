@@ -114,7 +114,15 @@ print(answer + total);
         },
     )
     assert any(item.get("filterText") == "double" for item in completion["items"])
-    assert any(item.get("filterText") == "range" for item in completion["items"])
+
+    range_completion = server.handle_request(
+        "textDocument/completion",
+        {
+            "textDocument": {"uri": uri},
+            "position": _position_at(source, source.index("range(1, 4)") + 2),
+        },
+    )
+    assert any(item.get("filterText") == "range" for item in range_completion["items"])
 
 
 def test_lsp_reports_type_errors_in_importing_document_coordinates(tmp_path: Path):

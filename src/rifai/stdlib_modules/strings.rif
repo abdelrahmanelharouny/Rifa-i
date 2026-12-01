@@ -1,45 +1,102 @@
-// String helpers built from the UTF-8/code-point aware intrinsics.
-pub fn is_empty(value: string) -> bool {
-    return len(value) == 0;
-}
-
+// String helpers built from UTF-8/code-point-aware intrinsics.
+pub fn is_empty(value: string) -> bool { return len(value) == 0; }
 pub fn repeat(value: string, count: int) -> string {
-    let result: string = "";
-    let index: int = 0;
-    while (index < count) {
-        result = result + value;
-        index = index + 1;
-    }
+    let result: string = ""; let index: int = 0;
+    while (index < count) { result = result + value; index = index + 1; }
     return result;
 }
-
 pub fn join(parts: string[], separator: string) -> string {
-    let result: string = "";
-    let index: int = 0;
+    let result: string = ""; let index: int = 0;
     while (index < len(parts)) {
-        if (index > 0) {
-            result = result + separator;
-        }
-        result = result + parts[index];
-        index = index + 1;
+        if (index > 0) { result = result + separator; }
+        result = result + parts[index]; index = index + 1;
     }
     return result;
 }
-
 pub fn replace_all(value: string, target: string, replacement: string) -> string {
-    if (len(target) == 0) {
-        return value;
-    }
-    let result: string = "";
-    let index: int = 0;
+    if (len(target) == 0) { return value; }
+    let result: string = ""; let index: int = 0;
     while (index < len(value)) {
         if (index + len(target) <= len(value) and substring(value, index, len(target)) == target) {
-            result = result + replacement;
-            index = index + len(target);
-        } else {
-            result = result + substring(value, index, 1);
-            index = index + 1;
-        }
+            result = result + replacement; index = index + len(target);
+        } else { result = result + substring(value, index, 1); index = index + 1; }
     }
+    return result;
+}
+pub fn index_of(value: string, target: string) -> int {
+    if (len(target) == 0) { return 0; }
+    let index: int = 0;
+    while (index + len(target) <= len(value)) {
+        if (substring(value, index, len(target)) == target) { return index; }
+        index = index + 1;
+    }
+    return -1;
+}
+pub fn last_index_of(value: string, target: string) -> int {
+    if (len(target) == 0) { return len(value); }
+    let index: int = len(value) - len(target);
+    while (index >= 0) {
+        if (substring(value, index, len(target)) == target) { return index; }
+        index = index - 1;
+    }
+    return -1;
+}
+pub fn contains_text(value: string, target: string) -> bool { return index_of(value, target) >= 0; }
+pub fn has_prefix(value: string, prefix: string) -> bool {
+    if (len(prefix) > len(value)) { return false; }
+    return substring(value, 0, len(prefix)) == prefix;
+}
+pub fn has_suffix(value: string, suffix: string) -> bool {
+    if (len(suffix) > len(value)) { return false; }
+    return substring(value, len(value) - len(suffix), len(suffix)) == suffix;
+}
+// Counts non-overlapping occurrences; an empty target has count zero.
+pub fn count_occurrences(value: string, target: string) -> int {
+    if (len(target) == 0) { return 0; }
+    let count: int = 0; let index: int = 0;
+    while (index + len(target) <= len(value)) {
+        if (substring(value, index, len(target)) == target) {
+            count = count + 1; index = index + len(target);
+        } else { index = index + 1; }
+    }
+    return count;
+}
+// An empty separator splits into Unicode code points. Empty input yields [].
+pub fn split(value: string, separator: string) -> string[] {
+    let parts: string[] = [];
+    if (len(value) == 0) { return parts; }
+    if (len(separator) == 0) {
+        let character_index: int = 0;
+        while (character_index < len(value)) {
+            push(parts, substring(value, character_index, 1)); character_index = character_index + 1;
+        }
+        return parts;
+    }
+    let segment_start: int = 0; let index: int = 0;
+    while (index + len(separator) <= len(value)) {
+        if (substring(value, index, len(separator)) == separator) {
+            push(parts, substring(value, segment_start, index - segment_start));
+            index = index + len(separator); segment_start = index;
+        } else { index = index + 1; }
+    }
+    push(parts, substring(value, segment_start, len(value) - segment_start));
+    return parts;
+}
+pub fn reverse(value: string) -> string {
+    let result: string = ""; let index: int = 0;
+    while (index < len(value)) { result = substring(value, index, 1) + result; index = index + 1; }
+    return result;
+}
+// Padding repeats the first Unicode code point of padding; empty padding is a no-op.
+pub fn pad_left(value: string, width: int, padding: string) -> string {
+    if (width <= len(value) or len(padding) == 0) { return value; }
+    let result: string = value; let character: string = substring(padding, 0, 1);
+    while (len(result) < width) { result = character + result; }
+    return result;
+}
+pub fn pad_right(value: string, width: int, padding: string) -> string {
+    if (width <= len(value) or len(padding) == 0) { return value; }
+    let result: string = value; let character: string = substring(padding, 0, 1);
+    while (len(result) < width) { result = result + character; }
     return result;
 }

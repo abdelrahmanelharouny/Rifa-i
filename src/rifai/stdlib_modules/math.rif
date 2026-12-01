@@ -1,60 +1,73 @@
 // Numeric helpers built from Rifa'i intrinsics.
-pub fn square_int(value: int) -> int {
-    return value * value;
-}
-
-pub fn cube_int(value: int) -> int {
-    return value * value * value;
-}
-
-pub fn abs_int(value: int) -> int {
-    if (value < 0) {
-        return -value;
-    }
-    return value;
-}
-
+pub fn square_int(value: int) -> int { return value * value; }
+pub fn cube_int(value: int) -> int { return value * value * value; }
+pub fn abs_int(value: int) -> int { if (value < 0) { return -value; } return value; }
 pub fn clamp_int(value: int, minimum: int, maximum: int) -> int {
-    if (minimum > maximum) {
-        return value;
-    }
-    if (value < minimum) {
-        return minimum;
-    }
-    if (value > maximum) {
-        return maximum;
-    }
+    if (minimum > maximum) { return value; }
+    if (value < minimum) { return minimum; }
+    if (value > maximum) { return maximum; }
     return value;
 }
-
 pub fn sum_int(values: int[]) -> int {
-    let total: int = 0;
-    let index: int = 0;
-    while (index < len(values)) {
-        total = total + values[index];
-        index = index + 1;
-    }
+    let total: int = 0; let index: int = 0;
+    while (index < len(values)) { total = total + values[index]; index = index + 1; }
     return total;
 }
-
 pub fn mean_int(values: int[]) -> float {
-    if (len(values) == 0) {
-        return 0.0;
-    }
+    if (len(values) == 0) { return 0.0; }
     return to_float(sum_int(values)) / to_float(len(values));
 }
-
 pub fn gcd(left: int, right: int) -> int {
-    left = abs_int(left);
-    right = abs_int(right);
-    while (right != 0) {
-        let remainder: int = left % right;
-        left = right;
-        right = remainder;
-    }
+    left = abs_int(left); right = abs_int(right);
+    while (right != 0) { let remainder: int = left % right; left = right; right = remainder; }
     return left;
 }
-
-pub fn sqrt_value(value: float) -> float {
-    return sqrt(value);
+pub fn sqrt_value(value: float) -> float { return sqrt(value); }
+pub fn min_int(left: int, right: int) -> int { if (left < right) { return left; } return right; }
+pub fn max_int(left: int, right: int) -> int { if (left > right) { return left; } return right; }
+pub fn sign_int(value: int) -> int {
+    if (value < 0) { return -1; } if (value > 0) { return 1; } return 0;
+}
+pub fn is_even(value: int) -> bool { return value % 2 == 0; }
+pub fn is_odd(value: int) -> bool { return value % 2 != 0; }
+// Negative inputs have no factorial; this helper returns zero for them.
+pub fn factorial(value: int) -> int {
+    if (value < 0) { return 0; }
+    let result: int = 1; let current: int = 2;
+    while (current <= value) { result = result * current; current = current + 1; }
+    return result;
+}
+pub fn is_prime(value: int) -> bool {
+    if (value < 2) { return false; }
+    let divisor: int = 2;
+    while (divisor <= value / divisor) {
+        if (value % divisor == 0) { return false; }
+        divisor = divisor + 1;
+    }
+    return true;
+}
+pub fn lcm(left: int, right: int) -> int {
+    if (left == 0 or right == 0) { return 0; }
+    return abs_int((left / gcd(left, right)) * right);
+}
+pub fn abs_float(value: float) -> float { if (value < 0.0) { return -value; } return value; }
+pub fn square_float(value: float) -> float { return value * value; }
+pub fn cube_float(value: float) -> float { return value * value * value; }
+pub fn clamp_float(value: float, minimum: float, maximum: float) -> float {
+    if (minimum > maximum) { return value; }
+    if (value < minimum) { return minimum; }
+    if (value > maximum) { return maximum; }
+    return value;
+}
+pub fn sum_float(values: float[]) -> float {
+    let total: float = 0.0; let index: int = 0;
+    while (index < len(values)) { total = total + values[index]; index = index + 1; }
+    return total;
+}
+pub fn mean_float(values: float[]) -> float {
+    if (len(values) == 0) { return 0.0; }
+    return sum_float(values) / to_float(len(values));
+}
+pub fn lerp_float(start: float, end: float, amount: float) -> float {
+    return start + (end - start) * amount;
 }

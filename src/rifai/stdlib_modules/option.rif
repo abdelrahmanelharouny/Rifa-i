@@ -1,0 +1,35 @@
+// Optional values for computations where absence is not an error.
+pub enum Option<T> { Some(T), None }
+
+pub fn is_some<T: Display>(value: Option<T>) -> bool {
+    return match (value) { Option.Some(_) => true, Option.None => false, };
+}
+pub fn is_none<T: Display>(value: Option<T>) -> bool {
+    return match (value) { Option.Some(_) => false, Option.None => true, };
+}
+pub fn unwrap_or<T: Display>(value: Option<T>, fallback: T) -> T {
+    return match (value) { Option.Some(item) => item, Option.None => fallback, };
+}
+pub fn map<T: Display, U: Display>(value: Option<T>, transform: fn(T) -> U) -> Option<U> {
+    return match (value) {
+        Option.Some(item) => Option<U>.Some(transform(item)),
+        Option.None => Option<U>.None,
+    };
+}
+pub fn and_then<T: Display, U: Display>(value: Option<T>, transform: fn(T) -> Option<U>) -> Option<U> {
+    return match (value) { Option.Some(item) => transform(item), Option.None => Option<U>.None, };
+}
+pub fn or_else<T: Display>(value: Option<T>, fallback: fn() -> Option<T>) -> Option<T> {
+    return match (value) { Option.Some(item) => Option<T>.Some(item), Option.None => fallback(), };
+}
+pub fn unwrap_or_else<T: Display>(value: Option<T>, fallback: fn() -> T) -> T {
+    return match (value) { Option.Some(item) => item, Option.None => fallback(), };
+}
+pub fn filter<T: Display>(value: Option<T>, predicate: fn(T) -> bool) -> Option<T> {
+    return match (value) {
+        Option.Some(item) => {
+            if (predicate(item)) { Option<T>.Some(item) } else { Option<T>.None }
+        },
+        Option.None => Option<T>.None,
+    };
+}

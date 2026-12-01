@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.40.0 — Phase 39
+
+- Expanded the source-based standard library with generic Option, core, and collection combinators.
+- Added numeric algorithms, Unicode-aware string search/split/reverse/padding, safe integer/boolean parsing, stepped iteration, and file convenience helpers.
+- Added VM/native execution coverage and packaged-resource checks while retaining bytecode v8 and the native ABI.
+
+
 ## 0.39.0 — Phase 38
 
 - Added source line/column reporting to native C11 runtime failures using the shared IR source map.

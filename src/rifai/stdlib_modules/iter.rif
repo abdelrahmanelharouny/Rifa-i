@@ -4,51 +4,41 @@ trait Iterator {
     fn has_next(self: Self) -> bool;
     fn next(self: Self) -> Self::Item;
 }
-
 // A half-open ascending integer range: start <= value < end.
-pub struct Range {
-    current: int,
-    end: int,
-}
-
+pub struct Range { current: int, end: int }
 impl Iterator for Range {
     type Item = int;
-
-    fn has_next(self: Range) -> bool {
-        return self.current < self.end;
-    }
-
+    fn has_next(self: Range) -> bool { return self.current < self.end; }
     fn next(self: Range) -> int {
-        let value: int = self.current;
-        self.current = self.current + 1;
-        return value;
+        let value: int = self.current; self.current = self.current + 1; return value;
     }
 }
+pub fn range(start: int, end: int) -> Range { return Range(start, end); }
 
-pub fn range(start: int, end: int) -> Range {
-    return Range(start, end);
+// Half-open range supporting positive and negative steps; step zero is empty.
+pub struct StepRange { current: int, end: int, step: int }
+impl Iterator for StepRange {
+    type Item = int;
+    fn has_next(self: StepRange) -> bool {
+        if (self.step > 0) { return self.current < self.end; }
+        if (self.step < 0) { return self.current > self.end; }
+        return false;
+    }
+    fn next(self: StepRange) -> int {
+        let value: int = self.current; self.current = self.current + self.step; return value;
+    }
 }
-
+pub fn range_step(start: int, end: int, step: int) -> StepRange {
+    return StepRange(start, end, step);
+}
 // Iterates Unicode code points, not UTF-8 bytes.
-pub struct StringChars {
-    source: string,
-    index: int,
-}
-
+pub struct StringChars { source: string, index: int }
 impl Iterator for StringChars {
     type Item = string;
-
-    fn has_next(self: StringChars) -> bool {
-        return self.index < len(self.source);
-    }
-
+    fn has_next(self: StringChars) -> bool { return self.index < len(self.source); }
     fn next(self: StringChars) -> string {
-        let value: string = substring(self.source, self.index, self.index + 1);
-        self.index = self.index + 1;
-        return value;
+        let value: string = substring(self.source, self.index, 1);
+        self.index = self.index + 1; return value;
     }
 }
-
-pub fn chars(value: string) -> StringChars {
-    return StringChars(value, 0);
-}
+pub fn chars(value: string) -> StringChars { return StringChars(value, 0); }

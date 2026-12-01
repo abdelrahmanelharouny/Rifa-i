@@ -1,15 +1,46 @@
 // File helpers. Runtime file-I/O capability and sandbox rules still apply.
+import "@std/strings" as strings;
+
 pub fn read_text_or(path: string, fallback: string) -> string {
-    if (file_exists(path)) {
-        return read_text(path);
-    }
+    if (file_exists(path)) { return read_text(path); }
     return fallback;
 }
 
 pub fn write_text_if_missing(path: string, contents: string) -> bool {
-    if (file_exists(path)) {
-        return false;
-    }
+    if (file_exists(path)) { return false; }
     write_text(path, contents);
     return true;
+}
+
+pub fn append_text(path: string, contents: string) -> void {
+    let current: string = "";
+    if (file_exists(path)) { current = read_text(path); }
+    write_text(path, current + contents);
+}
+
+// Ensures appended lines remain distinct even when the existing file has no
+// final line terminator. The resulting file always ends with one newline.
+pub fn append_line(path: string, line: string) -> void {
+    let current: string = "";
+    if (file_exists(path)) { current = read_text(path); }
+    if (len(current) > 0 and substring(current, len(current) - 1, len(current)) != "\n") {
+        current = current + "\n";
+    }
+    write_text(path, current + line + "\n");
+}
+
+pub fn copy_text(source: string, destination: string) -> bool {
+    if (not file_exists(source)) { return false; }
+    write_text(destination, read_text(source));
+    return true;
+}
+
+pub fn read_lines(path: string) -> string[] {
+    let empty: string[] = [];
+    if (not file_exists(path)) { return empty; }
+    return strings::split(read_text(path), "\n");
+}
+
+pub fn write_lines(path: string, lines: string[]) -> void {
+    write_text(path, strings::join(lines, "\n"));
 }

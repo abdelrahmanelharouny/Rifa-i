@@ -42,10 +42,12 @@ Rifa'i (.rif) is a custom statically typed programming language with a Python-ho
 - **Phase 35 — Generalized Iterator Protocol (Complete):** Adds trait-based `for-in` iteration for user-defined values with associated `Item` types, compile-time method dispatch, plus `@std/iter` range and Unicode string iterators. Arrays remain source-compatible. See [the Phase 35 report](docs/phase35-report.md).
 - **Phase 36 — Language Maturity & Runtime Parity (Complete):** Aligns the Language Server with compiler import resolution, completes VS Code syntax support for modern language constructs, and adds integrated VM/native parity coverage for closures, traits, Result propagation, iterators, and Unicode. Bytecode v8 remains unchanged. See [the Phase 36 report](docs/phase36-report.md).
 - **Phase 37 — Stability, Documentation & Release Readiness (Complete):** Aligns current architecture and package documentation, verifies wheel/sdist contents, expands CPython CI coverage, and adds a tag-driven GitHub release workflow for Python distributions and the VS Code VSIX. PyPI publishing is opt-in through a configured trusted publisher. See [the Phase 37 report](docs/phase37-report.md) and [release process](docs/release-process.md).
+- **Phase 38 — Advanced Runtime Parity (Complete):** Adds source-mapped native runtime diagnostics and cross-backend failure-coordinate tests. See [the Phase 38 report](docs/phase38-report.md).
+- **Phase 39 — Standard Library Expansion (Complete):** Adds generic Option and collection combinators, numeric and Unicode-aware string helpers, safe parsing, stepped iterators, and capability-respecting file conveniences. See [the Phase 39 report](docs/phase39-report.md).
 
 ## Releases
 
-The current development version is **0.39.0**. Release tags use the form `vX.Y.Z`; see [the release process](docs/release-process.md) for building, verifying, and publishing Python distributions and the VS Code extension. The package requires Python 3.11 or newer.
+The current development version is **0.40.0**. Release tags use the form `vX.Y.Z`; see [the release process](docs/release-process.md) for building, verifying, and publishing Python distributions and the VS Code extension. The package requires Python 3.11 or newer.
 
 ## Quick Start
 
@@ -115,6 +117,9 @@ rifai run examples/phase19_generic_types.rif
 # Run the Phase 20 aliased module/package example
 rifai run examples/phase20_modules_memory.rif
 
+# Run the Phase 39 standard-library expansion example
+rifai run examples/phase39_standard_library.rif
+
 # Start the interactive shell
 rifai repl
 
@@ -168,7 +173,7 @@ Phase 31 adds `rifai pkg build` to compile a package's manifest entry into `buil
 
 Packages are immutable SemVer releases in a local or HTTPS registry. The package manager verifies archive SHA-256 before extraction and records a tree digest in the lockfile. Package code is imported using `import "@package-name" as alias;`; source modules may also import a package submodule or a standard-library module under `@std`.
 
-The standard library is organized as Rifa'i source: `@std/core`, `@std/math`, `@std/strings`, `@std/collections`, `@std/convert`, `@std/io`, and `@std/iter`. These modules pass through the ordinary parser, type checker, compiler, and runtime. See [docs/package-manager.md](docs/package-manager.md) for manifest and lockfile formats, CLI examples, registry protocol, security boundaries, and the Python API.
+The standard library is organized as Rifa'i source: `@std/core`, `@std/math`, `@std/strings`, `@std/collections`, `@std/convert`, `@std/io`, `@std/iter`, `@std/result`, and `@std/option`. These modules pass through the ordinary parser, type checker, compiler, and runtime. See [docs/package-manager.md](docs/package-manager.md) for manifest and lockfile formats, CLI examples, registry protocol, security boundaries, and the Python API.
 
 ## Phase 5: Optimization
 

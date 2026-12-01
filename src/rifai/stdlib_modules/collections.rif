@@ -1,47 +1,94 @@
-// Common operations for primitive arrays.
+// Common typed and generic operations for Rifa'i arrays.
 pub fn contains_int(values: int[], target: int) -> bool {
     let index: int = 0;
-    while (index < len(values)) {
-        if (values[index] == target) {
-            return true;
-        }
-        index = index + 1;
-    }
+    while (index < len(values)) { if (values[index] == target) { return true; } index = index + 1; }
     return false;
 }
-
 pub fn index_of_int(values: int[], target: int) -> int {
     let index: int = 0;
-    while (index < len(values)) {
-        if (values[index] == target) {
-            return index;
-        }
-        index = index + 1;
-    }
+    while (index < len(values)) { if (values[index] == target) { return index; } index = index + 1; }
     return -1;
 }
-
 pub fn sum_int(values: int[]) -> int {
-    let total: int = 0;
-    let index: int = 0;
-    while (index < len(values)) {
-        total = total + values[index];
-        index = index + 1;
-    }
+    let total: int = 0; let index: int = 0;
+    while (index < len(values)) { total = total + values[index]; index = index + 1; }
     return total;
 }
-
 pub fn max_int(values: int[]) -> int {
-    if (len(values) == 0) {
-        return 0;
-    }
-    let maximum: int = values[0];
-    let index: int = 1;
+    if (len(values) == 0) { return 0; }
+    let maximum: int = values[0]; let index: int = 1;
+    while (index < len(values)) { if (values[index] > maximum) { maximum = values[index]; } index = index + 1; }
+    return maximum;
+}
+// Generic algorithms keep element types checked at compile time.
+pub fn map<T: Display, U: Display>(values: T[], transform: fn(T) -> U) -> U[] {
+    let mapped: U[] = []; let index: int = 0;
+    while (index < len(values)) { push(mapped, transform(values[index])); index = index + 1; }
+    return mapped;
+}
+pub fn filter<T: Display>(values: T[], predicate: fn(T) -> bool) -> T[] {
+    let filtered: T[] = []; let index: int = 0;
     while (index < len(values)) {
-        if (values[index] > maximum) {
-            maximum = values[index];
-        }
+        let value: T = values[index];
+        if (predicate(value)) { push(filtered, value); }
         index = index + 1;
     }
-    return maximum;
+    return filtered;
+}
+pub fn fold<T: Display, A: Display>(values: T[], initial: A, combine: fn(A, T) -> A) -> A {
+    let accumulator: A = initial; let index: int = 0;
+    while (index < len(values)) { accumulator = combine(accumulator, values[index]); index = index + 1; }
+    return accumulator;
+}
+pub fn any<T: Display>(values: T[], predicate: fn(T) -> bool) -> bool {
+    let index: int = 0;
+    while (index < len(values)) { if (predicate(values[index])) { return true; } index = index + 1; }
+    return false;
+}
+pub fn all<T: Display>(values: T[], predicate: fn(T) -> bool) -> bool {
+    let index: int = 0;
+    while (index < len(values)) { if (not predicate(values[index])) { return false; } index = index + 1; }
+    return true;
+}
+pub fn count_where<T: Display>(values: T[], predicate: fn(T) -> bool) -> int {
+    let count: int = 0; let index: int = 0;
+    while (index < len(values)) { if (predicate(values[index])) { count = count + 1; } index = index + 1; }
+    return count;
+}
+pub fn for_each<T: Display>(values: T[], action: fn(T) -> void) -> void {
+    let index: int = 0;
+    while (index < len(values)) { action(values[index]); index = index + 1; }
+}
+pub fn reverse<T: Display>(values: T[]) -> T[] {
+    let reversed: T[] = []; let index: int = len(values) - 1;
+    while (index >= 0) { push(reversed, values[index]); index = index - 1; }
+    return reversed;
+}
+pub fn concat<T: Display>(left: T[], right: T[]) -> T[] {
+    let combined: T[] = []; let index: int = 0;
+    while (index < len(left)) { push(combined, left[index]); index = index + 1; }
+    index = 0;
+    while (index < len(right)) { push(combined, right[index]); index = index + 1; }
+    return combined;
+}
+pub fn unique_int(values: int[]) -> int[] {
+    let unique: int[] = []; let index: int = 0;
+    while (index < len(values)) {
+        if (not contains_int(unique, values[index])) { push(unique, values[index]); }
+        index = index + 1;
+    }
+    return unique;
+}
+// Stable ascending insertion sort; input is never mutated.
+pub fn sort_int(values: int[]) -> int[] {
+    let sorted: int[] = []; let index: int = 0;
+    while (index < len(values)) {
+        let value: int = values[index]; let insertion: int = len(sorted);
+        push(sorted, value);
+        while (insertion > 0 and sorted[insertion - 1] > value) {
+            sorted[insertion] = sorted[insertion - 1]; insertion = insertion - 1;
+        }
+        sorted[insertion] = value; index = index + 1;
+    }
+    return sorted;
 }

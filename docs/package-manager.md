@@ -137,16 +137,17 @@ The standard library is organized as ordinary Rifa'i source modules under `src/r
 
 | Module | Main helpers |
 |---|---|
-| `@std/core` | Generic `identity` and `choose` |
-| `@std/math` | Integer square/cube, absolute value, clamp, sum/mean, GCD, square root |
-| `@std/strings` | Empty checks, repeat, join, replace-all |
-| `@std/collections` | Integer array contains/index lookup/sum/maximum |
-| `@std/convert` | Explicit integer/float/bool formatting and bool-to-int |
-| `@std/io` | File read/write convenience helpers |
-| `@std/iter` | Generalized iterators, ascending `range`, and Unicode-aware `chars` |
+| `@std/core` | Generic `identity`, `choose`, `apply`, `tap`, and `constant` |
+| `@std/math` | Integer and float math, factorial, primality, GCD/LCM, aggregates, interpolation |
+| `@std/strings` | Search, prefix/suffix, split/join, replace, reverse, repeat, Unicode-aware padding |
+| `@std/collections` | Generic `map`, `filter`, `fold`, `any`, `all`, `count_where`, `for_each`, `reverse`, and `concat`; integer sorting and uniqueness |
+| `@std/convert` | Scalar conversions and Option-returning decimal integer/boolean parsers |
+| `@std/io` | Read/write, append, copy, and line-oriented text helpers |
+| `@std/iter` | Generalized iterators, ascending `range`, signed `range_step`, and Unicode-aware `chars` |
 | `@std/result` | Generic `Result<T, E>` helpers and typed error propagation |
+| `@std/option` | Generic `Option<T>` and mapping, chaining, fallback, and filtering helpers |
 
-The standard modules call the existing typed language functions and intrinsics. They do not bypass type checking, runtime limits, the VM's file-I/O capability, or the native backend's file-I/O opt-in and sandbox.
+The standard modules call existing typed language functions and intrinsics. `@std/option` represents absence separately from `Result<T, E>` failures; `convert::parse_int` and `convert::parse_bool` return `Option` for invalid text. When generic inference cannot determine an `Option<T>` payload from the wrapped value, provide the type argument explicitly, for example `unwrap_or<int>(parsed, 0)` or `map<int, string>(parsed, format)`. Generic collection transforms accept typed function values and return new arrays rather than mutating their inputs. String search, splitting, and reversal use code-point-aware intrinsics. The modules do not bypass type checking, runtime limits, the VM's file-I/O capability, or the native backend's file-I/O opt-in and sandbox. `range_step(start, end, step)` is half-open; positive and negative steps are supported, while a zero step yields no values.
 
 ## Registry format and publishing
 

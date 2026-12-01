@@ -198,6 +198,7 @@ The current implementation is the result of the following milestones:
 - **Phase 36 — Language maturity and runtime parity:** Import-aware LSP, current VS Code grammar, and integrated VM/native regression coverage.
 - **Phase 37 — Stability and release readiness:** Documentation alignment, distribution verification, multi-version CI, and reproducible release workflows.
 - **Phase 38 — Advanced runtime parity:** Source-mapped native runtime diagnostics and exact VM/native failure-coordinate regression coverage.
+- **Phase 39 — Standard-library expansion:** Generic optional values and collection algorithms, numeric and Unicode-aware string helpers, stepped iterators, safe parsing, and capability-respecting file helpers.
 
 ## 14. Native C11 Backend
 

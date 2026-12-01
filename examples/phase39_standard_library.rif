@@ -1,0 +1,29 @@
+import "@std/math" as math;
+import "@std/strings" as strings;
+import "@std/collections" as collections;
+import "@std/iter" as iter;
+import "@std/option";
+import "@std/convert" as convert;
+
+fn double(value: int) -> int { return value * 2; }
+fn add(left: int, right: int) -> int { return left + right; }
+
+let values: int[] = [3, 8, 5, 2];
+let doubled = collections::map(values, double);
+let evens = collections::filter(doubled, fn(value: int) -> bool {
+    return math::is_even(value);
+});
+print(collections::fold(evens, 0, add));
+print(math::is_prime(97));
+print(strings::reverse("Rifa'i🙂"));
+print(strings::join(strings::split("one/two/three", "/"), " | "));
+
+let parsed = convert::parse_int("2040");
+print(match (parsed) {
+    Option.Some(value) => to_string(value),
+    Option.None => "invalid",
+});
+
+for (value in iter::range_step(6, 0, -2)) {
+    print(value);
+}

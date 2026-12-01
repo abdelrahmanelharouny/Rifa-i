@@ -69,7 +69,7 @@ class GenericSpecializer:
         self._custom_traits: set[str] = set()
         self._trait_implementations: set[tuple[str, str]] = set()
         self._trait_declarations: dict[str, TraitDeclaration] = {}
-        self._method_dispatch: dict[tuple[str, str], str] = {}
+        self._method_dispatch: dict[tuple[str, str], str | None] = {}
         self._method_return_types: dict[tuple[str, str], str] = {}
         self._trait_method_functions: list[FunctionDeclaration] = []
 
@@ -105,9 +105,16 @@ class GenericSpecializer:
 
         self._reserved_names = set(self._functions) | self._nominal_names | self._custom_traits
         for trait_name, trait_declaration in self._trait_declarations.items():
-            if trait_name in self._functions or trait_name in self._nominal_names or type_from_name(trait_name) is not None:
+            if (
+                trait_name in self._functions
+                or trait_name in self._nominal_names
+                or trait_name in self._KNOWN_CONSTRAINTS
+                or trait_name.startswith(_TRAIT_PREFIX)
+                or type_from_name(trait_name) is not None
+            ):
                 self._error(SourceSpan.from_token(trait_declaration.name_token),
-                            f"Trait name '{trait_name}' conflicts with an existing declaration.")
+                            f"Trait name '{trait_name}' conflicts with a reserved declaration or built-in constraint.")
+            self._validate_trait_declaration(trait_declaration)
         self._register_trait_implementations(program)
 
         for declaration in program.declarations:
@@ -155,11 +162,15 @@ class GenericSpecializer:
         return GenericSpecializationResult(expanded, ())
 
     def _canonical_type_name(self, type_name: str) -> str:
+        base, arguments, rank = self._parse_type_shape(type_name)
+        if rank:
+            element_name = base + (("<" + ",".join(arguments) + ">") if arguments else "")
+            return self._canonical_type_name(element_name) + "[]" * rank
         descriptor = self._type_descriptors.get(type_name)
         if descriptor is None:
             return type_name
-        owner, arguments, _kind = descriptor
-        return owner + "<" + ",".join(arguments) + ">"
+        owner, concrete_arguments, _kind = descriptor
+        return owner + "<" + ",".join(concrete_arguments) + ">"
 
     def _replace_self_types(self, value: object, concrete_type: str) -> object:
         """Replace the trait-only Self type recursively without changing names or spans."""
@@ -181,6 +192,41 @@ class GenericSpecializer:
                 },
             )
         return value
+
+    def _validate_trait_declaration(self, trait: TraitDeclaration) -> None:
+        """Validate trait contracts even when no concrete type implements them."""
+        seen: set[str] = set()
+        for method in trait.methods:
+            if method.name in seen:
+                self._error(
+                    method.span,
+                    f"Trait '{trait.name}' declares method '{method.name}' more than once.",
+                )
+            seen.add(method.name)
+            if (
+                not method.params
+                or method.params[0].name != "self"
+                or method.params[0].type_annotation.name != "Self"
+            ):
+                self._error(
+                    method.span,
+                    f"Trait method '{method.name}' must declare its first parameter as 'self: Self'.",
+                )
+            for parameter in method.params[1:]:
+                type_name = parameter.type_annotation.name
+                if "Self" in type_name:
+                    continue
+                if type_name == "void" or not self._is_known_concrete_type(type_name):
+                    self._error(
+                        parameter.type_annotation.span,
+                        f"Trait method '{method.name}' has unknown or invalid parameter type '{type_name}'.",
+                    )
+            return_name = method.return_type.name
+            if return_name != "void" and "Self" not in return_name and not self._is_known_concrete_type(return_name):
+                self._error(
+                    method.return_type.span,
+                    f"Trait method '{method.name}' has unknown return type '{return_name}'.",
+                )
 
     def _register_trait_implementations(self, program: Program) -> None:
         """Validate impl blocks and lower each trait method to a typed static function."""
@@ -208,17 +254,9 @@ class GenericSpecializer:
                 continue
             self._trait_implementations.add(implementation_key)
 
-            signatures: dict[str, TraitMethodSignature] = {}
-            for signature in trait.methods:
-                if signature.name in signatures:
-                    self._error(signature.span, f"Trait '{trait_name}' declares method '{signature.name}' more than once.")
-                    continue
-                signatures[signature.name] = signature
-                if not signature.params or signature.params[0].name != "self" or signature.params[0].type_annotation.name != "Self":
-                    self._error(
-                        signature.span,
-                        f"Trait method '{signature.name}' must declare its first parameter as 'self: Self'.",
-                    )
+            signatures: dict[str, TraitMethodSignature] = {
+                signature.name: signature for signature in trait.methods
+            }
 
             implementations: dict[str, FunctionDeclaration] = {}
             for method in declaration.methods:
@@ -299,12 +337,11 @@ class GenericSpecializer:
 
                 canonical_type = self._canonical_type_name(concrete_type)
                 dispatch_key = (canonical_type, method_name)
-                previous = self._method_dispatch.get(dispatch_key)
-                if previous is not None:
-                    self._error(
-                        declaration.span,
-                        f"Ambiguous method '{method_name}' for '{canonical_type}': multiple traits provide this method name.",
-                    )
+                if dispatch_key in self._method_dispatch:
+                    # Keep the receiver type legal; report ambiguity only if a
+                    # source expression actually attempts this unqualified call.
+                    self._method_dispatch[dispatch_key] = None
+                    self._method_return_types.pop(dispatch_key, None)
                 else:
                     self._method_dispatch[dispatch_key] = generated_name
                     self._method_return_types[dispatch_key] = return_type.name
@@ -437,14 +474,11 @@ class GenericSpecializer:
     def _satisfies_constraint(self, type_name: str, constraint: str) -> bool:
         """Evaluate a built-in static capability against one concrete type."""
         if constraint in self._custom_traits:
-            if (constraint, type_name) in self._trait_implementations:
-                return True
-            descriptor = self._type_descriptors.get(type_name)
-            if descriptor is not None:
-                owner, arguments, _kind = descriptor
-                original_name = owner + "<" + ",".join(arguments) + ">"
-                return (constraint, original_name) in self._trait_implementations
-            return False
+            canonical_type = self._canonical_type_name(type_name)
+            return (
+                (constraint, type_name) in self._trait_implementations
+                or (constraint, canonical_type) in self._trait_implementations
+            )
         base, arguments, rank = self._parse_type_shape(type_name)
         if rank:
             if constraint in {"Display", "Printable", "ArrayElement"}:
@@ -949,11 +983,18 @@ class GenericSpecializer:
                 )
                 return expr
             canonical_type = self._canonical_type_name(receiver_type)
-            target = self._method_dispatch.get((canonical_type, expr.name))
-            if target is None:
+            dispatch_key = (canonical_type, expr.name)
+            if dispatch_key not in self._method_dispatch:
                 self._error(
                     expr.span,
                     f"Type '{canonical_type}' has no available trait method '{expr.name}'.",
+                )
+                return expr
+            target = self._method_dispatch[dispatch_key]
+            if target is None:
+                self._error(
+                    expr.span,
+                    f"Ambiguous method '{expr.name}' for type '{canonical_type}'; multiple implemented traits provide this name.",
                 )
                 return expr
             return FunctionCallExpression(

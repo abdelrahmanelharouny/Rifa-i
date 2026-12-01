@@ -1023,7 +1023,6 @@ class GenericSpecializer:
         if isinstance(expr, TryExpression):
             value = self._rewrite_expression(expr.expression, env, substitutions)
             input_type = self._infer_expression_type(value, env)
-            input_descriptor = self._type_descriptors.get(input_type or "")
             input_arguments = self._result_type_arguments(input_type)
             if input_arguments is None:
                 self._error(
@@ -1034,12 +1033,6 @@ class GenericSpecializer:
 
             output_type = self._current_return_type
             output_arguments = self._result_type_arguments(output_type)
-                self._error(
-                    expr.span,
-                    "Postfix '?' is only valid inside a function returning Result<U, E>.",
-                )
-                return replace(expr, expression=value)
-
             input_success, input_error = input_arguments
             if output_arguments is None:
                 self._error(

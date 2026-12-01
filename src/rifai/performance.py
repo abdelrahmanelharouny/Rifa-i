@@ -388,13 +388,20 @@ def _benchmark_environment(document: Mapping[str, Any]) -> dict[str, Any]:
     env = document.get("environment")
     if not isinstance(env, Mapping):
         raise PerformanceDataError("Benchmark document is missing its environment object.")
-    required = ("python", "implementation", "platform", "processor", "iterations")
+    required = ("python", "platform", "processor", "iterations")
     missing = [key for key in required if key not in env]
     if missing:
         raise PerformanceDataError(
             "Benchmark environment is missing: " + ", ".join(missing) + "."
         )
-    return {key: env[key] for key in required}
+    # Older native benchmark files did not record the Python implementation.
+    return {
+        "python": env["python"],
+        "implementation": env.get("implementation", "unknown"),
+        "platform": env["platform"],
+        "processor": env["processor"],
+        "iterations": env["iterations"],
+    }
 
 
 def compare_benchmark_documents(

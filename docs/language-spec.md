@@ -1,4 +1,4 @@
-# Rifa'i Language Specification (Version 7.0 — Phase 32)
+# Rifa'i Language Specification (Version 7.1 — Phase 33)
 
 Rifa'i (.rif) is a statically typed, block-structured language compiled into portable stack bytecode (.rbc) and executed by the Rifa'i VM. The language includes relative source modules, nominal records and algebraic enums, exhaustive matching, inferred local variables, bounded generics, generic structs and enums, recursive homogeneous arrays, capability-controlled text file I/O, and first-class functions with lexical closures.
 
@@ -341,23 +341,47 @@ The Phase 32 closure implementation extends the bytecode format to v8 while pres
 `rifai compile` / `rifai run` VM workflows.
 
 
-## 11. Marker traits and generic constraints
+## 11. Traits, methods, and static dispatch
 
-A marker trait declares a named compile-time capability. A concrete type explicitly opts into that capability with an implementation declaration:
+A trait declares a compile-time capability and may contain required method signatures, default method bodies, or both. Every method must declare its receiver as the first parameter, named self and typed Self. A signature ending in a semicolon is required; a signature with a block supplies the default implementation.
 
-    trait Renderable {}
-    struct Point { x: int, }
-    impl Renderable for Point;
+    trait Renderable {
+        fn render(self: Self) -> string;
 
-Generic function and nominal-type parameters may require one or more marker traits, alongside the built-in constraints:
-
-    fn preserve<T: Renderable>(value: T) -> T {
-        return value;
+        fn description(self: Self) -> string {
+            return "Rendered: " + self.render();
+        }
     }
 
-Trait conformance is checked during generic specialization. A missing implementation, duplicate implementation, unknown trait, or unknown concrete implementation target is a compile-time diagnostic. Generic nominal instances can opt in explicitly, for example impl Renderable for Box<int>;. Traits are compile-time capabilities: they add no runtime dispatch or bytecode metadata.
+A concrete type opts into the trait with an impl block. Implementations provide every required method, may override defaults, and must match the trait's parameter and return types. The implementation receiver is typed with the concrete target type:
 
-Phase 30 traits are intentionally marker traits. They do not yet declare methods or provide default method bodies, so they express static constraints rather than dynamic interface dispatch.
+    struct Point { x: int, y: int, }
+
+    impl Renderable for Point {
+        fn render(self: Point) -> string {
+            return to_string(self.x + self.y);
+        }
+    }
+
+    let point = Point(20, 22);
+    print(point.render());
+    print(point.description());
+
+Methods are called with receiver syntax: value.method(arguments). The compiler resolves the receiver's concrete static type and lowers the call to a normal function call with the receiver inserted as the first argument. This is static dispatch: there are no trait-object values, vtables, runtime lookup, or additional bytecode opcodes. The VM and native backend therefore share the ordinary function-call ABI.
+
+Generic functions may call methods guaranteed by their custom trait bounds. The generic function is specialized first, then each method call is resolved for the concrete type argument:
+
+    fn describe<T: Renderable>(value: T) -> string {
+        return value.description();
+    }
+
+    print(describe(point));
+
+A trait method may use Self in any parameter or return type; it is substituted with the concrete implementation type. Default methods are specialized in the same way. Multiple traits may be implemented for one type, but they cannot expose the same method name for that receiver because the current method-call syntax has no trait qualification; such ambiguity is a compile-time diagnostic.
+
+Traits with no methods remain valid marker traits, and the original impl Marker for Point; syntax remains supported. Generic nominal instances may implement traits explicitly, for example impl Readable for Box<int> { ... }. Aliased module imports can qualify trait implementations and generic bounds, such as impl contracts::Renderable for Point { ... } and T: contracts::Renderable.
+
+Trait conformance and method resolution are checked during generic specialization. Unknown traits or implementation targets, duplicate implementations or methods, missing required methods, mismatched signatures, methods not declared by the trait, missing bounds, and ambiguous dispatch targets are compile-time diagnostics. Generic methods declared inside traits or implementations and runtime trait objects are not supported in this phase.
 
 ## 12. Array iteration
 

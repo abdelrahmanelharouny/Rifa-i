@@ -597,7 +597,14 @@ class SemanticAnalyzer:
             return
 
         symbol = self._capture_if_needed(symbol)
-        if id(symbol) in self._captured_symbol_ids:
+        is_current_capture = bool(
+            self._lambda_contexts
+            and any(
+                id(captured) == id(symbol)
+                for captured in self._lambda_contexts[-1].captures
+            )
+        )
+        if is_current_capture:
             self._error(
                 SourceSpan.from_token(stmt.name_token),
                 f"Captured variable '{stmt.name}' is a value snapshot and cannot be reassigned inside a closure.",

@@ -1,6 +1,7 @@
 """Runtime execution components for the Rifa'i VM."""
 
 from rifai.vm.heap import ManagedHeap
+from rifai.vm.observability import RuntimeProfiler
 from rifai.vm.machine import (
     DebugFrameSnapshot,
     DebugLocalSnapshot,
@@ -16,6 +17,9 @@ from rifai.vm.runtime import (
     BytecodeValidationError,
     ExecutionResult,
     HeapStatistics,
+    RuntimeProfile,
+    RuntimeStackFrame,
+    RuntimeTraceEvent,
     VMRuntimeError,
     format_value,
 )
@@ -33,6 +37,10 @@ __all__ = [
     "InteractiveDebugger",
     "ExecutionResult",
     "HeapStatistics",
+    "RuntimeProfile",
+    "RuntimeProfiler",
+    "RuntimeStackFrame",
+    "RuntimeTraceEvent",
     "ManagedHeap",
     "VMRuntimeError",
     "VirtualMachine",

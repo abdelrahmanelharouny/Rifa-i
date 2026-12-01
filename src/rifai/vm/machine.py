@@ -16,6 +16,7 @@ from rifai.bytecode.module import BytecodeModule
 from rifai.bytecode.verifier import BytecodeVerifier
 from rifai.stdlib import BUILTIN_ARITIES, FILE_IO_FUNCTIONS
 from rifai.vm.heap import ManagedHeap
+from rifai.vm.observability import RuntimeProfiler
 from rifai.vm.runtime import (
     ArrayValue,
     ClosureValue,
@@ -24,6 +25,7 @@ from rifai.vm.runtime import (
     BytecodeValidationError,
     ExecutionResult,
     RuntimeValue,
+    RuntimeStackFrame,
     VMRuntimeError,
     format_value,
 )
@@ -314,8 +316,11 @@ class VirtualMachine:
         initial_globals: Mapping[str, RuntimeValue] | None = None,
         on_instruction: Callable[[InstructionSnapshot], None] | None = None,
         debug_symbols: Mapping[str, Mapping[int, tuple[str, str]]] | None = None,
+        profiler: RuntimeProfiler | None = None,
     ) -> ExecutionResult:
-        """Verify and execute a module, optionally observing each pre-instruction state."""
+        """Verify and execute a module, optionally observing or profiling each instruction."""
+        if profiler is not None and not isinstance(profiler, RuntimeProfiler):
+            raise TypeError("profiler must be a RuntimeProfiler instance or None.")
         validation = BytecodeVerifier().verify(module)
         if not validation.is_valid:
             raise BytecodeValidationError(validation.diagnostics)
@@ -391,7 +396,7 @@ class VirtualMachine:
             eligible. Debugger observation always uses the canonical stream.
             """
             source = chunk.instructions
-            if not self.enable_superinstructions or on_instruction is not None:
+            if not self.enable_superinstructions or on_instruction is not None or profiler is not None:
                 return source
 
             jump_targets = {
@@ -631,13 +636,50 @@ class VirtualMachine:
                         yield local_value
 
         heap.seed(runtime_roots())
+        if profiler is not None:
+            profiler._begin(module.source_name)
 
         def fault(message: str, instruction: Instruction) -> VMRuntimeError:
             location = instruction.location
+            stack_frames: list[RuntimeStackFrame] = []
+            for index, active_frame in enumerate(frames):
+                is_current = index == len(frames) - 1
+                if is_current:
+                    frame_instruction = instruction
+                    instruction_index = active_frame.ip
+                else:
+                    instruction_index = max(0, active_frame.ip - 1)
+                    frame_instruction = (
+                        active_frame.chunk.instructions[instruction_index]
+                        if active_frame.chunk.instructions
+                        else None
+                    )
+                frame_location = (
+                    frame_instruction.location if frame_instruction is not None else None
+                )
+                stack_frames.append(
+                    RuntimeStackFrame(
+                        function_name=active_frame.name,
+                        source_name=module.source_name or "<unknown>",
+                        instruction_index=instruction_index,
+                        line=frame_location.line if frame_location else None,
+                        column=frame_location.column if frame_location else None,
+                    )
+                )
+            profile_snapshot = None
+            if profiler is not None:
+                profile_snapshot = profiler._snapshot(
+                    instructions_executed=executed,
+                    dispatches_executed=dispatches,
+                    superinstructions_executed=superinstructions,
+                    heap_statistics=heap.statistics(),
+                )
             return VMRuntimeError(
                 message,
                 location.line if location else 1,
                 location.column if location else 1,
+                stack_frames=tuple(stack_frames),
+                runtime_profile=profile_snapshot,
             )
 
         def resolve_file_path(raw_path: object, instruction: Instruction) -> Path:
@@ -679,6 +721,8 @@ class VirtualMachine:
                     instruction,
                 )
             stack.append(value)
+            if profiler is not None:
+                profiler.observe_stack_depth(len(stack))
             # Primitive values do not belong to the managed object heap.
             # Avoid a Python method call (and root-generator allocation) for
             # the overwhelmingly common scalar push path.
@@ -834,6 +878,10 @@ class VirtualMachine:
                         globals=tuple(sorted(globals_.items())),
                         instructions_executed=executed,
                     )
+                )
+            if profiler is not None:
+                profiler.record_instruction(
+                    instruction, frame.name, frame.ip, len(stack), len(frames)
                 )
             opcode = instruction.opcode
             next_ip = frame.ip + 1
@@ -1128,6 +1176,8 @@ class VirtualMachine:
                     )
                 output.append(rendered)
                 output_chars += len(rendered)
+                if profiler is not None:
+                    profiler.record_output(len(rendered))
             elif opcode is Opcode.JUMP:
                 next_ip = instruction.operand
             elif opcode is Opcode.JUMP_IF_FALSE:
@@ -1193,6 +1243,8 @@ class VirtualMachine:
                 if len(frames) >= self.max_call_depth:
                     raise fault(f"Call stack limit ({self.max_call_depth}) exceeded.", instruction)
                 frame.ip = next_ip
+                if profiler is not None:
+                    profiler.record_call(target.name)
                 frames.append(_CallFrame(
                     chunk=target.chunk,
                     instructions=function_instructions[target.name],
@@ -1203,6 +1255,8 @@ class VirtualMachine:
                     returns_value=target.returns_value,
                     return_type=target.return_type,
                 ))
+                if profiler is not None:
+                    profiler.observe_call_depth(len(frames))
                 continue
             elif opcode is Opcode.CALL:
                 target = functions.get(instruction.operand)
@@ -1354,6 +1408,8 @@ class VirtualMachine:
                 )
                 del stack[argument_base:]
                 frame.ip = next_ip
+                if profiler is not None:
+                    profiler.record_call(target.name)
                 frames.append(
                     _CallFrame(
                         chunk=target.chunk,
@@ -1366,6 +1422,8 @@ class VirtualMachine:
                         return_type=target.return_type,
                     )
                 )
+                if profiler is not None:
+                    profiler.observe_call_depth(len(frames))
                 continue
             elif opcode is Opcode.RETURN:
                 if frame.is_main:
@@ -1399,12 +1457,22 @@ class VirtualMachine:
             frame.ip = next_ip
 
         heap.collect(runtime_roots())
+        heap_statistics = heap.statistics()
+        profile_snapshot = None
+        if profiler is not None:
+            profile_snapshot = profiler._snapshot(
+                instructions_executed=executed,
+                dispatches_executed=dispatches,
+                superinstructions_executed=superinstructions,
+                heap_statistics=heap_statistics,
+            )
         return ExecutionResult(
             output=tuple(output),
             globals=globals_,
             instructions_executed=executed,
             final_stack=tuple(stack),
-            heap_statistics=heap.statistics(),
+            heap_statistics=heap_statistics,
             dispatches_executed=dispatches,
             superinstructions_executed=superinstructions,
+            runtime_profile=profile_snapshot,
         )

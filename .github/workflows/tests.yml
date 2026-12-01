@@ -297,6 +297,7 @@ jobs:
           /tmp/rifai-wheel-venv/bin/python -m pip install --no-deps dist/*.whl
           /tmp/rifai-wheel-venv/bin/rifai --version
           /tmp/rifai-wheel-venv/bin/rifai-twinspec --help
+          /tmp/rifai-wheel-venv/bin/rifai profile --help
           /tmp/rifai-wheel-venv/bin/rifai twinspec examples/twinspec/arithmetic.twinspec.toml --targets vm --seed 42 --cases 5 --no-minimize
           /tmp/rifai-wheel-venv/bin/python - <<'PY'
           from importlib.resources import files
@@ -318,6 +319,8 @@ jobs:
           mkdir -p /tmp/rifai-wheel-smoke
           printf 'print(40 + 2);\n' > /tmp/rifai-wheel-smoke/main.rif
           /tmp/rifai-wheel-venv/bin/rifai run /tmp/rifai-wheel-smoke/main.rif > /tmp/rifai-wheel-smoke/output.txt
+          /tmp/rifai-wheel-venv/bin/rifai profile /tmp/rifai-wheel-smoke/main.rif --output /tmp/rifai-wheel-smoke/profile.json --no-optimize
+          python -c "import json; p=json.load(open('/tmp/rifai-wheel-smoke/profile.json', encoding='utf-8')); assert p['status'] == 'success' and p['profile']['instructions_executed'] > 0"
           python -c "from pathlib import Path; assert Path('/tmp/rifai-wheel-smoke/output.txt').read_text(encoding='utf-8').strip() == '42'"
 
   vscode-extension-package:
@@ -382,4 +385,4 @@ jobs:
           python -m pip install -e ".[dev]"
 
       - name: Run native runtime parity, Win32 capability, and source-diagnostic tests
-        run: python -m pytest tests/unit/test_phase25_native_runtime.py tests/unit/test_phase26_native_limits.py tests/unit/test_phase38_runtime_parity.py tests/unit/test_phase39_standard_library.py tests/unit/test_phase40_package_ecosystem.py tests/unit/test_phase41_advanced_language.py tests/unit/test_phase43_twinspec.py tests/unit/test_phase44_security.py -q
+        run: python -m pytest tests/unit/test_phase25_native_runtime.py tests/unit/test_phase26_native_limits.py tests/unit/test_phase38_runtime_parity.py tests/unit/test_phase39_standard_library.py tests/unit/test_phase40_package_ecosystem.py tests/unit/test_phase41_advanced_language.py tests/unit/test_phase43_twinspec.py tests/unit/test_phase44_security.py tests/unit/test_phase45_observability.py -q

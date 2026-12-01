@@ -49,10 +49,11 @@ Rifa'i (.rif) is a custom statically typed programming language with a Python-ho
 - **Phase 42 — Production Audit & Feature Freeze (Complete):** Aligns the current language specification, EBNF, architecture, and release policy; records the bytecode/runtime compatibility baseline and freezes the 1.0 candidate language surface. See [the Phase 42 report](docs/phase42-report.md).
 - **Phase 43 — Rifa'i TwinSpec (Complete):** Adds deterministic property generation, shared-source VM/Native C11 differential execution, reproducible seeds, automatic failure shrinking, and saved regression reproducers without changing language syntax or runtime semantics. See [the TwinSpec guide](docs/twinspec.md) and [Phase 43 report](docs/phase43-report.md).
 - **Phase 44 — Runtime Security & Reliability (Complete):** Bounds recursive parser, bytecode type-metadata, and host-provided nested-value validation; converts deeply nested LSP JSON into protocol errors; adds deterministic source fuzzing and bytecode mutation tests. Bytecode v8, language semantics, native ABI, and package protocol remain unchanged. See [the Phase 44 report](docs/phase44-report.md).
+- **Phase 45 — Runtime Observability & Diagnostics (Complete):** Adds opt-in VM profiling, bounded per-instruction traces, per-opcode/function/source-line counters, Chrome Trace export, and source-aware runtime call stacks with partial failure profiles. No language syntax, runtime semantics, bytecode v8, or native ABI changes. See [the observability guide](docs/runtime-observability.md) and [Phase 45 report](docs/phase45-report.md).
 
 ## Releases
 
-The current development version is **0.45.0**. Release tags use the form `vX.Y.Z`; see [the release process](docs/release-process.md) for building, verifying, and publishing Python distributions and the VS Code extension. The package requires Python 3.11 or newer. The 1.0 candidate language surface remains feature-frozen; TwinSpec and the Phase 44 security-regression suite are tooling-only validation layers.
+The current development version is **0.46.0**. Release tags use the form `vX.Y.Z`; see [the release process](docs/release-process.md) for building, verifying, and publishing Python distributions and the VS Code extension. The package requires Python 3.11 or newer. The 1.0 candidate language surface remains feature-frozen; TwinSpec, Phase 44 security checks, and Phase 45 profiling/tracing are tooling-only validation layers.
 
 ## Quick Start
 
@@ -99,6 +100,12 @@ rifai debug examples/phase7_debugger.rif --breakpoint 4
 
 # Export the complete compiler pipeline as structured JSON
 rifai inspect examples/hello.rif -o hello.inspect.json
+
+# Profile VM execution and export an instruction timeline
+rifai profile examples/hello.rif -o hello.profile.json
+
+# Export a Chrome Trace Event timeline (open the JSON in Perfetto)
+rifai profile examples/hello.rif --format chrome-trace -o hello.trace.json
 
 # Start the Language Server (VS Code runs this over stdio)
 rifai-lsp
@@ -165,6 +172,7 @@ python -m pytest -v
 | rifai disasm file.rbc | Verify and disassemble bytecode |
 | rifai vm file.rbc | Execute an existing bytecode module |
 | rifai inspect file.rif [-o report.json] [--no-optimize] | Export tokens, AST, semantic bindings, bytecode, and optimization data as JSON |
+| rifai profile file.rif or file.rbc [-o profile.json] [--format json or chrome-trace] [--max-trace-events N] | Profile VM execution and export a bounded instruction trace |
 | rifai debug file.rif or file.rbc [-b line] [--no-optimize] | Start the interactive debugger |
 | rifai debug-adapter | Start the VS Code Debug Adapter Protocol server over stdio |
 | rifai lsp | Start the stdio Language Server |
@@ -453,3 +461,12 @@ included in the regular CI matrix and the Windows native-runtime test job.
 
 See [docs/phase44-report.md](docs/phase44-report.md) for the exact limits,
 scope, compatibility guarantees, and validation record.
+
+
+## Phase 45: Runtime Observability & Diagnostics
+
+`rifai profile program.rif -o profile.json` runs a program in the reference VM and exports a versioned JSON report with elapsed time, logical instruction and dispatch counts, opcode totals, per-function instruction/call counts, source-line counts, peak operand/call-stack depths, output size, and heap statistics. Trace storage is bounded by `--max-trace-events` (default 10,000; `0` keeps aggregate counters only).
+
+Use `--format chrome-trace` to export an instruction timeline for Perfetto/Chrome Trace Event viewers. The report also captures program output. On runtime failure, the CLI still writes the partial profile, structured diagnostic, and source-aware call stack, while returning a nonzero exit code.
+
+The Python API exposes `RuntimeProfiler` and `ExecutionResult.runtime_profile`; `VMRuntimeError` exposes `stack_frames`, `format_stack_trace()`, and a partial `runtime_profile` when a VM instruction faults. Profiling is opt-in; it disables VM superinstructions during that profiled run so per-opcode attribution remains exact. Consequently, profiled wall time includes instrumentation overhead and should not be used as an uninstrumented performance benchmark. See [docs/runtime-observability.md](docs/runtime-observability.md) for schema and interpretation details.

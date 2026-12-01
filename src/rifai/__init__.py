@@ -91,6 +91,10 @@ from rifai.vm import (
     DebuggerResult,
     ExecutionResult,
     HeapStatistics,
+    RuntimeProfile,
+    RuntimeProfiler,
+    RuntimeStackFrame,
+    RuntimeTraceEvent,
     ManagedHeap,
     InstructionSnapshot,
     InteractiveDebugger,
@@ -98,7 +102,7 @@ from rifai.vm import (
     VMRuntimeError,
 )
 
-__version__ = "0.45.0"
+__version__ = "0.46.0"
 
 __all__ = [
     "BasicBlock",
@@ -173,6 +177,10 @@ __all__ = [
     "DebuggerResult",
     "ExecutionResult",
     "HeapStatistics",
+    "RuntimeProfile",
+    "RuntimeProfiler",
+    "RuntimeStackFrame",
+    "RuntimeTraceEvent",
     "ManagedHeap",
     "NativeBackendError",
     "NativeBackendUnsupported",

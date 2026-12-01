@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.46.0 — Phase 45
+
+- Added opt-in VM profiling with opcode, function, source-line, stack-depth, output, heap, and execution-time counters.
+- Added bounded per-instruction tracing and Chrome Trace Event export for Perfetto-compatible timeline analysis.
+- Added source-aware runtime call-stack frames and retained partial runtime profiles when an instruction fails.
+- Added the `rifai profile` CLI command for `.rif` and `.rbc` programs, including JSON reports on successful and failed executions.
+- Preserved source syntax, runtime semantics, bytecode v8, Native C11 ABI, package protocol, and the dependency-free runtime.
+
 ## 0.45.0 — Phase 44
 
 - Bounded recursive-descent parser nesting and report hostile nesting as structured parser diagnostics instead of exposing host recursion failures.

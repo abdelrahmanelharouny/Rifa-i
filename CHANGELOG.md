@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.45.0 — Phase 44
+
+- Bounded recursive-descent parser nesting and report hostile nesting as structured parser diagnostics instead of exposing host recursion failures.
+- Bounded bytecode type-name validation and recursive checks of host-provided nested runtime values.
+- Added a shared 128-container JSON nesting limit to LSP and DAP before decoding, with protocol-level errors for hostile payloads.
+- Added deterministic malformed-source fuzzing, bytecode mutation tests, and security regression coverage on Windows CI.
+- Preserved the language feature freeze, bytecode v8, Native C11 ABI, package protocol, and dependency-free runtime.
+
 ## 0.44.0 — Phase 43
 
 - Added Rifa'i TwinSpec, a tooling-only property-testing and differential-verification runner for the reference VM and Native C11 backend.

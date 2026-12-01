@@ -48,10 +48,11 @@ Rifa'i (.rif) is a custom statically typed programming language with a Python-ho
 - **Phase 41 — Advanced Language Capabilities (Complete):** Adds guarded enum pattern matching with typed, short-circuiting guard expressions and preserves compile-time exhaustiveness. See [the Phase 41 report](docs/phase41-report.md).
 - **Phase 42 — Production Audit & Feature Freeze (Complete):** Aligns the current language specification, EBNF, architecture, and release policy; records the bytecode/runtime compatibility baseline and freezes the 1.0 candidate language surface. See [the Phase 42 report](docs/phase42-report.md).
 - **Phase 43 — Rifa'i TwinSpec (Complete):** Adds deterministic property generation, shared-source VM/Native C11 differential execution, reproducible seeds, automatic failure shrinking, and saved regression reproducers without changing language syntax or runtime semantics. See [the TwinSpec guide](docs/twinspec.md) and [Phase 43 report](docs/phase43-report.md).
+- **Phase 44 — Runtime Security & Reliability (Complete):** Bounds recursive parser, bytecode type-metadata, and host-provided nested-value validation; converts deeply nested LSP JSON into protocol errors; adds deterministic source fuzzing and bytecode mutation tests. Bytecode v8, language semantics, native ABI, and package protocol remain unchanged. See [the Phase 44 report](docs/phase44-report.md).
 
 ## Releases
 
-The current development version is **0.44.0**. Release tags use the form `vX.Y.Z`; see [the release process](docs/release-process.md) for building, verifying, and publishing Python distributions and the VS Code extension. The package requires Python 3.11 or newer. The 1.0 candidate language surface remains feature-frozen; TwinSpec is a tooling-only property and differential testing layer.
+The current development version is **0.45.0**. Release tags use the form `vX.Y.Z`; see [the release process](docs/release-process.md) for building, verifying, and publishing Python distributions and the VS Code extension. The package requires Python 3.11 or newer. The 1.0 candidate language surface remains feature-frozen; TwinSpec and the Phase 44 security-regression suite are tooling-only validation layers.
 
 ## Quick Start
 
@@ -435,3 +436,20 @@ isolated VM process and one isolated native process per property, so a
 property must not depend on mutations from an earlier generated case.
 See [docs/twinspec.md](docs/twinspec.md) for the schema, generator types,
 reproducibility rules, failure artifacts, and limitations.
+
+
+## Phase 44: Runtime Security & Reliability
+
+Phase 44 strengthens untrusted-input handling without changing the language
+surface. Recursive-descent parsing now stops pathological nesting with a
+source-aware parser diagnostic. The bytecode verifier bounds recursive type
+metadata, the VM bounds recursive validation of host-provided nested values,
+and LSP/DAP reject JSON nesting deeper than 128 containers before decoding.
+
+The deterministic security regression corpus exercises deeply nested source,
+hostile bytecode type signatures, nested runtime values, protocol JSON,
+160 generated source inputs, and 192 bytecode mutations. These tests are
+included in the regular CI matrix and the Windows native-runtime test job.
+
+See [docs/phase44-report.md](docs/phase44-report.md) for the exact limits,
+scope, compatibility guarantees, and validation record.

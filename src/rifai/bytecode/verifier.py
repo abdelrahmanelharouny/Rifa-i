@@ -41,6 +41,7 @@ MAX_INSTRUCTIONS_PER_CHUNK = 1_000_000
 MAX_LOCAL_COUNT = 100_000
 MAX_CONSTANT_STRING_CHARS = 16 * 1024 * 1024
 MAX_DEBUG_SOURCE_CHARS = 8 * 1024 * 1024
+MAX_TYPE_NAME_CHARS = 512
 
 
 def _is_identifier(value: str) -> bool:
@@ -62,6 +63,8 @@ def _valid_type_name(
     *,
     allow_closures: bool = False,
 ) -> bool:
+    if not isinstance(value, str) or not value or len(value) > MAX_TYPE_NAME_CHARS:
+        return False
     if value.endswith("[]"):
         return _valid_type_name(
             value[:-2], allow_nominal, allow_closures=allow_closures
@@ -81,6 +84,8 @@ def _valid_versioned_type_name(
     supports_generic: bool,
     supports_closures: bool = False,
 ) -> bool:
+    if not isinstance(value, str) or not value or len(value) > MAX_TYPE_NAME_CHARS:
+        return False
     if value == "void":
         return False
     if value in _ALLOWED_VALUE_TYPES:

@@ -444,7 +444,7 @@ Phase 44 strengthens untrusted-input handling without changing the language
 surface. Recursive-descent parsing now stops pathological nesting with a
 source-aware parser diagnostic. The bytecode verifier bounds recursive type
 metadata, the VM bounds recursive validation of host-provided nested values,
-and the LSP turns JSON decoder recursion failures into JSON-RPC parse errors.
+and LSP/DAP reject JSON nesting deeper than 128 containers before decoding.
 
 The deterministic security regression corpus exercises deeply nested source,
 hostile bytecode type signatures, nested runtime values, protocol JSON,

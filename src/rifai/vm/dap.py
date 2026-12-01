@@ -600,7 +600,7 @@ class RifaIDebugAdapter:
             rendered = exc.diagnostic.format(self._source_name)
             stack_trace = exc.format_stack_trace()
             if stack_trace:
-                rendered += "\\n" + stack_trace
+                rendered += "\n" + stack_trace
             self._execution_error = rendered
             try:
                 self._event("output", {"category": "stderr", "output": rendered + "\n"})

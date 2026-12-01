@@ -263,3 +263,42 @@ print(add(2));
     assert result.is_success, result.diagnostics
     assert result.module is not None
     assert VirtualMachine().execute(result.module).output == ("42",)
+
+
+
+def test_v7_debug_metadata_keeps_recursive_arrays_but_rejects_callable_types():
+    from dataclasses import replace
+
+    from rifai.bytecode import (
+        BytecodeDebugInfo,
+        BytecodeDebugLocal,
+        BytecodeFormatError,
+        BytecodeModule,
+        CodeChunk,
+        Instruction,
+        Opcode,
+    )
+
+    legacy = BytecodeModule(
+        constants=(),
+        main=CodeChunk("<main>", (Instruction(Opcode.HALT),), local_count=1),
+        format_version=7,
+        debug_info=BytecodeDebugInfo(
+            local_symbols=(
+                ("<main>", (BytecodeDebugLocal(0, "nested", "int[][]"),)),
+            )
+        ),
+    )
+    restored = BytecodeSerializer.from_bytes(BytecodeSerializer.to_bytes(legacy))
+    assert restored == legacy
+
+    invalid_v7 = replace(
+        legacy,
+        debug_info=BytecodeDebugInfo(
+            local_symbols=(
+                ("<main>", (BytecodeDebugLocal(0, "callback", "fn(int)->int"),)),
+            )
+        ),
+    )
+    with pytest.raises(BytecodeFormatError, match="Invalid or duplicate debug local-symbol entry"):
+        BytecodeSerializer.to_bytes(invalid_v7)

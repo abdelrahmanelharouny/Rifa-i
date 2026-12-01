@@ -134,22 +134,36 @@ class EnumDeclaration(Statement):
 
 
 @dataclass(frozen=True, slots=True)
+class TraitMethodSignature(ASTNode):
+    """A required or default method declared by a trait."""
+
+    name: str
+    name_token: Token
+    params: tuple[Parameter, ...]
+    return_type: TypeAnnotation
+    span: SourceSpan
+    body: BlockStatement | None = None
+
+
+@dataclass(frozen=True, slots=True)
 class TraitDeclaration(Statement):
-    """A compile-time capability trait used by generic type constraints."""
+    """A compile-time trait with required and optional default methods."""
 
     name: str
     name_token: Token
     span: SourceSpan
+    methods: tuple[TraitMethodSignature, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
 class TraitImplementation(Statement):
-    """Explicit conformance of one concrete type to a marker trait."""
+    """Explicit conformance of one concrete type to a trait."""
 
     trait_name: str
     trait_token: Token
     type_annotation: TypeAnnotation
     span: SourceSpan
+    methods: tuple[FunctionDeclaration, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -347,6 +361,17 @@ class FunctionCallExpression(Expression):
 
 
 @dataclass(frozen=True, slots=True)
+class MethodCallExpression(Expression):
+    """A receiver method call resolved to a statically selected trait implementation."""
+
+    receiver: Expression
+    name: str
+    name_token: Token
+    arguments: tuple[Expression, ...]
+    span: SourceSpan
+
+
+@dataclass(frozen=True, slots=True)
 class LambdaExpression(Expression):
     """Lexically scoped function expression with typed parameters and a block body."""
 
@@ -436,9 +461,11 @@ def _node_label(node: ASTNode) -> str:
     if isinstance(node, ImportDeclaration):
         return f"Import {node.path}" + (f" as {node.alias}" if node.alias else "")
     if isinstance(node, TraitDeclaration):
-        return f"TraitDeclaration {node.name}"
+        return f"TraitDeclaration {node.name} ({len(node.methods)} method(s))"
+    if isinstance(node, TraitMethodSignature):
+        return f"TraitMethod {node.name}"
     if isinstance(node, TraitImplementation):
-        return f"TraitImplementation {node.trait_name} for {node.type_annotation.name}"
+        return f"TraitImplementation {node.trait_name} for {node.type_annotation.name} ({len(node.methods)} method(s))"
     if isinstance(node, StructDeclaration):
         generic = "<" + ", ".join(item.lexeme for item in node.type_parameters) + ">" if node.type_parameters else ""
         return f"StructDeclaration {node.name}{generic}"
@@ -498,6 +525,8 @@ def _node_label(node: ASTNode) -> str:
         return f"BinaryExpression({node.operator.lexeme})"
     if isinstance(node, GroupingExpression):
         return "GroupingExpression"
+    if isinstance(node, MethodCallExpression):
+        return f"MethodCall .{node.name}"
     if isinstance(node, FunctionCallExpression):
         generic = "<" + ", ".join(item.name for item in node.type_arguments) + ">" if node.type_arguments else ""
         return f"FunctionCall({node.callee}{generic})"

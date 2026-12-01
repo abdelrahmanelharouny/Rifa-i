@@ -1166,7 +1166,12 @@ class VirtualMachine:
                 target = functions.get(closure.function_name)
                 if target is None:
                     raise fault("Closure references a missing function body.", instruction)
-                if len(target.capture_types) != len(closure.captures) or target.arity != arity:
+                if (
+                    target.parameter_types != parameter_types
+                    or target.return_type != declared_return_type
+                    or len(target.capture_types) != len(closure.captures)
+                    or target.arity != arity
+                ):
                     raise fault("Closure environment does not match its function signature.", instruction)
                 local_values: list[RuntimeValue | object] = stack[argument_base + 1:]
                 for index, expected in enumerate(target.parameter_types):

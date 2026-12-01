@@ -485,7 +485,7 @@ def _shrink_candidates(generator: GeneratorSpec, value: Any) -> tuple[Any, ...]:
         current = int(value)
         candidates.append(0)
         while current:
-            current = int(current / 2)
+            current = (abs(current) // 2) * (1 if current > 0 else -1)
             candidates.append(current)
     elif generator.kind == "float":
         current = float(value)
@@ -618,8 +618,13 @@ def run_twinspec(
             _positive_integer(cases, "case override")
         if type(compile_timeout) is not int or compile_timeout < 1:
             raise TwinSpecError("compile timeout must be a positive integer.")
-        if isinstance(run_timeout, bool) or not isinstance(run_timeout, (int, float)) or run_timeout <= 0:
-            raise TwinSpecError("run timeout must be a positive number.")
+        if (
+            isinstance(run_timeout, bool)
+            or not isinstance(run_timeout, (int, float))
+            or not math.isfinite(run_timeout)
+            or run_timeout <= 0
+        ):
+            raise TwinSpecError("run timeout must be a finite positive number.")
         if type(max_steps) is not int or max_steps < 1:
             raise TwinSpecError("max_steps must be a positive integer.")
         if type(minimize_budget) is not int or minimize_budget < 0:

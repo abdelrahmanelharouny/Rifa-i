@@ -861,7 +861,8 @@ def optimize_module_dataflow(module: BytecodeModule) -> DataFlowResult:
             folded += b_count
             removed += r_count
             new_functions.append(BytecodeFunction(
-                function.name, chunk, function.parameter_types, function.return_type
+                function.name, chunk, function.parameter_types, function.return_type,
+                function.capture_types,
             ))
         current = BytecodeModule(
             constants=current.constants,
@@ -899,7 +900,10 @@ def optimize_module_dataflow(module: BytecodeModule) -> DataFlowResult:
 
     new_functions = []
     for function in current.functions:
-        known_types = {index: rifai_type for index, rifai_type in enumerate(function.parameter_types)}
+        known_types = {
+            index: rifai_type
+            for index, rifai_type in enumerate((*function.parameter_types, *function.capture_types))
+        }
         known_types.update({
             slot: type_name
             for slot, (_, type_name) in debug_maps.get(function.name, {}).items()
@@ -916,7 +920,8 @@ def optimize_module_dataflow(module: BytecodeModule) -> DataFlowResult:
         if temps:
             all_temp_types[function.name] = temps
         new_functions.append(BytecodeFunction(
-            function.name, chunk, function.parameter_types, function.return_type
+            function.name, chunk, function.parameter_types, function.return_type,
+            function.capture_types,
         ))
 
     debug_info = current.debug_info

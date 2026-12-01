@@ -312,6 +312,44 @@ jobs:
           /tmp/rifai-wheel-venv/bin/rifai run /tmp/rifai-wheel-smoke/main.rif > /tmp/rifai-wheel-smoke/output.txt
           python -c "from pathlib import Path; assert Path('/tmp/rifai-wheel-smoke/output.txt').read_text(encoding='utf-8').strip() == '42'"
 
+  vscode-extension-package:
+    name: Package VS Code extension
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Install VS Code packaging tools and production dependencies
+        run: |
+          npm install --global @vscode/vsce
+          npm install --omit=dev
+        working-directory: editors/vscode
+
+      - name: Build and inspect the VSIX
+        run: |
+          vsce package
+          python - <<'PY'
+          from pathlib import Path
+          from zipfile import ZipFile
+
+          packages = list(Path("editors/vscode").glob("*.vsix"))
+          assert len(packages) == 1, packages
+          assert packages[0].stat().st_size > 0
+          with ZipFile(packages[0]) as archive:
+              names = set(archive.namelist())
+              assert "extension/package.json" in names
+              assert "extension/extension.js" in names
+              assert "extension/syntaxes/rifai.tmLanguage.json" in names
+              assert any(name.startswith("extension/node_modules/vscode-languageclient/") for name in names)
+          print(f"Verified VSIX: {packages[0]}")
+          PY
+        working-directory: .
+
   windows-native-runtime:
     name: Windows native runtime tests
     runs-on: windows-latest

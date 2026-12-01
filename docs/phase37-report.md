@@ -36,6 +36,9 @@ and release without changing language semantics or the bytecode v8 format.
 - Added a distribution job that builds wheel and source archives, runs
   `twine check`, installs the wheel in an isolated environment, and tests
   the installed command-line entry point.
+- Added a VS Code packaging job that installs production dependencies,
+  builds the VSIX, and inspects its archive for the extension manifest,
+  grammar, client code, and bundled language-client dependency.
 - Kept the Windows native runtime validation in place.
 
 ### Release automation

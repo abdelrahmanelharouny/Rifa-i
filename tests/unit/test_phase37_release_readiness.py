@@ -73,6 +73,7 @@ def test_release_workflow_uses_a_safe_opt_in_for_pypi() -> None:
     assert "id-token: write" in workflow
     assert "pypa/gh-action-pypi-publish@release/v1" in workflow
     assert "RELEASE_TAG" in workflow
+    assert "actions/setup-node@v4" in workflow
 
 
 def test_release_documentation_records_manual_publisher_prerequisites() -> None:

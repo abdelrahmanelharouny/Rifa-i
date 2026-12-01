@@ -85,7 +85,7 @@ def test_profiler_validates_trace_budget_and_is_single_use() -> None:
 
 def test_runtime_failure_contains_source_aware_call_stack_and_partial_profile() -> None:
     module = _compile(
-        "fn fail() -> int { return 1 / 0; } print(fail());",
+        "fn fail() -> float { return 1 / 0; } print(fail());",
         source_name="failure.rif",
     )
     profiler = RuntimeProfiler(max_trace_events=50)
@@ -129,7 +129,7 @@ def test_cli_profile_exports_chrome_trace_event_document(
     source = tmp_path / "trace.rif"
     source.write_text("print(9);\n", encoding="utf-8")
 
-    assert main(["profile", str(source), "--format", "chrome-trace", "--max-trace-events", "3"]) == 0
+    assert main(["profile", str(source), "--format", "chrome-trace", "--max-trace-events", "2"]) == 0
     document = json.loads(capsys.readouterr().out)
 
     assert document["traceEvents"]
@@ -138,7 +138,7 @@ def test_cli_profile_exports_chrome_trace_event_document(
     assert event["ph"] == "i"
     assert event["args"]["function"] == "<main>"
     assert document["metadata"]["status"] == "success"
-    assert document["metadata"]["trace_event_count"] == 3
+    assert document["metadata"]["trace_event_count"] == 2
     assert document["metadata"]["dropped_trace_events"] > 0
 
 
@@ -148,7 +148,7 @@ def test_cli_profile_persists_partial_profile_and_stack_on_runtime_error(
     source = tmp_path / "failure.rif"
     output = tmp_path / "failure-profile.json"
     source.write_text(
-        "fn fail() -> int { return 1 / 0; } print(fail());\n",
+        "fn fail() -> float { return 1 / 0; } print(fail());\n",
         encoding="utf-8",
     )
 

@@ -6,7 +6,7 @@ Rifa'i (.rif) is a statically typed, block-structured language compiled into por
 
 Source files are UTF-8 .rif files. LF and CRLF line endings are supported. Coordinates are one-based. Whitespace is ignored; // starts a line comment. Identifiers match ASCII letters/underscores followed by ASCII letters, digits, or underscores, and are case-sensitive.
 
-Reserved keywords include import, struct, enum, fn, let, return, if, else, while, for, break, continue, match, print, true, false, int, float, bool, string, void, and, or, and not. Standard-library function names are reserved and cannot be declared as variables, parameters, functions, or nominal types.
+Reserved keywords include import, struct, enum, trait, impl, fn, let, return, if, else, while, for, break, continue, match, print, true, false, int, float, bool, string, void, and, or, and not. Standard-library function names are reserved and cannot be declared as variables, parameters, functions, or nominal types.
 
 Integer literals contain decimal digits; floats have digits on both sides of a decimal point. Double-quoted strings support escaped quote, backslash, newline, tab, and carriage return.
 
@@ -377,7 +377,7 @@ Generic functions may call methods guaranteed by their custom trait bounds. The 
 
     print(describe(point));
 
-A trait method may use Self in any parameter or return type; it is substituted with the concrete implementation type. Default methods are specialized in the same way. Multiple traits may be implemented for one type, but they cannot expose the same method name for that receiver because the current method-call syntax has no trait qualification; such ambiguity is a compile-time diagnostic.
+A trait method may use Self in any parameter or return type; it is substituted with the concrete implementation type. Default methods are specialized in the same way. Multiple traits may be implemented for one type and may define the same method name. An unqualified call to a name supplied by more than one implemented trait is ambiguous and is rejected at that call site because the current method-call syntax has no trait qualification.
 
 Traits with no methods remain valid marker traits, and the original impl Marker for Point; syntax remains supported. Generic nominal instances may implement traits explicitly, for example impl Readable for Box<int> { ... }. Aliased module imports can qualify trait implementations and generic bounds, such as impl contracts::Renderable for Point { ... } and T: contracts::Renderable.
 

@@ -21,6 +21,13 @@ from rifai.frontend.semantic import SemanticAnalyzer
 from rifai.frontend.tokens import Token
 from rifai.vm.machine import VirtualMachine
 from rifai.vm.observability import RuntimeProfiler
+from rifai.performance import (
+    PerformanceDataError,
+    analyze_profile_document,
+    compare_benchmark_documents,
+    render_benchmark_comparison,
+    render_profile_advice,
+)
 from rifai.vm.runtime import BytecodeValidationError, VMRuntimeError
 from rifai.native import NativeBackendError, NativeCompiler
 
@@ -556,6 +563,99 @@ def _run_profile_command(
     return 0 if status == "success" else 1
 
 
+def _load_json_document(path: Path) -> dict[str, object] | None:
+    try:
+        document = json.loads(path.read_text(encoding="utf-8"))
+    except OSError as exc:
+        print(f"[io] Could not read {path}: {exc}", file=sys.stderr)
+        return None
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        print(f"[json] Could not parse {path}: {exc}", file=sys.stderr)
+        return None
+    if not isinstance(document, dict):
+        print(f"[json] Expected a JSON object in {path}.", file=sys.stderr)
+        return None
+    return document
+
+
+def _write_analysis_document(
+    document: dict[str, object], output_path: Path | None
+) -> int:
+    rendered = json.dumps(document, ensure_ascii=False, indent=2, sort_keys=True) + "\\n"
+    if output_path is None:
+        sys.stdout.write(rendered)
+        return 0
+    try:
+        output_path.write_text(rendered, encoding="utf-8", newline="\\n")
+    except OSError as exc:
+        print(f"[io] Could not write {output_path}: {exc}", file=sys.stderr)
+        return 1
+    print(f"Analysis written to {output_path}")
+    return 0
+
+
+def _run_analyze_profile_command(
+    profile_path: Path,
+    output_path: Path | None,
+    *,
+    output_format: str,
+    top_n: int,
+    min_share: float,
+) -> int:
+    document = _load_json_document(profile_path)
+    if document is None:
+        return 1
+    try:
+        advice = analyze_profile_document(document, top_n=top_n, min_share=min_share)
+    except (PerformanceDataError, ValueError) as exc:
+        print(f"[performance] {exc}", file=sys.stderr)
+        return 2
+    if output_format == "json":
+        return _write_analysis_document(advice, output_path)
+    rendered = render_profile_advice(advice)
+    if output_path is None:
+        print(rendered)
+        return 0
+    try:
+        output_path.write_text(rendered + "\\n", encoding="utf-8", newline="\\n")
+    except OSError as exc:
+        print(f"[io] Could not write {output_path}: {exc}", file=sys.stderr)
+        return 1
+    print(f"Analysis written to {output_path}")
+    return 0
+
+
+def _run_compare_benchmarks_command(
+    baseline_path: Path,
+    candidate_path: Path,
+    output_path: Path | None,
+    *,
+    output_format: str,
+) -> int:
+    baseline = _load_json_document(baseline_path)
+    candidate = _load_json_document(candidate_path)
+    if baseline is None or candidate is None:
+        return 1
+    try:
+        comparison = compare_benchmark_documents(baseline, candidate)
+    except (PerformanceDataError, ValueError) as exc:
+        print(f"[performance] {exc}", file=sys.stderr)
+        return 2
+    if output_format == "json":
+        return _write_analysis_document(comparison, output_path)
+    rendered = render_benchmark_comparison(comparison)
+    if output_path is None:
+        print(rendered)
+        return 0
+    try:
+        output_path.write_text(rendered + "\\n", encoding="utf-8", newline="\\n")
+    except OSError as exc:
+        print(f"[io] Could not write {output_path}: {exc}", file=sys.stderr)
+        return 1
+    print(f"Comparison written to {output_path}")
+    return 0
+
+
 def _run_format_command(file_path: Path, *, check: bool = False, write: bool = False, output_path: Path | None = None) -> int:
     if file_path.suffix.lower() != ".rif":
         print(f"[format] Expected a .rif source file, got: {file_path}", file=sys.stderr)
@@ -709,6 +809,37 @@ def build_parser() -> argparse.ArgumentParser:
     profile_parser.add_argument(
         "--no-optimize", action="store_true",
         help="Disable compiler optimizations before profiling source files.",
+    )
+
+    analyze_profile_parser = subparsers.add_parser(
+        "analyze-profile",
+        help="Analyze a saved VM profile and rank evidence-backed optimization opportunities.",
+    )
+    analyze_profile_parser.add_argument("profile", type=Path, help="JSON output from 'rifai profile'.")
+    analyze_profile_parser.add_argument("-o", "--output", type=Path, help="Write the analysis to this path.")
+    analyze_profile_parser.add_argument(
+        "--format", choices=("text", "json"), default="text",
+        help="Human-readable advice or machine-readable JSON (default: text).",
+    )
+    analyze_profile_parser.add_argument(
+        "--top", type=int, default=10,
+        help="Maximum functions, source locations, and opcodes to rank (1..100).",
+    )
+    analyze_profile_parser.add_argument(
+        "--min-share", type=float, default=0.10,
+        help="Minimum opcode-group instruction share for heuristic recommendations (0..1; default: 0.10).",
+    )
+
+    compare_benchmarks_parser = subparsers.add_parser(
+        "compare-benchmarks",
+        help="Compare pipeline benchmark JSON reports from matching environments.",
+    )
+    compare_benchmarks_parser.add_argument("baseline", type=Path, help="Earlier benchmark JSON report.")
+    compare_benchmarks_parser.add_argument("candidate", type=Path, help="New benchmark JSON report.")
+    compare_benchmarks_parser.add_argument("-o", "--output", type=Path, help="Write the comparison to this path.")
+    compare_benchmarks_parser.add_argument(
+        "--format", choices=("text", "json"), default="text",
+        help="Human-readable comparison or machine-readable JSON (default: text).",
     )
 
     disasm_parser = subparsers.add_parser(
@@ -899,6 +1030,21 @@ def main(argv: Sequence[str] | None = None) -> int:
             output_format=args.format,
             max_trace_events=args.max_trace_events,
             optimize=not args.no_optimize,
+        )
+    if args.command == "analyze-profile":
+        return _run_analyze_profile_command(
+            args.profile,
+            args.output,
+            output_format=args.format,
+            top_n=args.top,
+            min_share=args.min_share,
+        )
+    if args.command == "compare-benchmarks":
+        return _run_compare_benchmarks_command(
+            args.baseline,
+            args.candidate,
+            args.output,
+            output_format=args.format,
         )
     if args.command == "run":
         return _run_command(args.file, optimize=not args.no_optimize)

@@ -23,6 +23,7 @@ after a successful temporary build.
 - Primitive values: `int`, `float`, `bool`, and `string`.
 - Arbitrary-precision integer arithmetic, comparison, modulo, and conversion.
 - Local/global storage, user functions, forward calls, recursion, and return values.\n- First-class function values, nested lexical closures, typed indirect calls, and reference-safe capture environments.
+- Trait methods and default methods lowered to statically resolved ordinary calls; no native trait-object ABI or vtable is required.
 - IR basic blocks, branches, loops, and block-parameter edge copies.
 - Homogeneous arrays, including nested arrays and arrays of nominal values:
   construction, indexing, assignment, `len`, `push`, and `pop`.

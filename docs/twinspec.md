@@ -13,12 +13,14 @@ For each property, TwinSpec:
    placeholders.
 2. Generates typed values from the configured domains using a reproducible
    seed.
-3. Appends one boolean assertion branch for every generated input and compiles
-   that combined source exactly once into verified typed IR and bytecode.
+3. Appends one tagged boolean assertion branch for every generated input and
+   compiles that combined source exactly once into verified typed IR and
+   bytecode. The tags distinguish property results from any ordinary output
+   printed by the user's program.
 4. Executes the same generated source on the selected targets: the Python
    reference VM, Native C11, or both.
-5. Treats a false property result, a runtime/compile failure, missing output,
-   or a VM/native output difference as a failure.
+5. Treats a false property result, a runtime/compile failure, missing property
+   markers, or any VM/native captured-output difference as a failure.
 6. Replays the first failing input in isolation, greedily shrinks its generated
    values while preserving the failure, and saves the minimized source and a
    JSON report.
@@ -117,7 +119,8 @@ input values, minimized values, backend outputs/errors, and reproducer filename.
 Shrinking is deterministic and bounded by `--minimize-budget` (64 attempts by
 default). Integers and floats move toward zero and simpler rounded values;
 booleans shrink toward false; strings shrink toward empty strings and shorter
-substrings. A candidate is retained only when it still fails on the selected
+substrings. Float inputs are rendered with round-trip decimal precision so
+small configured ranges are not rounded out of their domains. A candidate is retained only when it still fails on the selected
 targets. For VM/native mismatches, the isolated candidate is replayed against
 both targets.
 
@@ -142,6 +145,8 @@ source suite and inputs needed to reconstruct the test.
 - Shrinking replays individual cases and may invoke the native compiler many
   times. Reduce `--minimize-budget` or use `--no-minimize` for quicker
   diagnosis.
+- TwinSpec reserves two long output marker strings for generated assertions.
+  User code should not deliberately print those exact strings.
 - TwinSpec checks boolean property results and cross-target output parity. It
   is not a formal proof system and does not exhaustively cover the input space.
 

@@ -1,0 +1,328 @@
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import tomllib
+from dataclasses import asdict, dataclass
+from pathlib import Path
+from typing import Mapping, Sequence
+
+
+ATTESTATIONS = {
+    "pypi_project_ownership": (
+        "RIFAI_PYPI_OWNERSHIP_VERIFIED",
+        "The rifai project name is owned or reserved by the intended publisher.",
+    ),
+    "pypi_trusted_publisher": (
+        "RIFAI_PYPI_TRUSTED_PUBLISHER_VERIFIED",
+        "PyPI Trusted Publishing is configured for this repository, workflow, and environment.",
+    ),
+    "vscode_marketplace": (
+        "RIFAI_VSCODE_MARKETPLACE_VERIFIED",
+        "The VS Code Marketplace publisher account and publication path are verified.",
+    ),
+    "main_branch_protection": (
+        "RIFAI_MAIN_PROTECTION_ENABLED",
+        "The main branch has required reviews and required CI checks enabled.",
+    ),
+    "local_acceptance": (
+        "RIFAI_LOCAL_ACCEPTANCE_COMPLETE",
+        "The owner completed the documented clean-machine acceptance checklist.",
+    ),
+}
+
+
+@dataclass(frozen=True)
+class Finding:
+    key: str
+    status: str
+    scope: str
+    detail: str
+
+
+def _read(root: Path, relative: str) -> str | None:
+    try:
+        return (root / relative).read_text(encoding="utf-8")
+    except (OSError, UnicodeError):
+        return None
+
+
+def _license_is_declared(project: Mapping[str, object], root: Path) -> bool:
+    declaration = project.get("license")
+    if isinstance(declaration, str):
+        declared = bool(declaration.strip()) and declaration.strip().casefold() not in {
+            "noassertion",
+            "unknown",
+        }
+    elif isinstance(declaration, dict):
+        declared = bool(declaration.get("text") or declaration.get("file"))
+    else:
+        declared = False
+
+    try:
+        license_files = [
+            path for path in root.iterdir()
+            if path.is_file()
+            and (
+                path.name.upper().startswith("LICENSE")
+                or path.name.upper().startswith("COPYING")
+            )
+        ]
+    except OSError:
+        license_files = []
+    return declared and bool(license_files)
+
+
+def _tag_matches(version: str, tag: str | None) -> bool:
+    return tag is None or tag == f"v{version}"
+
+
+def _is_attested(env: Mapping[str, str], variable: str) -> bool:
+    return env.get(variable, "").strip().casefold() == "true"
+
+
+def collect_findings(
+    root: Path,
+    *,
+    release_tag: str | None = None,
+    env: Mapping[str, str] | None = None,
+) -> list[Finding]:
+    root = Path(root).resolve()
+    env = os.environ if env is None else env
+    findings: list[Finding] = []
+
+    def add(key: str, status: str, scope: str, detail: str) -> None:
+        findings.append(Finding(key, status, scope, detail))
+
+    pyproject_text = _read(root, "pyproject.toml")
+    init_text = _read(root, "src/rifai/__init__.py")
+    changelog = _read(root, "CHANGELOG.md")
+    if pyproject_text is None:
+        add("metadata.pyproject", "FAIL", "repository", "pyproject.toml is missing or unreadable.")
+        project: dict[str, object] = {}
+    else:
+        try:
+            project = tomllib.loads(pyproject_text).get("project", {})
+            if not isinstance(project, dict):
+                raise TypeError("project metadata must be a table")
+        except (tomllib.TOMLDecodeError, TypeError) as exc:
+            project = {}
+            add("metadata.pyproject", "FAIL", "repository", f"Invalid project metadata: {exc}")
+        else:
+            add("metadata.pyproject", "PASS", "repository", "Project metadata is valid TOML.")
+
+    version = str(project.get("version", ""))
+    runtime_match = re.search(
+        r'^__version__\s*=\s*["\']([^"\']+)["\']',
+        init_text or "",
+        re.MULTILINE,
+    )
+    runtime_version = runtime_match.group(1) if runtime_match else ""
+    if project.get("name") == "rifai" and version and runtime_version == version:
+        add("metadata.version_sync", "PASS", "repository", f"Python package and runtime versions agree at {version}.")
+    else:
+        add(
+            "metadata.version_sync",
+            "FAIL",
+            "repository",
+            f"Expected package name rifai and matching versions; pyproject={version!r}, runtime={runtime_version!r}.",
+        )
+
+    if changelog and re.search(rf"^##\s+{re.escape(version)}(?:\s|$)", changelog, re.MULTILINE):
+        add("metadata.changelog", "PASS", "repository", f"CHANGELOG.md contains a {version} release heading.")
+    else:
+        add("metadata.changelog", "FAIL", "repository", f"CHANGELOG.md has no release heading for {version or 'the project version'}.")
+
+    python_floor = str(project.get("requires-python", ""))
+    if python_floor == ">=3.11":
+        add("metadata.python_floor", "PASS", "repository", "The declared Python floor is >=3.11.")
+    else:
+        add("metadata.python_floor", "FAIL", "repository", f"Unexpected Python support floor: {python_floor!r}.")
+
+    if _tag_matches(version, release_tag):
+        detail = "No release tag was supplied; tag matching will run in release mode." if release_tag is None else "The release tag matches project.version."
+        add("release.tag_version", "PASS", "repository", detail)
+    else:
+        add("release.tag_version", "FAIL", "repository", f"Release tag {release_tag!r} must be v{version}.")
+
+    classifiers = project.get("classifiers", [])
+    if not isinstance(classifiers, list):
+        classifiers = []
+    if version == "1.0.0" and "Development Status :: 5 - Production/Stable" not in classifiers:
+        add("metadata.stable_classifier", "FAIL", "repository", "Version 1.0.0 requires the Production/Stable classifier.")
+    else:
+        add("metadata.stable_classifier", "PASS", "repository", "Development classifier is consistent with the current pre-1.0 version policy.")
+
+    if _license_is_declared(project, root):
+        add("release.license", "PASS", "owner", "A package license declaration and a root LICENSE/COPYING file are present.")
+    else:
+        add(
+            "release.license",
+            "BLOCKED",
+            "owner",
+            "Select the package license, declare it in pyproject.toml, and add its matching root LICENSE/COPYING text. No license was inferred.",
+        )
+
+    required_assets = [
+        "src/rifai/native/runtime.c",
+        "src/rifai/stdlib_modules/core.rif",
+        "src/rifai/stdlib_modules/math.rif",
+        "src/rifai/stdlib_modules/strings.rif",
+        "src/rifai/stdlib_modules/collections.rif",
+        "src/rifai/stdlib_modules/convert.rif",
+        "src/rifai/stdlib_modules/io.rif",
+        "src/rifai/stdlib_modules/iter.rif",
+        "src/rifai/stdlib_modules/result.rif",
+        "src/rifai/stdlib_modules/option.rif",
+    ]
+    missing_assets = [item for item in required_assets if not (root / item).is_file()]
+    try:
+        package_data = tomllib.loads(pyproject_text or "").get("tool", {}).get("setuptools", {}).get("package-data", {})
+    except (tomllib.TOMLDecodeError, AttributeError):
+        package_data = {}
+    if not missing_assets and package_data.get("rifai") == ["stdlib_modules/*.rif"] and package_data.get("rifai.native") == ["runtime.c"]:
+        add("distribution.runtime_assets", "PASS", "repository", "Standard-library source modules and the native runtime are present and declared as package data.")
+    else:
+        detail = f"Missing assets: {missing_assets}" if missing_assets else "Setuptools package-data does not include the standard library and native runtime."
+        add("distribution.runtime_assets", "FAIL", "repository", detail)
+
+    tests_workflow = _read(root, ".github/workflows/tests.yml") or ""
+    matrix_ok = all(f'"{minor}"' in tests_workflow for minor in ("3.11", "3.12", "3.13", "3.14"))
+    windows_ok = "windows-latest" in tests_workflow and "windows native runtime" in tests_workflow.casefold()
+    if matrix_ok and windows_ok and "python -m pytest -v" in tests_workflow:
+        add("ci.test_matrix", "PASS", "repository", "CI covers CPython 3.11–3.14, the full pytest suite, and Windows native runtime tests.")
+    else:
+        add("ci.test_matrix", "FAIL", "repository", "The Python matrix, full test suite, or Windows native-runtime job is missing.")
+
+    distribution_ok = all(
+        marker in tests_workflow
+        for marker in (
+            "python -m build",
+            "python -m twine check dist/*",
+            "Install the built wheel outside the source tree",
+        )
+    )
+    if distribution_ok:
+        add("ci.distribution_smoke", "PASS", "repository", "CI builds wheel/sdist, validates metadata, and installs the wheel outside the source tree.")
+    else:
+        add("ci.distribution_smoke", "FAIL", "repository", "CI is missing one or more distribution build and isolated-install checks.")
+
+    release_workflow = _read(root, ".github/workflows/release.yml") or ""
+    release_safe = all(
+        marker in release_workflow
+        for marker in (
+            "types: [published]",
+            "vars.PYPI_PUBLISH_ENABLED == 'true'",
+            "id-token: write",
+            "pypa/gh-action-pypi-publish@release/v1",
+            "production_acceptance.py --strict",
+        )
+    )
+    if release_safe:
+        add("ci.release_guard", "PASS", "repository", "Published releases require strict preflight; PyPI publication remains opt-in and uses OIDC.")
+    else:
+        add("ci.release_guard", "FAIL", "repository", "Release workflow must enforce strict preflight and retain opt-in OIDC publication.")
+
+    editor_manifest = _read(root, "editors/vscode/package.json")
+    if editor_manifest:
+        try:
+            editor = json.loads(editor_manifest)
+            editor_ok = bool(editor.get("publisher") and editor.get("engines", {}).get("vscode") and editor.get("dependencies", {}).get("vscode-languageclient"))
+        except (json.JSONDecodeError, AttributeError):
+            editor_ok = False
+    else:
+        editor_ok = False
+    if editor_ok and (root / "editors/vscode/extension.js").is_file():
+        add("distribution.vscode_package", "PASS", "repository", "VS Code extension manifest and runtime entrypoint are present.")
+    else:
+        add("distribution.vscode_package", "FAIL", "repository", "VS Code extension manifest or runtime entrypoint is incomplete.")
+
+    required_tests = [
+        "tests/unit/test_phase43_twinspec.py",
+        "tests/unit/test_phase44_security.py",
+        "tests/unit/test_phase45_observability.py",
+        "tests/unit/test_phase46_performance_intelligence.py",
+        "tests/unit/test_phase47_production_acceptance.py",
+    ]
+    missing_tests = [item for item in required_tests if not (root / item).is_file()]
+    if not missing_tests:
+        add("quality.regression_suites", "PASS", "repository", "TwinSpec, security, observability, performance, and production-acceptance regressions are present.")
+    else:
+        add("quality.regression_suites", "FAIL", "repository", f"Missing regression suites: {missing_tests}")
+
+    release_docs = _read(root, "docs/release-process.md") or ""
+    if "1.0 candidate feature freeze" in release_docs and "bytecode v8" in release_docs.casefold():
+        add("compatibility.feature_freeze", "PASS", "repository", "The 1.0 candidate compatibility freeze and bytecode v8 policy are documented.")
+    else:
+        add("compatibility.feature_freeze", "FAIL", "repository", "The release documentation must retain the language/ABI compatibility freeze.")
+
+    for key, (variable, description) in ATTESTATIONS.items():
+        if _is_attested(env, variable):
+            add(f"owner.{key}", "PASS", "owner", description)
+        else:
+            add(
+                f"owner.{key}",
+                "PENDING",
+                "owner",
+                f"Set repository Actions variable {variable}=true only after independently completing this verification: {description}",
+            )
+
+    return findings
+
+
+def release_ready(findings: Sequence[Finding]) -> bool:
+    return bool(findings) and all(item.status == "PASS" for item in findings)
+
+
+def render_text(findings: Sequence[Finding]) -> str:
+    lines = ["Rifa'i Production Acceptance", "=" * 30]
+    for item in findings:
+        lines.append(f"[{item.status:7}] {item.key}: {item.detail}")
+    passed = sum(item.status == "PASS" for item in findings)
+    blocked = sum(item.status == "BLOCKED" for item in findings)
+    pending = sum(item.status == "PENDING" for item in findings)
+    failed = sum(item.status == "FAIL" for item in findings)
+    lines.extend(
+        [
+            "",
+            f"Summary: {passed} PASS, {failed} FAIL, {blocked} BLOCKED, {pending} PENDING",
+            "Release decision: READY" if release_ready(findings) else "Release decision: NOT READY",
+        ]
+    )
+    return "\n".join(lines)
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Audit Rifa'i repository and owner-controlled production release gates.")
+    parser.add_argument("--root", type=Path, default=Path(__file__).resolve().parents[1], help="Repository root (defaults to the checkout containing this script).")
+    parser.add_argument("--release-tag", help="Release tag to validate, for example v1.0.0.")
+    parser.add_argument("--format", choices=("text", "json"), default="text", help="Report format.")
+    parser.add_argument("--strict", action="store_true", help="Exit non-zero unless every repository and owner-controlled gate is PASS.")
+    args = parser.parse_args(argv)
+
+    findings = collect_findings(args.root, release_tag=args.release_tag)
+    if args.format == "json":
+        payload = {
+            "project": "Rifa'i",
+            "ready": release_ready(findings),
+            "summary": {
+                status.lower(): sum(item.status == status for item in findings)
+                for status in ("PASS", "FAIL", "BLOCKED", "PENDING")
+            },
+            "findings": [asdict(item) for item in findings],
+        }
+        print(json.dumps(payload, indent=2, ensure_ascii=False))
+    else:
+        print(render_text(findings))
+
+    if any(item.status == "FAIL" for item in findings):
+        return 2
+    if args.strict and not release_ready(findings):
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

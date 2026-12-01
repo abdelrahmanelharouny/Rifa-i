@@ -396,6 +396,7 @@ class BytecodeOptimizer:
                 chunk=optimize_chunk(function.chunk),
                 parameter_types=function.parameter_types,
                 return_type=function.return_type,
+                capture_types=function.capture_types,
             )
             for function in module.functions
         )
@@ -433,6 +434,7 @@ class BytecodeOptimizer:
                 chunk=compact_chunk(function.chunk),
                 parameter_types=function.parameter_types,
                 return_type=function.return_type,
+                capture_types=function.capture_types,
             )
             for function in functions
         )

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
+from functools import wraps
 from typing import Final
 
 from rifai.errors.diagnostics import Diagnostic, DiagnosticPhase
@@ -66,6 +67,26 @@ _TYPE_TOKENS: Final[frozenset[TokenType]] = frozenset(
     }
 )
 
+MAX_PARSE_NESTING = 128
+
+
+def _bounded_nesting(method):
+    """Convert pathological recursive-descent nesting into a parser diagnostic."""
+    @wraps(method)
+    def guarded(self, *args, **kwargs):
+        if self._nesting_depth >= MAX_PARSE_NESTING:
+            raise self._error(
+                self._peek(),
+                f"Maximum parser nesting depth ({MAX_PARSE_NESTING}) exceeded.",
+            )
+        self._nesting_depth += 1
+        try:
+            return method(self, *args, **kwargs)
+        finally:
+            self._nesting_depth -= 1
+    return guarded
+
+
 _SYNC_STARTERS: Final[frozenset[TokenType]] = frozenset(
     {
         TokenType.FN,
@@ -112,6 +133,7 @@ class Parser:
         else:
             self._tokens = tuple(tokens)
         self._index = 0
+        self._nesting_depth = 0
         self._diagnostics: list[Diagnostic] = []
         # Enum declarations are collected from the complete token stream so
         # constructors stay distinguishable from receiver methods even when
@@ -126,6 +148,7 @@ class Parser:
     def parse(self) -> ParseResult:
         """Parse the token stream into a Program AST and accumulated diagnostics."""
         self._index = 0
+        self._nesting_depth = 0
         self._diagnostics = []
         declarations: list[Statement] = []
 
@@ -204,6 +227,7 @@ class Parser:
 
     # --- Declarations & statements -------------------------------------------
 
+    @_bounded_nesting
     def _parse_declaration(self) -> Statement | None:
         saved_index = self._index
         try:
@@ -521,6 +545,7 @@ class Parser:
         self._consume(TokenType.GREATER, "Expected '>' after type arguments.")
         return tuple(arguments)
 
+    @_bounded_nesting
     def _parse_type_annotation(self, message: str) -> TypeAnnotation:
         token = self._peek()
         if token.token_type is TokenType.FN:
@@ -656,6 +681,7 @@ class Parser:
             span=SourceSpan.between(expression.span, semi),
         )
 
+    @_bounded_nesting
     def _parse_block(self) -> BlockStatement:
         open_brace = self._consume(TokenType.LEFT_BRACE, "Expected '{'.")
         statements: list[Statement] = []
@@ -881,6 +907,7 @@ class Parser:
 
     # --- Expressions (precedence climbing via layered recursive descent) -----
 
+    @_bounded_nesting
     def _parse_expression(self) -> Expression:
         return self._parse_or()
 
@@ -965,6 +992,7 @@ class Parser:
             )
         return expr
 
+    @_bounded_nesting
     def _parse_unary(self) -> Expression:
         if (op := self._match(TokenType.MINUS, TokenType.NOT)) is not None:
             operand = self._parse_unary()

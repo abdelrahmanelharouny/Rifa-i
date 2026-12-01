@@ -249,17 +249,6 @@ class GenericSpecializer:
                     f"Trait implementation target '{concrete_type}' is not a known concrete type.",
                 )
                 continue
-            target_base, target_arguments, _target_rank = self._parse_type_shape(concrete_type)
-            if target_arguments:
-                target_template = self._generic_structs.get(target_base) or self._generic_enums.get(target_base)
-                if target_template is not None:
-                    self._check_type_arguments(
-                        target_base,
-                        target_template.type_parameters,
-                        target_template.type_parameter_bounds,
-                        target_arguments,
-                        declaration.type_annotation.span,
-                    )
             implementation_key = (trait_name, concrete_type)
             if implementation_key in self._trait_implementations:
                 self._error(
@@ -360,6 +349,26 @@ class GenericSpecializer:
                 else:
                     self._method_dispatch[dispatch_key] = generated_name
                     self._method_return_types[dispatch_key] = return_type.name
+
+        # Validate generic target bounds after every impl has been registered so
+        # forward trait implementations are independent of declaration order.
+        for declaration in program.declarations:
+            if not isinstance(declaration, TraitImplementation):
+                continue
+            target_base, target_arguments, _target_rank = self._parse_type_shape(
+                declaration.type_annotation.name
+            )
+            if not target_arguments:
+                continue
+            target_template = self._generic_structs.get(target_base) or self._generic_enums.get(target_base)
+            if target_template is not None:
+                self._check_type_arguments(
+                    target_base,
+                    target_template.type_parameters,
+                    target_template.type_parameter_bounds,
+                    target_arguments,
+                    declaration.type_annotation.span,
+                )
 
     def _error(self, span: SourceSpan, message: str) -> None:
         self._diagnostics.append(Diagnostic(

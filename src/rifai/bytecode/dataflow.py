@@ -272,6 +272,7 @@ def _execute_abstract_instruction(
             raise ValueError("Malformed function signature in CALL_INDIRECT.")
         parameters, return_type = parsed
         _pop(stack, len(parameters) + 1)
+        globals_.clear()
         if return_type != "void":
             stack.append(_UNKNOWN)
     elif opcode is Opcode.CALL:

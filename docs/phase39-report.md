@@ -54,4 +54,9 @@ analysis, generic specialization, IR, and the normal runtime.
 
 ## Validation
 
-CI results are recorded after the Phase 39 pull-request workflow completes.
+Verified on the final Phase 39 implementation in PR CI run [46719614145](https://github.com/abdelrahmanelharouny/Rifa-i/actions/runs/46719614145):
+
+- **580 passed** on each of CPython 3.11, 3.12, 3.13, and 3.14.
+- **41 passed** in the Windows native runtime suite, including VM/native parity and sandboxed file helpers.
+- VS Code VSIX package build and archive inspection succeeded.
+- Python 0.40.0 wheel and source distribution built and validated; the wheel installed in an isolated environment outside the source tree, verified its bundled `option.rif` resource and version, and passed a CLI execution smoke test.

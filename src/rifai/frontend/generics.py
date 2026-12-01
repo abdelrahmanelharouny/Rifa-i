@@ -175,8 +175,12 @@ class GenericSpecializer:
     def _replace_self_types(self, value: object, concrete_type: str) -> object:
         """Replace the trait-only Self type recursively without changing names or spans."""
         if isinstance(value, TypeAnnotation):
-            specialized = self._specialize_type_name(
-                value.name, value.span, {"Self": concrete_type}
+            # Substitute Self lexically here; concrete generic types and their
+            # bounds are specialized later, after the full trait registry exists.
+            specialized = re.sub(
+                r"(?<![A-Za-z0-9_])Self(?![A-Za-z0-9_])",
+                lambda _match: concrete_type,
+                value.name,
             )
             return replace(value, name=specialized)
         if isinstance(value, tuple):

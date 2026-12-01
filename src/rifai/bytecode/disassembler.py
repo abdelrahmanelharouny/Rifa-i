@@ -68,7 +68,9 @@ def disassemble(module: BytecodeModule) -> str:
             [
                 "",
                 f"Function: {function.name}({params}) -> {function.return_type}",
-                *_disassemble_chunk(function.chunk, module.constants),
             ]
         )
+        if function.capture_types:
+            lines.append("  Hidden captures: " + ", ".join(function.capture_types))
+        lines.extend(_disassemble_chunk(function.chunk, module.constants))
     return "\n".join(lines)

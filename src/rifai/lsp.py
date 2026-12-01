@@ -103,7 +103,6 @@ def _analyze(source: str, source_name: str | None = None) -> Analysis:
         line_offset = expanded_source[:root_source_start].count("\n")
         char_offset = root_source_start
         declarations = list(expanded.declarations)
-        imported_count = max(0, len(declarations) - root_declaration_count)
         for index, declaration in enumerate(declarations):
             declarations[index] = Compiler._remap_module_locations(
                 declaration, -line_offset, -char_offset
@@ -419,12 +418,12 @@ class LanguageServer:
         if analysis.program is not None:
             for declaration in analysis.program.declarations:
                 if isinstance(declaration, StructDeclaration):
-                    label = declaration.name
+                    label = _display_function_name(declaration.name)
                     if declaration.type_parameters:
                         label += "<" + ", ".join(item.lexeme for item in declaration.type_parameters) + ">"
-                    items.append({"label": label, "filterText": declaration.name, "kind": 7,
-                                  "detail": "struct type", "insertText": declaration.name,
-                                  "sortText": "0" + declaration.name})
+                    items.append({"label": label, "filterText": label, "kind": 7,
+                                  "detail": "struct type", "insertText": label,
+                                  "sortText": "0" + label})
                 elif isinstance(declaration, EnumDeclaration):
                     label = _display_function_name(declaration.name)
                     if declaration.type_parameters:
@@ -455,7 +454,10 @@ class LanguageServer:
         if isinstance(symbol, FunctionSymbol):
             value = f"**{_signature(symbol)}**\n\nFunction"
         else:
-            value = f"**{symbol.name}: {symbol.rifai_type.value}**\n\n{_symbol_detail(symbol)}"
+            value = (
+                f"**{symbol.name}: {_display_type_name(symbol.rifai_type.value)}**"
+                f"\n\n{_symbol_detail(symbol)}"
+            )
         return {"contents": {"kind": "markdown", "value": value},
                 "range": _token_range(doc.source, occurrence.token)}
 
@@ -502,7 +504,7 @@ class LanguageServer:
         candidate = doc.source
         for item in sorted(matches, key=lambda value: value.token.start_offset, reverse=True):
             candidate = candidate[:item.token.start_offset] + new_name + candidate[item.token.end_offset:]
-        validated = _analyze(candidate)
+        validated = _analyze(candidate, _source_path(doc.uri))
         if validated.program is None or validated.semantic is None or validated.diagnostics:
             raise RpcError(-32602, "Rename would make the document invalid or introduce a name collision.")
         return {"changes": {doc.uri: edits}}

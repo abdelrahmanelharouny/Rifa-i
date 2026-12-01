@@ -908,9 +908,13 @@ class SemanticAnalyzer:
     def _analyze_match_expression(self, expr: MatchExpression) -> StaticType:
         subject_type = self._analyze_expression(expr.subject)
         if not isinstance(subject_type, UserDefinedType) or subject_type.kind != "enum":
-            self._error(expr.subject.span,
-                        f"'match' requires an enum value, got '{subject_type.value}'.")
+            self._error(
+                expr.subject.span,
+                f"'match' requires an enum value, got '{subject_type.value}'.",
+            )
             for arm in expr.arms:
+                if arm.guard is not None:
+                    self._analyze_expression(arm.guard)
                 self._analyze_expression(arm.body)
             return RifaiType.ERROR
 
@@ -919,43 +923,72 @@ class SemanticAnalyzer:
             self._error(expr.subject.span, f"Unknown enum type '{subject_type.name}'.")
             return RifaiType.ERROR
 
+        all_variants = {item.name for item in declaration.variants}
         seen_variants: set[str] = set()
         wildcard_seen = False
         result_type: StaticType | None = None
-        for arm_index, arm in enumerate(expr.arms):
+
+        for arm in expr.arms:
             if wildcard_seen:
-                self._error(arm.span, "A wildcard match arm must be the final arm.")
+                self._error(arm.span, "An unguarded wildcard match arm must be the final arm.")
+
             self._symbol_table.enter_scope("match-arm")
             try:
+                variant: EnumVariant | None = None
                 if arm.wildcard:
-                    if wildcard_seen:
-                        self._error(arm.span, "A match expression can contain only one wildcard arm.")
-                    wildcard_seen = True
                     if arm.bindings:
                         self._error(arm.span, "A wildcard pattern cannot bind enum payload values.")
+                    if arm.guard is None:
+                        if wildcard_seen:
+                            self._error(arm.span, "A match expression can contain only one unguarded wildcard arm.")
+                        if seen_variants == all_variants:
+                            self._error(arm.span, "Unreachable wildcard match arm; all enum variants are already covered.")
+                        wildcard_seen = True
                 else:
                     if arm.enum_name != declaration.name:
                         self._error(
                             arm.enum_token and SourceSpan.from_token(arm.enum_token) or arm.span,
                             f"Pattern enum '{arm.enum_name}' does not match subject enum '{declaration.name}'.",
                         )
-                    variant = next((item for item in declaration.variants if item.name == arm.variant_name), None)
+                    variant = next(
+                        (item for item in declaration.variants if item.name == arm.variant_name),
+                        None,
+                    )
                     if variant is None:
-                        self._error(arm.variant_token and SourceSpan.from_token(arm.variant_token) or arm.span,
-                                    f"Enum '{declaration.name}' has no variant '{arm.variant_name}'.")
+                        self._error(
+                            arm.variant_token and SourceSpan.from_token(arm.variant_token) or arm.span,
+                            f"Enum '{declaration.name}' has no variant '{arm.variant_name}'.",
+                        )
                     else:
                         if variant.name in seen_variants:
-                            self._error(arm.span, f"Duplicate match arm for '{declaration.name}.{variant.name}'.")
-                        seen_variants.add(variant.name)
+                            if arm.guard is None:
+                                self._error(
+                                    arm.span,
+                                    f"Duplicate match arm for '{declaration.name}.{variant.name}'.",
+                                )
+                            else:
+                                self._error(
+                                    arm.span,
+                                    f"Unreachable match arm for '{declaration.name}.{variant.name}'; "
+                                    "an earlier unguarded arm already covers this variant.",
+                                )
+                        if arm.guard is None:
+                            seen_variants.add(variant.name)
                         self._match_variant_bindings[id(arm)] = variant
+
                         if len(arm.bindings) != len(variant.payload_types):
-                            self._error(arm.span,
-                                f"Pattern '{declaration.name}.{variant.name}' expects {len(variant.payload_types)} binding(s), got {len(arm.bindings)}.")
+                            self._error(
+                                arm.span,
+                                f"Pattern '{declaration.name}.{variant.name}' expects "
+                                f"{len(variant.payload_types)} binding(s), got {len(arm.bindings)}.",
+                            )
                         symbols: list[VariableSymbol] = []
                         for index, token in enumerate(arm.bindings):
                             if index >= len(variant.payload_types):
                                 break
-                            payload_type = self._resolve_type(variant.payload_types[index].name) or RifaiType.ERROR
+                            payload_type = self._resolve_type(
+                                variant.payload_types[index].name
+                            ) or RifaiType.ERROR
                             symbol = VariableSymbol(
                                 name=token.lexeme,
                                 rifai_type=payload_type,
@@ -965,27 +998,42 @@ class SemanticAnalyzer:
                                 scope_depth=self._symbol_table.current_scope.depth,
                             )
                             if not self._symbol_table.define_variable(symbol):
-                                self._error(SourceSpan.from_token(token),
-                                            f"Duplicate payload binding '{token.lexeme}' in match arm.")
+                                self._error(
+                                    SourceSpan.from_token(token),
+                                    f"Duplicate payload binding '{token.lexeme}' in match arm.",
+                                )
                             else:
                                 symbols.append(symbol)
                         self._pattern_bindings[id(arm)] = tuple(symbols)
+
+                if arm.guard is not None:
+                    guard_type = self._analyze_expression(arm.guard)
+                    if not is_error_type(guard_type) and guard_type is not RifaiType.BOOL:
+                        self._error(
+                            arm.guard.span,
+                            f"A match guard must have type 'bool', got '{guard_type.value}'.",
+                        )
+
                 body_type = self._analyze_expression(arm.body)
             finally:
                 self._symbol_table.exit_scope()
+
             if body_type is RifaiType.VOID:
                 self._error(arm.body.span, "A match arm must produce a non-void value.")
             if result_type is None:
                 result_type = body_type
             elif not is_error_type(body_type) and body_type != result_type:
-                self._error(arm.body.span,
-                            f"Match arm type mismatch: expected '{result_type.value}', got '{body_type.value}'.")
+                self._error(
+                    arm.body.span,
+                    f"Match arm type mismatch: expected '{result_type.value}', got '{body_type.value}'.",
+                )
 
-        all_variants = {item.name for item in declaration.variants}
         missing = sorted(all_variants - seen_variants)
         if missing and not wildcard_seen:
-            self._error(expr.span,
-                        "Non-exhaustive match; missing variant(s): " + ", ".join(missing) + ".")
+            self._error(
+                expr.span,
+                "Non-exhaustive match; missing variant(s): " + ", ".join(missing) + ".",
+            )
         return result_type or RifaiType.ERROR
 
     def _analyze_array_literal(

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.42.0 — Phase 41
+
+- Added guarded enum pattern matching with typed boolean guards evaluated after payload bindings.
+- Preserved exhaustive match checking by excluding guarded arms from coverage and lowered guard failures to the next arm in shared VM/native IR.
+- Added parser, formatter, semantic, short-circuit, VM/native, and invalid-guard regression coverage.
+
+
 ## 0.41.0 — Phase 40
 
 - Validated lockfiles as complete dependency graphs before fetching archives; reject omitted, incompatible, duplicated, and unreachable dependencies.

@@ -164,6 +164,8 @@ def _walk(root: ASTNode):
     elif isinstance(root, MatchExpression):
         yield from _walk(root.subject)
         for arm in root.arms:
+            if arm.guard is not None:
+                yield from _walk(arm.guard)
             yield from _walk(arm.body)
 
 
@@ -235,6 +237,8 @@ def _walk_all(root: ASTNode):
     elif isinstance(root, MatchExpression):
         yield from _walk_all(root.subject)
         for arm in root.arms:
+            if arm.guard is not None:
+                yield from _walk_all(arm.guard)
             yield from _walk_all(arm.body)
 
 
@@ -990,20 +994,31 @@ class ASTToIR:
         subject = self._compile_value(expression.subject)
         join_id = self._new_block((self._type_of(expression),))
         join_value = self._blocks[join_id].parameters[0].value_id
-        current_test = self._current
-        if current_test is None:
+        if self._current is None:
             raise RuntimeError("Match subject did not leave an active block.")
 
         for index, arm in enumerate(expression.arms):
-            body_id = self._new_block()
             is_last = index == len(expression.arms) - 1
-            if arm.wildcard or is_last:
-                self._terminate(IRJump(body_id, (), False, self._location(arm.span)))
+            # A failed pattern or guard proceeds to the next arm. Semantic
+            # exhaustiveness guarantees that a valid source has a final
+            # unguarded fallback for every still-possible enum value.
+            needs_fallback = arm.guard is not None or (
+                not arm.wildcard and not is_last
+            )
+            next_test = self._new_block() if needs_fallback else None
+            body_id = self._new_block()
+
+            if arm.wildcard or (is_last and arm.guard is None):
+                self._terminate(
+                    IRJump(body_id, (), False, self._location(arm.span))
+                )
                 self._set_current(body_id)
             else:
                 variant = self._semantic.match_variant_bindings.get(id(arm))
                 if variant is None:
                     raise ValueError("Missing semantic enum-variant match binding.")
+                if next_test is None:
+                    raise RuntimeError("A non-final enum pattern needs a fallback block.")
                 test = self._emit(
                     Opcode.ENUM_IS,
                     (subject,),
@@ -1013,7 +1028,6 @@ class ASTToIR:
                 )
                 if test is None:
                     raise RuntimeError("ENUM_IS did not produce a boolean value.")
-                next_test = self._new_block()
                 self._terminate(IRBranch(
                     condition=test,
                     false_target=next_test,
@@ -1041,12 +1055,29 @@ class ASTToIR:
                         raise RuntimeError("ENUM_GET did not produce a payload value.")
                     self._store(symbol, payload_value, SourceSpan.from_token(token))
 
+            if arm.guard is not None:
+                if next_test is None:
+                    raise RuntimeError("A guarded pattern requires a fallback block.")
+                guard_value = self._compile_value(arm.guard)
+                guarded_body = self._new_block()
+                self._terminate(IRBranch(
+                    condition=guard_value,
+                    false_target=next_test,
+                    true_target=guarded_body,
+                    false_arguments=(),
+                    true_arguments=(),
+                    location=self._location(arm.guard.span),
+                ))
+                self._set_current(guarded_body)
+
             arm_value = self._compile_value(arm.body)
             if self._current is not None:
-                self._terminate(IRJump(join_id, (arm_value,), False, self._location(arm.body.span)))
+                self._terminate(
+                    IRJump(join_id, (arm_value,), False, self._location(arm.body.span))
+                )
                 self._set_current(None)
 
-            if not arm.wildcard and not is_last:
+            if next_test is not None:
                 self._set_current(next_test)
 
         self._set_current(join_id)

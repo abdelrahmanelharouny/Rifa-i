@@ -112,7 +112,7 @@ def test_dap_rejects_excessively_nested_json_before_decoding() -> None:
         + nested
         + "}"
     ).encode("utf-8")
-    framed = f"Content-Length: {len(payload)}\\r\\n\\r\\n".encode("ascii") + payload
+    framed = f"Content-Length: {len(payload)}\r\n\r\n".encode("ascii") + payload
     adapter = RifaIDebugAdapter(BytesIO(framed), BytesIO())
 
     try:

@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=61.0"]
+requires = ["setuptools>=77.0.3"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -7,6 +7,8 @@ name = "rifai"
 version = "0.48.0"
 description = "Rifa'i programming language compiler, bytecode VM, and native C11 backend"
 readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
 requires-python = ">=3.11"
 keywords = ["programming-language", "compiler", "bytecode", "virtual-machine", "native-compilation"]
 classifiers = [

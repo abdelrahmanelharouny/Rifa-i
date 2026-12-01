@@ -50,29 +50,43 @@ def _read(root: Path, relative: str) -> str | None:
 
 
 def _license_is_declared(project: Mapping[str, object], root: Path) -> bool:
+    """Require PEP 639 SPDX metadata and a matching root-level license file."""
+    root = Path(root).resolve()
     declaration = project.get("license")
-    if isinstance(declaration, str):
-        declared = bool(declaration.strip()) and declaration.strip().casefold() not in {
-            "noassertion",
-            "unknown",
-        }
-    elif isinstance(declaration, dict):
-        declared = bool(declaration.get("text") or declaration.get("file"))
-    else:
-        declared = False
+    if not isinstance(declaration, str) or not declaration.strip():
+        return False
+    if declaration.strip().casefold() in {"noassertion", "unknown"}:
+        return False
 
-    try:
-        license_files = [
-            path for path in root.iterdir()
-            if path.is_file()
-            and (
-                path.name.upper().startswith("LICENSE")
-                or path.name.upper().startswith("COPYING")
-            )
-        ]
-    except OSError:
-        license_files = []
-    return declared and bool(license_files)
+    patterns = project.get("license-files")
+    if not isinstance(patterns, list) or not patterns:
+        return False
+
+    for pattern in patterns:
+        if not isinstance(pattern, str) or not pattern.strip():
+            return False
+        candidate = Path(pattern)
+        if candidate.is_absolute() or ".." in candidate.parts:
+            return False
+        try:
+            matches = root.glob(pattern)
+            for path in matches:
+                try:
+                    path.resolve().relative_to(root)
+                except ValueError:
+                    continue
+                if (
+                    path.is_file()
+                    and path.parent.resolve() == root
+                    and (
+                        path.name.upper().startswith("LICENSE")
+                        or path.name.upper().startswith("COPYING")
+                    )
+                ):
+                    return True
+        except (OSError, ValueError):
+            continue
+    return False
 
 
 def _tag_matches(version: str, tag: str | None) -> bool:
@@ -156,13 +170,18 @@ def collect_findings(
         add("metadata.stable_classifier", "PASS", "repository", "Development classifier is consistent with the current pre-1.0 version policy.")
 
     if _license_is_declared(project, root):
-        add("release.license", "PASS", "owner", "A package license declaration and a root LICENSE/COPYING file are present.")
+        add(
+            "release.license",
+            "PASS",
+            "repository",
+            "An SPDX license expression and matching root license text are declared through PEP 639 metadata (license and license-files).",
+        )
     else:
         add(
             "release.license",
             "BLOCKED",
             "owner",
-            "Select the package license, declare it in pyproject.toml, and add its matching root LICENSE/COPYING text. No license was inferred.",
+            "Select an SPDX package license, declare it with PEP 639 license and license-files metadata, and add the matching root LICENSE/COPYING text.",
         )
 
     required_assets = [

@@ -57,6 +57,10 @@ Rifa'i (.rif) is a custom statically typed programming language with a Python-ho
 
 The current development version is **0.48.0**. Release tags use the form `vX.Y.Z`; see [the release process](docs/release-process.md) for building, verifying, and publishing Python distributions and the VS Code extension. The package requires Python 3.11 or newer. The 1.0 candidate language surface remains feature-frozen; TwinSpec, Phase 44 security checks, and Phase 45/46 profiling and performance analysis are tooling-only layers.
 
+## License
+
+The Rifa'i Python distribution is licensed under the **MIT License**. The SPDX license expression and license-file inclusion are declared with PEP 639 metadata in `pyproject.toml`; see [LICENSE](LICENSE) for the complete terms.
+
 ## Quick Start
 
 ```bash

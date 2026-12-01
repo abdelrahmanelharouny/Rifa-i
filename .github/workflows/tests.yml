@@ -302,6 +302,43 @@ jobs:
           python -m build
           python -m twine check dist/*
 
+      - name: Verify MIT license metadata and files in built distributions
+        run: |
+          python - <<'PY'
+          from pathlib import Path, PurePosixPath
+          import tarfile
+          from zipfile import ZipFile
+
+          wheels = list(Path("dist").glob("*.whl"))
+          sdists = list(Path("dist").glob("*.tar.gz"))
+          assert len(wheels) == 1, wheels
+          assert len(sdists) == 1, sdists
+
+          with ZipFile(wheels[0]) as wheel:
+              names = wheel.namelist()
+              metadata_path = next(name for name in names if name.endswith(".dist-info/METADATA"))
+              metadata = wheel.read(metadata_path).decode("utf-8")
+              assert "License-Expression: MIT" in metadata
+              license_path = next(
+                  name for name in names
+                  if name.endswith(".dist-info/licenses/LICENSE")
+              )
+              assert wheel.read(license_path).startswith(b"MIT License")
+
+          with tarfile.open(sdists[0], "r:gz") as sdist:
+              members = sdist.getmembers()
+              pkg_info = next(member for member in members if member.name.endswith("/PKG-INFO"))
+              metadata = sdist.extractfile(pkg_info).read().decode("utf-8")
+              assert "License-Expression: MIT" in metadata
+              license_member = next(
+                  member for member in members
+                  if PurePosixPath(member.name).name == "LICENSE"
+              )
+              assert sdist.extractfile(license_member).read().startswith(b"MIT License")
+
+          print("Verified MIT SPDX metadata and LICENSE text in wheel and sdist")
+          PY
+
       - name: Install the built wheel outside the source tree
         run: |
           python -m venv /tmp/rifai-wheel-venv

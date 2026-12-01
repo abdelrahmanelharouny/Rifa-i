@@ -56,6 +56,18 @@ print(read_value());
 """,
             ("42",),
         ),
+        (
+            """
+fn make_reader<T>(value: T) -> fn()->T {
+    return fn() -> T { return value; };
+}
+let read_int = make_reader<int>(42);
+let read_string = make_reader<string>("Rifa'i");
+print(read_int());
+print(read_string());
+""",
+            ("42", "Rifa'i"),
+        ),
     ],
 )
 def test_native_closure_execution_matches_vm(tmp_path: Path, source: str, expected: tuple[str, ...]):

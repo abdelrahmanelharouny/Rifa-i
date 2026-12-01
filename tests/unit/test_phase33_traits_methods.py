@@ -266,7 +266,7 @@ struct Point { x: int, }
 impl contracts::Renderable for Point {
     fn render(self: Point) -> string { return to_string(self.x); }
 }
-fn display<T: Renderable>(value: T) -> string { return value.render(); }
+fn display<T: contracts::Renderable>(value: T) -> string { return value.render(); }
 print(display(Point(42)));
 """
     path = tmp_path / "main.rif"

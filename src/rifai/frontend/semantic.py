@@ -596,6 +596,7 @@ class SemanticAnalyzer:
             )
             return
 
+        symbol = self._capture_if_needed(symbol)
         if id(symbol) in self._captured_symbol_ids:
             self._error(
                 SourceSpan.from_token(stmt.name_token),
@@ -1370,6 +1371,7 @@ class SemanticAnalyzer:
                 for argument in expr.arguments:
                     self._analyze_expression(argument)
                 return RifaiType.ERROR
+            symbol = self._capture_if_needed(symbol)
             self._indirect_call_bindings[id(expr)] = symbol
             if len(expr.arguments) != len(signature.parameter_types):
                 self._error(

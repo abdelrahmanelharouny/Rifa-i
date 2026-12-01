@@ -10,6 +10,7 @@ from rifai.bytecode.serializer import BytecodeFormatError
 from rifai.frontend.lexer import Lexer
 from rifai.frontend.parser import Parser
 from rifai.lsp import read_message, serve
+from rifai.vm.dap import DAPProtocolError, RifaIDebugAdapter
 from rifai.vm.machine import MAX_RUNTIME_VALUE_NESTING
 
 
@@ -86,7 +87,7 @@ def test_vm_nested_runtime_value_validation_has_a_depth_limit() -> None:
     assert not VirtualMachine._matches_type(value, nested_type)
 
 
-def test_lsp_turns_json_recursion_overflow_into_parse_error_response() -> None:
+def test_lsp_rejects_excessively_nested_json_with_parse_error_response() -> None:
     nested = "[" * 1_400 + "0" + "]" * 1_400
     payload = (
         '{"jsonrpc":"2.0","id":7,"method":"initialize","params":'
@@ -102,6 +103,24 @@ def test_lsp_turns_json_recursion_overflow_into_parse_error_response() -> None:
     response = json.loads(response_body.decode("utf-8"))
     assert response["error"]["code"] == -32700
 
+
+
+def test_dap_rejects_excessively_nested_json_before_decoding() -> None:
+    nested = "[" * 1_400 + "0" + "]" * 1_400
+    payload = (
+        '{"seq":1,"type":"request","command":"initialize","arguments":'
+        + nested
+        + "}"
+    ).encode("utf-8")
+    framed = f"Content-Length: {len(payload)}\\r\\n\\r\\n".encode("ascii") + payload
+    adapter = RifaIDebugAdapter(BytesIO(framed), BytesIO())
+
+    try:
+        adapter._read_message()
+    except DAPProtocolError as exc:
+        assert "nesting exceeds the limit" in str(exc)
+    else:
+        raise AssertionError("Deeply nested DAP JSON unexpectedly decoded.")
 
 def test_deterministic_source_fuzz_corpus_never_escapes_parser_diagnostics() -> None:
     generator = random.Random(0x44_2026)

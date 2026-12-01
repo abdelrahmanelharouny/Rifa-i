@@ -1,6 +1,6 @@
 # Rifa'i Compiler Architecture
 
-Rifa'i is a statically typed language implemented in Python. Its compiler translates .rif source files into custom .rbc bytecode, which is verified, serialized, and executed by the Rifa'i VM.
+Rifa'i is a statically typed programming language with a Python-hosted compiler, a versioned bytecode VM, and an optional native C11 compilation target. The normal source pipeline lowers through typed IR; verified programs can be emitted as bytecode v8 for the reference VM or compiled to a standalone native executable.
 
 ## 1. Complete Pipeline
 
@@ -86,7 +86,7 @@ Each function and the main program receive deterministic local-slot maps. Parame
 
 Expressions become typed virtual values and explicit-input operations. If/else-if and while statements become explicit basic blocks and terminators. Since source variables are represented by local/global loads and stores, transient expression values are block-local and control-flow edges do not need to carry hidden operand-stack state. Every operation and terminator retains its source location. The existing bytecode CodeGenerator remains available as a compatibility/reference API, but Compiler.compile() uses ASTToIR.
 
-Logical and/or retain eager evaluation semantics in version 1: the left operand is evaluated before the right operand and the logical opcode.
+Logical `and` / `or` use short-circuit evaluation: the right operand is evaluated only when the left operand does not determine the result. The compiler lowers this behavior through explicit control-flow blocks and merges.
 
 ## 5. Function Calls and VM Frames
 
@@ -94,7 +94,7 @@ A version 2 bytecode module contains one main chunk and a function table. Each f
 
 The VM uses a shared operand stack and a separate call-frame stack. Each frame owns its code chunk, its private execution stream, instruction pointer, local storage, return type, and operand-stack baseline. CALL validates arguments and reuses the extracted argument slice as the callee's local array, avoiding a second full-sized local allocation and element-by-element copy. RETURN restores the caller and pushes a result only for non-void functions.
 
-When debugger observation is disabled, the VM may prepare a private runtime stream containing superinstructions for integer-local updates (`LOAD_LOCAL; CONSTANT; ADD; STORE_LOCAL`), materialized updates (`LOAD_LOCAL; LOAD_LOCAL/CONSTANT; ADD; STORE_LOCAL; LOAD_LOCAL; STORE_LOCAL`), and comparisons followed by conditional branches (`LOAD_LOCAL; LOAD_LOCAL/CONSTANT; comparison; STORE_LOCAL; LOAD_LOCAL; JUMP_IF_FALSE`). The preparation pass avoids fusing any instruction targeted by a branch, remaps control-flow targets in the private stream, and retains references to the original instructions for precise runtime diagnostics. Each fused operation counts as its original four logical instructions while requiring one interpreter dispatch. If the instruction budget is too small to execute the complete fusion, or a hand-authored bytecode value does not meet the integer specialization, the frame deoptimizes to its original stream. Materialized arithmetic-result and boolean-condition local slots are written by the fused operation before control continues. Debugger callbacks always use the original stream and therefore retain one snapshot per source bytecode instruction. These transformations are runtime-only: the bytecode v7 schema and serialized modules are unchanged.
+When debugger observation is disabled, the VM may prepare a private runtime stream containing superinstructions for integer-local updates (`LOAD_LOCAL; CONSTANT; ADD; STORE_LOCAL`), materialized updates (`LOAD_LOCAL; LOAD_LOCAL/CONSTANT; ADD; STORE_LOCAL; LOAD_LOCAL; STORE_LOCAL`), and comparisons followed by conditional branches (`LOAD_LOCAL; LOAD_LOCAL/CONSTANT; comparison; STORE_LOCAL; LOAD_LOCAL; JUMP_IF_FALSE`). The preparation pass avoids fusing any instruction targeted by a branch, remaps control-flow targets in the private stream, and retains references to the original instructions for precise runtime diagnostics. Each fused operation counts as its original four logical instructions while requiring one interpreter dispatch. If the instruction budget is too small to execute the complete fusion, or a hand-authored bytecode value does not meet the integer specialization, the frame deoptimizes to its original stream. Materialized arithmetic-result and boolean-condition local slots are written by the fused operation before control continues. Debugger callbacks always use the original stream and therefore retain one snapshot per source bytecode instruction. These transformations are runtime-only: the bytecode v8 schema and serialized modules are unchanged.
 
 Function chunks can call any function in the module, including themselves and functions declared later. This supports direct recursion, mutual recursion, and forward references. A configurable call-depth limit prevents unbounded recursion from exhausting the host stack; execution, operand-stack, string-size, and captured-output limits are also enforced.
 
@@ -103,7 +103,17 @@ Function chunks can call any function in the module, including themselves and fu
 - Version 1: Main chunk only; retained as a readable and executable legacy format.
 - Version 2: Adds a function table with typed signatures and function chunks, plus CALL and RETURN instructions.
 
-The serializer writes version 2 by default and continues to read version 1. The verifier checks the main chunk and every function chunk independently, including call targets, arity, local slots, jump targets, stack underflow, stack-height merge consistency, return-stack discipline, terminal instructions, source-map coordinates, and structural complexity bounds.
+The compiler emits bytecode v8 by default. The serializer, verifier, and VM retain readability and execution support for versions 1 through 8. Version 8 adds lexical-closure metadata and the MAKE_CLOSURE / CALL_INDIRECT instructions; the earlier version milestones are:
+- Version 1: Main chunk only.
+- Version 2: Function table, typed signatures, CALL, and RETURN.
+- Version 3: Embedded source and local-symbol debug metadata.
+- Version 4: Typed collection construction, indexing, mutation, length, append, and pop.
+- Version 5: Struct and unit-enum construction and field operations.
+- Version 6: Typed enum payloads, variant tests, and payload extraction.
+- Version 7: Recursive typed arrays and generic nominal type metadata.
+- Version 8: Function values, lexical captures, closure construction, and indirect calls.
+
+The verifier checks the main chunk and every function chunk independently, including call targets, arity, local slots, jump targets, stack underflow, stack-height merge consistency, return-stack discipline, terminal instructions, source-map coordinates, and structural complexity bounds.
 
 ## 6. Optimization
 
@@ -162,25 +172,31 @@ Structs lower to STRUCT_NEW, FIELD_GET, and FIELD_SET operations. Struct constru
 
 The intrinsic library adds checked numeric, conversion, and string operations. File functions are implemented in the VM but are not automatically available to embedded hosts: the default VM disables file I/O. A host may explicitly grant a file_root capability, and the CLI, interactive debugger, and DAP launch grant only the launched project's directory. Paths are resolved under that root; traversal and symlink escapes are rejected. Reads/writes are bounded UTF-8 text operations, and writes use atomic replacement.
 
-Bytecode v5 added nominal struct/unit-enum instruction contracts and allowed nominal names in function and debugger metadata. Bytecode v6 adds typed enum payload construction and enum pattern-test/payload-extraction instructions. Bytecode v7 adds ARRAY_NEW_TYPED for nested arrays and arrays of nominal values, and recursive type names in signatures/debug metadata. The serializer, verifier, and VM support bytecode versions 1–7; the direct source compiler emits v7. Compatibility APIs continue to lift and lower previously verified bytecode modules without upgrading their format.
+Bytecode v5 added nominal struct/unit-enum instruction contracts and allowed nominal names in function and debugger metadata. Bytecode v6 adds typed enum payload construction and enum pattern-test/payload-extraction instructions. Bytecode v7 adds typed construction for nested arrays and arrays of nominal values, plus recursive type names in signatures/debug metadata. Bytecode v8 adds closure capture metadata and MAKE_CLOSURE / CALL_INDIRECT. The serializer, verifier, and VM support bytecode versions 1–8; the direct source compiler emits v8. Compatibility APIs continue to lift and lower previously verified bytecode modules without upgrading their format.
 
 ## 11. Project Phases
 
-- Phase 1: Language specification and Lexer.
-- Phase 2: AST, Parser, Symbol Table, and Semantic Analyzer.
-- Phase 3: Bytecode model, serializer, verifier, disassembler, and VM core.
-- Phase 4: AST-to-bytecode code generation, function chunks, call frames, and full source execution.
-- Phase 5: Conservative optimization, runtime and bytecode hardening, reproducible benchmarks, examples, and final delivery.
-- Phase 9: Bytecode control-flow graph construction, basic-block and edge modeling, reachability analysis, and structured inspection output.
-- Phase 10: CFG-aware constant propagation, branch simplification, unreachable-block elimination, and profitable local common-subexpression elimination.
-- Phase 11: Typed explicit-value IR, block parameters, verified lifting/lowering, canonical value numbering, dominator analysis, and multi-pass compiler integration.
-- Phase 12: IR-native scalar constant propagation/folding, constant-branch simplification, unreachable-block elimination, and bounded fixed-point optimization.
-- Phase 13: Direct semantic-AST-to-IR lowering for main/functions, explicit source-level control flow, debug metadata preservation, and direct IR-driven source compilation.
-- Phase 14: Dominance-aware global CSE, copy propagation, conservative dead-code elimination, natural-loop LICM, explicit side-effect/trap analysis, dominance verification, and materialized-value bytecode lowering.
-- Phase 23: Runtime-only integer superinstructions, control-flow-safe dispatch-stream preparation, debugger-preserving deoptimization, reduced user-call frame copying, and logical-versus-physical dispatch measurement.
+The current implementation is the result of the following milestones:
 
-- Phase 15: Relative source imports, nominal structs/enums, inferred local types, standard library expansion, capability-based text I/O, and bytecode v5 with v1–v4 compatibility.
-
+- **Phases 1–8 — Language and execution foundation:** Specification, lexer/parser, static semantic analysis, bytecode and VM, compiler pipeline, CLI, debugger/editor foundation, and typed arrays.
+- **Phases 9–14 — Compiler analysis and optimization:** CFG/data-flow analysis, typed IR, direct AST-to-IR compilation, and verified optimization passes.
+- **Phase 15 — Modules and nominal types:** Relative modules, structs/enums, inferred locals, standard-library operations, and sandboxed file capabilities.
+- **Phases 16–19 — Advanced language constructs:** Structured control flow, algebraic data types and pattern matching, generic functions, generic nominal types, and recursive collections.
+- **Phase 20 — Module and memory model:** Namespaced imports, visibility, package resolution, reference semantics, and managed heap tracking.
+- **Phase 21 — Developer toolchain:** REPL, formatter, LSP improvements, safe debugger watch expressions, and golden-output tests.
+- **Phases 22–23 — VM performance:** Benchmarks, reduced scalar push overhead, runtime superinstructions, and debugger-preserving deoptimization.
+- **Phases 24–26 — Native runtime:** C11 compilation, cross-backend runtime features, memory collection, resource limits, and platform-specific file I/O.
+- **Phases 27–28 — Package ecosystem:** Project manifests, SemVer resolution, lockfiles, registries, path dependencies, workspaces, and registry interoperability.
+- **Phase 29 — Native FFI:** C-to-Rifa'i shared-library exports and explicit Rifa'i-to-C bindings with documented ABI constraints.
+- **Phase 30 — Language evolution:** Marker traits, array iteration, and typed Result foundations.
+- **Phase 31 — Workspace builds:** Manifest-driven package and dependency-first workspace compilation.
+- **Phase 31.5 — Stabilization and hardening:** Optimizer, debugger-source, DAP, and lexer security fixes.
+- **Phase 32 — First-class functions and closures:** Structural function types, lambdas, by-value lexical captures, and indirect calls (bytecode v8).
+- **Phase 33 — Traits and static dispatch:** Required/default methods, checked implementations, Self substitution, and generic trait bounds.
+- **Phase 34 — Structured error handling:** Typed Result propagation and transformation/recovery combinators.
+- **Phase 35 — Generalized iterators:** Associated Item types, custom iterator implementations, and standard range/Unicode iterators.
+- **Phase 36 — Language maturity and runtime parity:** Import-aware LSP, current VS Code grammar, and integrated VM/native regression coverage.
+- **Phase 37 — Stability and release readiness:** Documentation alignment, distribution verification, multi-version CI, and reproducible release workflows.
 
 ## 14. Native C11 Backend
 

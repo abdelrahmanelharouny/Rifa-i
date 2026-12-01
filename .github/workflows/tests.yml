@@ -14,7 +14,11 @@ permissions:
 
 jobs:
   test:
-    name: Python 3.11 test suite
+    name: Python ${{ matrix.python-version }} test suite
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.12", "3.13", "3.14"]
     runs-on: ubuntu-latest
     steps:
       - name: Check out repository
@@ -23,7 +27,7 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
-          python-version: "3.11"
+          python-version: "${{ matrix.python-version }}"
           cache: pip
 
       - name: Install project and test dependencies
@@ -265,6 +269,48 @@ jobs:
         run: |
           python benchmarks/benchmark_native.py --iterations 100 --repeat 1 --warmup 0 --json /tmp/rifai-phase24-native-bench.json
           python -c "import json; p=json.load(open('/tmp/rifai-phase24-native-bench.json', encoding='utf-8')); assert p['expected_output'] == ['4950']; assert p['reference_vm']['median_ms'] > 0 and p['native_process']['median_ms'] > 0; assert p['native_compiler']"
+
+  distribution-smoke:
+    name: Build and install Python distributions
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Build and validate wheel and source distribution
+        run: |
+          python -m pip install --upgrade pip build twine
+          python -m build
+          python -m twine check dist/*
+
+      - name: Install the built wheel outside the source tree
+        run: |
+          python -m venv /tmp/rifai-wheel-venv
+          /tmp/rifai-wheel-venv/bin/python -m pip install --upgrade pip
+          /tmp/rifai-wheel-venv/bin/python -m pip install --no-deps dist/*.whl
+          /tmp/rifai-wheel-venv/bin/rifai --version
+          /tmp/rifai-wheel-venv/bin/python - <<'PY'
+          from importlib.resources import files
+          import rifai
+
+          assert rifai.__version__ == "0.38.0"
+          package = files("rifai")
+          assert package.joinpath("stdlib_modules/result.rif").is_file()
+          assert package.joinpath("stdlib_modules/iter.rif").is_file()
+          assert package.joinpath("native/runtime.c").is_file()
+          print("Installed wheel resources and version verified")
+          PY
+          mkdir -p /tmp/rifai-wheel-smoke
+          printf 'print(40 + 2);\n' > /tmp/rifai-wheel-smoke/main.rif
+          /tmp/rifai-wheel-venv/bin/rifai run /tmp/rifai-wheel-smoke/main.rif > /tmp/rifai-wheel-smoke/output.txt
+          python -c "from pathlib import Path; assert Path('/tmp/rifai-wheel-smoke/output.txt').read_text(encoding='utf-8').strip() == '42'"
 
   windows-native-runtime:
     name: Windows native runtime tests

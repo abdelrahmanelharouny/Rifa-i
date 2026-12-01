@@ -4,14 +4,33 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "rifai"
-version = "0.37.0"
+version = "0.38.0"
 description = "Rifa'i programming language compiler, bytecode VM, and native C11 backend"
 readme = "README.md"
 requires-python = ">=3.11"
+keywords = ["programming-language", "compiler", "bytecode", "virtual-machine", "native-compilation"]
+classifiers = [
+  "Development Status :: 3 - Alpha",
+  "Environment :: Console",
+  "Intended Audience :: Developers",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Programming Language :: Python :: 3.14",
+  "Topic :: Software Development :: Compilers",
+]
 dependencies = []
+
+[project.urls]
+Homepage = "https://github.com/abdelrahmanelharouny/Rifa-i"
+Repository = "https://github.com/abdelrahmanelharouny/Rifa-i"
+Documentation = "https://github.com/abdelrahmanelharouny/Rifa-i/tree/main/docs"
+Changelog = "https://github.com/abdelrahmanelharouny/Rifa-i/blob/main/CHANGELOG.md"
 
 [project.optional-dependencies]
 dev = ["pytest>=8.0"]
+release = ["build>=1.2", "twine>=5.0"]
 
 [project.scripts]
 rifai = "rifai.cli:main"

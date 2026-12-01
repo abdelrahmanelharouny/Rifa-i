@@ -1,5 +1,5 @@
 (* ============================================================================
- * Rifa'i Programming Language — Formal EBNF Grammar (Version 7.3 / Phase 35)
+ * Rifa'i Programming Language — Formal EBNF Grammar (Version 7.4 / Phase 36)
  * ============================================================================
  *
  * Phase 15 adds relative imports, nominal structs/enums, inferred locals, and
@@ -16,6 +16,7 @@
  * receiver method calls, and compile-time static dispatch through generic bounds.
  * Phase 34 adds typed Result error propagation through postfix ?.
  * Phase 35 adds associated types and trait-based generalized for-in iteration.
+ * Phase 36 aligns editor grammar, import-aware language services, and runtime parity.
  *
  * Generic bounds use the built-in capabilities Numeric, Integral, Addable,
  * Comparable, Ordered, Equatable, Display, Printable, ArrayElement, and Copy.

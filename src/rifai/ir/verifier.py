@@ -36,6 +36,24 @@ class IRValidationResult:
         return not self.diagnostics
 
 
+def _parse_function_signature(value: str) -> tuple[tuple[str, ...], str] | None:
+    if not isinstance(value, str) or not value.startswith("fn("):
+        return None
+    depth = 0
+    close = -1
+    for index, character in enumerate(value[2:], start=2):
+        if character == "(":
+            depth += 1
+        elif character == ")":
+            depth -= 1
+            if depth == 0:
+                close = index
+                break
+    if close < 0 or not value.startswith("->", close + 1):
+        return None
+    return _split_signature_types(value[3:close]), value[close + 3:]
+
+
 def _split_signature_types(raw: str) -> tuple[str, ...]:
     if not raw:
         return ()
@@ -463,15 +481,14 @@ class IRVerifier:
             signature = operation.operand
             if input_types and input_types[0] is not None and input_types[0] != signature:
                 report(f"CALL_INDIRECT in block {block_id} callable signature does not match its operand.")
-            close = signature.find(")") if isinstance(signature, str) else -1
-            if close >= 0:
-                params = _split_signature_types(signature[3:close])
+            parsed = _parse_function_signature(signature)
+            if parsed is not None:
+                params, result_type = parsed
                 if len(params) + 1 != len(input_types):
                     report(f"CALL_INDIRECT in block {block_id} has an argument count mismatch.")
                 else:
                     for index, expected in enumerate(params, start=1):
                         check_input(index, expected)
-                result_type = signature[close + 3:]
                 if result_type != "void":
                     check_output(result_type)
         elif opcode is Opcode.CALL:
@@ -579,17 +596,15 @@ class IRVerifier:
                 return None, 1
             return len(target.capture_types), 1
         if opcode is Opcode.CALL_INDIRECT:
-            signature = operation.operand
-            if not isinstance(signature, str) or not signature.startswith("fn(") or ")->" not in signature:
+            parsed = _parse_function_signature(operation.operand)
+            if parsed is None:
                 report("CALL_INDIRECT requires a canonical function type operand.")
                 return None, None
-            close = signature.find(")")
-            if close < 0:
-                report("CALL_INDIRECT has a malformed function type.")
+            parameters, return_type = parsed
+            if not return_type or any(not item or item == "void" for item in parameters):
+                report("CALL_INDIRECT has an invalid function signature.")
                 return None, None
-            raw = signature[3:close]
-            count = 0 if not raw else len(_split_signature_types(raw))
-            return count + 1, 0 if signature[close + 3:] == "void" else 1
+            return len(parameters) + 1, 0 if return_type == "void" else 1
         if opcode is Opcode.CALL:
             target = functions.get(operation.operand) if isinstance(operation.operand, str) else None
             if target is not None:

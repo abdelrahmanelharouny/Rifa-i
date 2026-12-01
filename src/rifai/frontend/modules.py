@@ -261,6 +261,24 @@ class ModuleResolver:
                 type_annotation=self._rewrite(value.type_annotation, resolve_name),
                 methods=tuple(self._rewrite(item, resolve_name) for item in value.methods),
             )
+        if isinstance(value, StructDeclaration):
+            return replace(
+                value,
+                fields=tuple(self._rewrite(item, resolve_name) for item in value.fields),
+                type_parameter_bounds=tuple(
+                    tuple(resolve_name(bound) for bound in group)
+                    for group in value.type_parameter_bounds
+                ),
+            )
+        if isinstance(value, EnumDeclaration):
+            return replace(
+                value,
+                variants=tuple(self._rewrite(item, resolve_name) for item in value.variants),
+                type_parameter_bounds=tuple(
+                    tuple(resolve_name(bound) for bound in group)
+                    for group in value.type_parameter_bounds
+                ),
+            )
         if isinstance(value, FunctionDeclaration):
             return replace(
                 value,

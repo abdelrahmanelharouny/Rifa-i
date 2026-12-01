@@ -55,11 +55,17 @@ separate manual operation.
 
 ## Legal package identity
 
-The Python distribution must have an explicit license declaration in
-`pyproject.toml` and the matching full license text in a root-level
-`LICENSE*` or `COPYING*` file. The VS Code extension's existing license
-metadata does not automatically license the Python package. The project owner
-must choose the terms; this repository intentionally does not infer them.
+The Python distribution is licensed under the MIT License. The project uses
+PEP 639 metadata in `pyproject.toml` (`license = "MIT"` and
+`license-files = ["LICENSE"]`), and the complete terms are stored in the
+root-level [LICENSE](../LICENSE) file. CI verifies that the SPDX expression
+and license text are present in both the built wheel and source distribution.
+
+Before public distribution, the maintainer must still confirm that all
+included first-party contributions are authorized for distribution under MIT
+and that any third-party material retains its required notices and compatible
+terms. The VS Code extension's MIT metadata is maintained separately; the
+root license is the Python distribution's explicit license declaration.
 
 ## Clean-machine acceptance checklist
 
@@ -92,7 +98,8 @@ A public production release is READY only when:
    exact candidate commit.
 3. Every owner-controlled Actions variable above is set only after evidence
    has been checked.
-4. The package license and ownership terms are selected and recorded.
+4. The MIT package license is declared, and the maintainer has confirmed the
+   ownership/permission basis for all distributed contributions.
 5. The release changelog, compatibility notes, and rollback/support plan are
    reviewed by the owner.
 

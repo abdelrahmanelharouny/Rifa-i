@@ -549,6 +549,18 @@ def _node_label(node: ASTNode) -> str:
 def _node_children(node: ASTNode) -> list[tuple[str | None, ASTNode]]:
     if isinstance(node, Program):
         return [(None, decl) for decl in node.declarations]
+    if isinstance(node, TraitDeclaration):
+        return [(f"method[{i}]", item) for i, item in enumerate(node.methods)]
+    if isinstance(node, TraitMethodSignature):
+        children: list[tuple[str | None, ASTNode]] = [
+            (f"parameter[{i}]", item) for i, item in enumerate(node.params)
+        ]
+        children.append(("return_type", node.return_type))
+        if node.body is not None:
+            children.append(("default_body", node.body))
+        return children
+    if isinstance(node, TraitImplementation):
+        return [("target_type", node.type_annotation), *[(f"method[{i}]", item) for i, item in enumerate(node.methods)]]
     if isinstance(node, StructDeclaration):
         return [(None, item) for item in node.fields]
     if isinstance(node, EnumDeclaration):
@@ -557,6 +569,8 @@ def _node_children(node: ASTNode) -> list[tuple[str | None, ASTNode]]:
         return [("object", node.object), ("value", node.value)]
     if isinstance(node, MemberExpression):
         return [("object", node.object)]
+    if isinstance(node, MethodCallExpression):
+        return [("receiver", node.receiver), *[(f"arg[{i}]", item) for i, item in enumerate(node.arguments)]]
     if isinstance(node, FunctionDeclaration):
         return [("body", node.body)]
     if isinstance(node, VariableDeclaration):

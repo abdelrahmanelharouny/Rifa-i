@@ -163,6 +163,8 @@ class SemanticAnalyzer:
         self._lambda_capture_sources: dict[int, tuple[VariableSymbol, ...]] = {}
         self._lambda_contexts: list[_LambdaContext] = []
         self._captured_symbol_ids: set[int] = set()
+        self._lambda_serial = 0
+        self._lambda_generated_names: set[str] = set()
         self._loop_depth = 0
 
     def analyze(self, program: Program) -> SemanticResult:
@@ -189,6 +191,8 @@ class SemanticAnalyzer:
         self._lambda_capture_sources = {}
         self._lambda_contexts = []
         self._captured_symbol_ids = set()
+        self._lambda_serial = 0
+        self._lambda_generated_names = set()
         self._loop_depth = 0
 
         self._collect_type_declarations(program)
@@ -1137,7 +1141,17 @@ class SemanticAnalyzer:
             )
             return_type = RifaiType.ERROR
 
-        lambda_name = f"__rifai_lambda_{expression.span.start_offset}"
+        while True:
+            lambda_name = (
+                f"__rifai_lambda_{expression.span.start_offset}_{self._lambda_serial}"
+            )
+            self._lambda_serial += 1
+            if (
+                lambda_name not in self._lambda_generated_names
+                and self._symbol_table.global_scope.resolve_local(lambda_name) is None
+            ):
+                break
+        self._lambda_generated_names.add(lambda_name)
         function = FunctionSymbol(
             name=lambda_name,
             params=tuple(parameters),

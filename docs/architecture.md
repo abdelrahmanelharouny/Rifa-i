@@ -200,6 +200,7 @@ The current implementation is the result of the following milestones:
 - **Phase 38 — Advanced runtime parity:** Source-mapped native runtime diagnostics and exact VM/native failure-coordinate regression coverage.
 - **Phase 39 — Standard-library expansion:** Generic optional values and collection algorithms, numeric and Unicode-aware string helpers, stepped iterators, safe parsing, and capability-respecting file helpers.
 - **Phase 40 — Package ecosystem maturity:** Closed-graph lockfile verification, strict SemVer prerelease admission, registry metadata/archive consistency checks, immutable local publishing, and redirect-safe registry transport.
+- **Phase 41 — Advanced language capabilities:** Typed pattern guards on enum match arms, lazy guard evaluation after payload binding, and exhaustiveness analysis that counts only unguarded coverage.
 
 ## 14. Native C11 Backend
 

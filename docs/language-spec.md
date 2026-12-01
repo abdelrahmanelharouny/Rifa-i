@@ -428,7 +428,30 @@ The standard module also exports `range(start, end)`, an ascending half-open int
 
 The protocol is statically dispatched. Generic functions constrained by `T: Iterator` are monomorphized for the concrete iterator type, and receiver calls are lowered to ordinary function calls. No trait objects, runtime vtables, iterator-specific bytecode opcodes, or additional VM/native runtime machinery are introduced. Invalid implementations, missing associated bindings, unknown associated types, non-iterator sources, and method-signature mismatches are compile-time errors.
 
-## 13. Advanced structured error handling
+## 13. Guarded pattern matching
+
+Enum match arms may include an optional boolean guard after the pattern and its payload bindings:
+
+    enum Message { Number(int), Text(string), Empty }
+
+    fn describe(message: Message) -> string {
+        return match (message) {
+            Message.Number(value) if value < 0 => "negative",
+            Message.Number(value) if value == 0 => "zero",
+            Message.Number(value) => "positive",
+            Message.Text(text) if len(text) == 0 => "empty text",
+            Message.Text(text) => text,
+            Message.Empty => "empty",
+        };
+    }
+
+A guard is evaluated only after its enum variant matches and its payload bindings have been initialized. It must have type `bool`. A true guard selects that arm; a false guard continues matching at the next arm. Guard expressions are evaluated at most once and only when their pattern is reached, so side effects in later guards are not evaluated prematurely.
+
+Only unguarded enum patterns count toward exhaustiveness. Guarded patterns may repeat the same variant, allowing ordered cases, but an unguarded pattern makes later patterns for that variant unreachable. A guarded wildcard (`_ if condition => ...`) may be used as a conditional fallback; it does not make the match exhaustive. A final unguarded wildcard or explicit unguarded coverage of every enum variant is still required. The analyzer rejects non-boolean guards, unreachable duplicate coverage, and matches whose only coverage is guarded.
+
+Guarded matching lowers to ordinary typed control-flow blocks around `ENUM_IS` and the guard expression. It introduces no bytecode opcode, runtime type test, trait dispatch, or backend-specific behavior; VM and Native execute the same verified IR semantics.
+
+## 14. Advanced structured error handling
 
 The standard library module @std/result provides the generic algebraic Result<T, E> type with Ok(T) and Err(E) cases. Its helpers include is_ok, is_err, unwrap_or, error_or, map, map_err, and_then, or_else, and unwrap_or_else.
 
@@ -479,7 +502,7 @@ Errors remain explicit typed values. Ordinary VM faults such as invalid bytecode
 
 
 
-## 14. Language services and runtime parity
+## 15. Language services and runtime parity
 
 The command-line compiler and file-backed Language Server use the same source
 module resolver before generic specialization and semantic analysis. Relative

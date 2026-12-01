@@ -1208,7 +1208,10 @@ class Parser:
                             if self._match(TokenType.COMMA) is None:
                                 break
                     self._consume(TokenType.RIGHT_PAREN, "Expected ')' after enum pattern bindings.")
-            self._consume(TokenType.FAT_ARROW, "Expected '=>' after match pattern.")
+            guard = None
+            if self._match(TokenType.IF) is not None:
+                guard = self._parse_expression()
+            self._consume(TokenType.FAT_ARROW, "Expected '=>' after match pattern and optional guard.")
             body = self._parse_expression()
             arms.append(MatchArm(
                 enum_name=enum_name,
@@ -1220,6 +1223,7 @@ class Parser:
                 body=body,
                 span=SourceSpan.between(start, body.span),
                 type_arguments=type_arguments,
+                guard=guard,
             ))
             if self._match(TokenType.COMMA) is None:
                 break

@@ -444,6 +444,7 @@ class MatchArm(ASTNode):
     body: Expression
     span: SourceSpan
     type_arguments: tuple[TypeAnnotation, ...] = ()
+    guard: Expression | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -573,7 +574,7 @@ def _node_label(node: ASTNode) -> str:
         return f"MatchExpression[{len(node.arms)} arms]"
     if isinstance(node, MatchArm):
         pattern = "_" if node.wildcard else f"{node.enum_name}.{node.variant_name}"
-        return f"MatchArm {pattern}"
+        return f"MatchArm {pattern}" + (" if guard" if node.guard is not None else "")
     return type(node).__name__
 
 
@@ -669,7 +670,11 @@ def _node_children(node: ASTNode) -> list[tuple[str | None, ASTNode]]:
     if isinstance(node, MatchExpression):
         return [("subject", node.subject), *[(None, arm) for arm in node.arms]]
     if isinstance(node, MatchArm):
-        return [(f"type_arg[{i}]", arg) for i, arg in enumerate(node.type_arguments)] + [("body", node.body)]
+        children = [(f"type_arg[{i}]", arg) for i, arg in enumerate(node.type_arguments)]
+        if node.guard is not None:
+            children.append(("guard", node.guard))
+        children.append(("body", node.body))
+        return children
     return []
 
 

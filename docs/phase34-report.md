@@ -80,8 +80,15 @@ The Phase 34 test module covers:
 - `map`, `map_err`, `and_then`, `or_else`, and `unwrap_or_else`.
 - VM and native output parity with a low native GC threshold.
 
-The example `examples/phase34_advanced_error_handling.rif` is part of the CI pipeline.
+The example `examples/phase34_advanced_error_handling.rif` is part of the CI pipeline. The structured `rifai inspect` pipeline also resolves imports before generic specialization and semantic analysis, so imported standard-library traits, types, and Result-based code are represented consistently with normal compilation.
 
 ## Validation
 
-CI results are recorded here after the Phase 34 pull request passes the complete Linux and Windows workflows.
+Pull request [#35](https://github.com/abdelrahmanelharouny/Rifa-i/pull/35) CI passed on commit `41dafcc3fe5052009277932edf1b3c69177966ac`.
+
+- Linux, Python 3.11: **546 passed** in 19.39 seconds.
+- Windows native runtime and Win32 file-capability suite: **29 passed** in 17.74 seconds.
+- Phase 34 CLI smoke: `rifai check`, `rifai run`, and `rifai inspect` all passed; output was `count=42` and `error: offline`, and inspection confirmed bytecode v8.
+- Inspection now resolves source and standard-library imports before running generic specialization and semantic analysis; a regression test covers `@std/result` with postfix propagation.
+
+Workflow run: [46689870860](https://github.com/abdelrahmanelharouny/Rifa-i/actions/runs/46689870860).

@@ -93,7 +93,7 @@ def test_lsp_turns_json_recursion_overflow_into_parse_error_response() -> None:
         + nested
         + "}"
     ).encode("utf-8")
-    framed = f"Content-Length: {len(payload)}\\r\\n\\r\\n".encode("ascii") + payload
+    framed = f"Content-Length: {len(payload)}\r\n\r\n".encode("ascii") + payload
     output = BytesIO()
 
     assert serve(BytesIO(framed), output) == 0

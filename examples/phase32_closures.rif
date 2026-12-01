@@ -1,0 +1,37 @@
+// Phase 32 — First-Class Functions and Lexical Closures
+
+fn increment(value: int) -> int {
+    return value + 1;
+}
+
+fn apply(operation: fn(int)->int, value: int) -> int {
+    return operation(value);
+}
+
+fn make_adder(seed: int) -> fn(int)->int {
+    let base: int = seed;
+    let add = fn(value: int) -> int {
+        return base + value;
+    };
+    // The closure keeps the value captured when it was created.
+    base = 100;
+    return add;
+}
+
+fn make_composer(seed: int) -> fn(int)->fn(int)->int {
+    return fn(first: int) -> fn(int)->int {
+        return fn(second: int) -> int {
+            return seed + first + second;
+        };
+    };
+}
+
+let callback: fn(int)->int = increment;
+print(apply(callback, 41));
+
+let add_seven = make_adder(7);
+print(add_seven(3));
+
+let compose = make_composer(10);
+let with_twenty = compose(20);
+print(with_twenty(12));

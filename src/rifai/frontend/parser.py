@@ -277,6 +277,10 @@ class Parser:
     def _parse_trait_implementation(self) -> TraitImplementation:
         keyword = self._consume(TokenType.IMPL, "Expected 'impl'.")
         trait = self._consume(TokenType.IDENTIFIER, "Expected trait name after 'impl'.")
+        trait_name = trait.lexeme
+        while self._match(TokenType.DOUBLE_COLON) is not None:
+            part = self._consume(TokenType.IDENTIFIER, "Expected trait name after '::'.")
+            trait_name += "::" + part.lexeme
         self._consume(TokenType.FOR, "Expected 'for' in trait implementation.")
         concrete_type = self._parse_type_annotation("Expected a concrete type after 'for'.")
         if semi := self._match(TokenType.SEMICOLON):
@@ -294,7 +298,7 @@ class Parser:
             methods.append(self._parse_function_declaration())
         close = self._consume(TokenType.RIGHT_BRACE, "Expected '}' after trait implementation.")
         return TraitImplementation(
-            trait_name=trait.lexeme,
+            trait_name=trait_name,
             trait_token=trait,
             type_annotation=concrete_type,
             span=SourceSpan.between(keyword, close),

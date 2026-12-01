@@ -113,9 +113,21 @@ The Phase 41 report records:
 - Successful Python 0.42.0 wheel/source builds, Twine validation, and
   isolated-wheel installation/resource/CLI smoke checks.
 
-These are recorded Phase 41 results, not a claim that Phase 42 CI has already
-run. The Phase 42 pull-request CI is the validation gate for the changes in
-this report.
+These are historical Phase 41 baseline results. Phase 42 was then
+validated on pull request [#43](https://github.com/abdelrahmanelharouny/Rifa-i/pull/43)
+in GitHub Actions run
+[46743471766](https://github.com/abdelrahmanelharouny/Rifa-i/actions/runs/46743471766),
+which completed successfully:
+
+- **602 passed** on each of CPython 3.11, 3.12, 3.13, and 3.14.
+- **59 passed** in the Windows native-runtime suite.
+- VS Code VSIX packaging and archive inspection passed.
+- Python 0.43.0 wheel and source distribution built; `twine check` passed.
+- The wheel installed outside the repository, verified packaged resources
+  and version metadata, and ran a CLI smoke program that printed `42`.
+
+This run validates the Phase 42 implementation before the final CI evidence
+was added to this report. The pull request is revalidated after each update.
 
 ## Open owner-controlled release gates
 
@@ -140,7 +152,7 @@ or that local installation has been tested on the owner's machine.
 - [x] The distribution version is consistent at `0.43.0`.
 - [x] The 1.0 candidate freeze policy and compatibility contract are recorded.
 - [x] Publication blockers and owner decisions are explicit.
-- [ ] Phase 42 PR CI passes on the committed branch.
+- [x] Phase 42 PR CI passes on the committed branch (run 46743471766).
 
 Phase 42 is complete when the documentation, policy, and metadata changes
 above pass repository CI. Final public production release remains a later

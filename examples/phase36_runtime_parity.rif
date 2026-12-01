@@ -1,0 +1,85 @@
+import "@std/iter";
+import "@std/result";
+
+trait Describable {
+    fn describe(self: Self) -> string;
+
+    fn label(self: Self) -> string {
+        return "record=" + self.describe();
+    }
+}
+
+struct Record {
+    value: int,
+}
+
+impl Describable for Record {
+    fn describe(self: Record) -> string {
+        return to_string(self.value);
+    }
+}
+
+struct Counter {
+    current: int,
+    end: int,
+}
+
+impl Iterator for Counter {
+    type Item = int;
+
+    fn has_next(self: Counter) -> bool {
+        return self.current < self.end;
+    }
+
+    fn next(self: Counter) -> int {
+        let value: int = self.current;
+        self.current = self.current + 1;
+        return value;
+    }
+}
+
+fn make_offset(offset: int) -> fn(int)->int {
+    return fn(value: int) -> int {
+        return value + offset;
+    };
+}
+
+fn fold<I: Iterator>(values: I, transform: fn(int)->int) -> int {
+    let total: int = 0;
+    for (value in values) {
+        total = total + transform(value);
+    }
+    return total;
+}
+
+fn make_result(value: int, valid: bool) -> Result<int, string> {
+    if (valid) {
+        return Result<int, string>.Ok(value);
+    }
+    return Result<int, string>.Err("offline");
+}
+
+fn stringify(value: Result<int, string>) -> Result<string, string> {
+    let item: int = value?;
+    return Result<string, string>.Ok("value=" + to_string(item));
+}
+
+fn display(value: Result<string, string>) -> string {
+    return match (value) {
+        Result.Ok(text) => "ok:" + text,
+        Result.Err(error) => "err:" + error,
+    };
+}
+
+let transform = make_offset(2);
+print(fold(Counter(1, 4), transform));
+
+let record = Record(42);
+print(record.label());
+
+print(display(stringify(make_result(40, true))));
+print(display(stringify(make_result(0, false))));
+
+for (character in chars("R🙂")) {
+    print(character);
+}

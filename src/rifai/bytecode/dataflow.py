@@ -144,6 +144,14 @@ def _stack_heights(
                 height -= arity
                 if target is None or target.returns_value:
                     height += 1
+            elif opcode is Opcode.CALL_INDIRECT:
+                signature = _parse_function_signature(instruction.operand)
+                if signature is None:
+                    raise ValueError("Malformed function signature in CALL_INDIRECT.")
+                parameters, result_type = signature
+                height -= len(parameters) + 1
+                if result_type != "void":
+                    height += 1
             elif opcode in _ARRAY_NEW:
                 count = (
                     int(instruction.operand.rsplit("|", 1)[1])

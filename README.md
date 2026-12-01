@@ -40,6 +40,7 @@ Rifa'i (.rif) is a custom statically typed programming language with a Python-ho
 - **Phase 33 — Advanced Traits & Method Dispatch (Complete):** Adds required/default trait methods, checked impl blocks, Self substitution, receiver method syntax, concrete and generic static dispatch, qualified imported trait bounds, and VM/native parity without changing bytecode v8. See [the Phase 33 report](docs/phase33-report.md).
 - **Phase 34 — Advanced Error Handling (Complete):** Adds typed postfix `?` propagation for `Result<T, E>`, error-type compatibility checks, and `map`, `map_err`, `and_then`, `or_else`, and `unwrap_or_else` combinators with VM/native parity. See [the Phase 34 report](docs/phase34-report.md).
 - **Phase 35 — Generalized Iterator Protocol (Complete):** Adds trait-based `for-in` iteration for user-defined values with associated `Item` types, compile-time method dispatch, plus `@std/iter` range and Unicode string iterators. Arrays remain source-compatible. See [the Phase 35 report](docs/phase35-report.md).
+- **Phase 36 — Language Maturity & Runtime Parity (Complete):** Aligns the Language Server with compiler import resolution, completes VS Code syntax support for modern language constructs, and adds integrated VM/native parity coverage for closures, traits, Result propagation, iterators, and Unicode. Bytecode v8 remains unchanged. See [the Phase 36 report](docs/phase36-report.md).
 
 ## Quick Start
 

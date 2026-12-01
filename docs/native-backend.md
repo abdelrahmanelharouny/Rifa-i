@@ -22,8 +22,11 @@ after a successful temporary build.
 
 - Primitive values: `int`, `float`, `bool`, and `string`.
 - Arbitrary-precision integer arithmetic, comparison, modulo, and conversion.
-- Local/global storage, user functions, forward calls, recursion, and return values.\n- First-class function values, nested lexical closures, typed indirect calls, and reference-safe capture environments.
-- Trait methods and default methods lowered to statically resolved ordinary calls; no native trait-object ABI or vtable is required.
+- Local/global storage, user functions, forward calls, recursion, and return values.
+- First-class function values, nested lexical closures, typed indirect calls, and reference-safe capture environments.
+- Trait methods, default methods, associated types, and generic trait bounds lowered to statically resolved ordinary calls.
+- Generalized `for-in` iteration over arrays and user-defined `Iterator` implementations, lowered to existing branches and calls.
+- Typed `Result<T, E>` construction, matching, combinators, and postfix `?` propagation lowered to enum and control-flow operations.
 - IR basic blocks, branches, loops, and block-parameter edge copies.
 - Homogeneous arrays, including nested arrays and arrays of nominal values:
   construction, indexing, assignment, `len`, `push`, and `pop`.
@@ -190,9 +193,12 @@ VM API. Native frame-slot and IR-step budgets deliberately use native resource
 units rather than pretending to be identical to bytecode operand-stack slots
 or logical VM instructions.
 
-Bytecode format v7, its serializer, the Python VM, debugger, and default
-`rifai compile` / `rifai run` workflows are unchanged. Native compilation is
-opt-in through `rifai native`.
+Bytecode format v8, its serializer, the Python VM, debugger, and default
+`rifai compile` / `rifai run` workflows remain the shared language contract.
+The Phase 32 closure metadata and opcodes are supported by the native target;
+traits, associated types, Result propagation, and Iterator loops are resolved
+before IR generation and therefore do not add runtime bytecode operations.
+Native compilation is opt-in through `rifai native`.
 
 ## API errors
 
@@ -218,3 +224,32 @@ crossing the C-to-Rifa'i boundary are reported as status codes. FFI calls are
 serialized because the native runtime state is process-global.
 
 See docs/phase29-report.md for complete examples and the ABI contract.
+
+
+## Cross-backend language parity
+
+The Python VM and native backend consume the same verified, typed IR. The
+following modern language constructs are lowered before the backend boundary:
+
+| Language feature | Shared representation |
+|---|---|
+| Generic functions and nominal types | Concrete monomorphized declarations |
+| Trait methods and default methods | Statically resolved ordinary function calls |
+| Associated types | Concrete type substitution during specialization |
+| Arrays and generalized iterators | Typed array operations, local storage, branches, and ordinary calls |
+| Result propagation | Enum tag/payload operations, branches, and function returns |
+| Closures | Bytecode v8 closure values and typed native closure adapters |
+
+CI checks an integrated program containing closures, generic custom iterators,
+trait default methods, Result propagation, standard-library imports, and
+Unicode iteration against both execution targets. The integration is tested
+with compiler optimization enabled and disabled, and with low collection
+thresholds to exercise reference tracing.
+
+Parity does not mean identical host implementation details. The VM uses Python
+call frames and bytecode-step accounting; native execution uses C frames and
+IR-operation accounting. Debugger integration, host-provided initial globals,
+and Python-specific execution hooks remain VM capabilities. Floating-point
+math-library results may differ in the final unit in the last place, as
+described above. Unsupported native operations fail explicitly with
+`NativeBackendUnsupported`; the native target never falls back to the VM.

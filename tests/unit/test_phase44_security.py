@@ -10,7 +10,7 @@ from rifai.bytecode.serializer import BytecodeFormatError
 from rifai.frontend.lexer import Lexer
 from rifai.frontend.parser import Parser
 from rifai.lsp import read_message, serve
-from rifai.json_limits import enforce_json_nesting_limit
+from rifai.json_limits import JSONNestingError, MAX_JSON_NESTING, enforce_json_nesting_limit
 from rifai.vm.dap import DAPProtocolError, RifaIDebugAdapter
 from rifai.vm.machine import MAX_RUNTIME_VALUE_NESTING
 
@@ -88,22 +88,32 @@ def test_vm_nested_runtime_value_validation_has_a_depth_limit() -> None:
     assert not VirtualMachine._matches_type(value, nested_type)
 
 
-def test_lsp_rejects_excessively_nested_json_with_parse_error_response() -> None:
+def test_lsp_rejects_excessively_nested_json_and_recovers_for_next_message() -> None:
     nested = "[" * 1_400 + "0" + "]" * 1_400
     payload = (
         '{"jsonrpc":"2.0","id":7,"method":"initialize","params":'
         + nested
         + "}"
     ).encode("utf-8")
-    framed = f"Content-Length: {len(payload)}\r\n\r\n".encode("ascii") + payload
+    follow_up = '{"jsonrpc":"2.0","id":8,"method":"unknown-method","params":{}}'.encode("utf-8")
+    framed = (
+        f"Content-Length: {len(payload)}\\r\\n\\r\\n".encode("ascii")
+        + payload
+        + f"Content-Length: {len(follow_up)}\\r\\n\\r\\n".encode("ascii")
+        + follow_up
+    )
     output = BytesIO()
 
     assert serve(BytesIO(framed), output) == 0
-    response_body = read_message(BytesIO(output.getvalue()))
-    assert response_body is not None
-    response = json.loads(response_body.decode("utf-8"))
-    assert response["error"]["code"] == -32700
-
+    responses = BytesIO(output.getvalue())
+    parse_error_body = read_message(responses)
+    follow_up_body = read_message(responses)
+    assert parse_error_body is not None and follow_up_body is not None
+    parse_error = json.loads(parse_error_body.decode("utf-8"))
+    follow_up_response = json.loads(follow_up_body.decode("utf-8"))
+    assert parse_error["error"]["code"] == -32700
+    assert follow_up_response["id"] == 8
+    assert follow_up_response["error"]["code"] == -32601
 
 
 def test_dap_rejects_excessively_nested_json_before_decoding() -> None:
@@ -122,6 +132,19 @@ def test_dap_rejects_excessively_nested_json_before_decoding() -> None:
         assert "nesting exceeds the limit" in str(exc)
     else:
         raise AssertionError("Deeply nested DAP JSON unexpectedly decoded.")
+
+def test_json_depth_guard_enforces_exact_boundary() -> None:
+    accepted = "[" * MAX_JSON_NESTING + "0" + "]" * MAX_JSON_NESTING
+    rejected = "[" * (MAX_JSON_NESTING + 1) + "0" + "]" * (MAX_JSON_NESTING + 1)
+    enforce_json_nesting_limit(accepted)
+
+    try:
+        enforce_json_nesting_limit(rejected)
+    except JSONNestingError:
+        pass
+    else:
+        raise AssertionError("JSON one level above the nesting limit was accepted.")
+
 
 def test_json_depth_guard_ignores_brackets_and_escaped_quotes_inside_strings() -> None:
     payload = json.dumps(

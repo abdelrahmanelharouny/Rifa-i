@@ -29,6 +29,7 @@ from rifai.vm.runtime import (
 )
 
 _UNINITIALIZED = object()
+MAX_RUNTIME_VALUE_NESTING = 128
 _ARRAY_OPCODE_TYPES = {
     Opcode.ARRAY_NEW_INT: "int",
     Opcode.ARRAY_NEW_FLOAT: "float",
@@ -272,7 +273,13 @@ class VirtualMachine:
         )
 
     @staticmethod
-    def _matches_type(value: RuntimeValue, type_name: str) -> bool:
+    def _matches_type(
+        value: RuntimeValue, type_name: str, *, _depth: int = 0
+    ) -> bool:
+        if _depth > MAX_RUNTIME_VALUE_NESTING:
+            return False
+        if not isinstance(type_name, str) or not type_name:
+            return False
         if type_name.startswith("fn("):
             return isinstance(value, ClosureValue) and value.signature == type_name
         if type_name.endswith("[]"):
@@ -282,7 +289,7 @@ class VirtualMachine:
                 and isinstance(value, ArrayValue)
                 and value.element_type == element_type
                 and all(
-                    VirtualMachine._matches_type(item, element_type)
+                    VirtualMachine._matches_type(item, element_type, _depth=_depth + 1)
                     for item in value.items
                 )
             )

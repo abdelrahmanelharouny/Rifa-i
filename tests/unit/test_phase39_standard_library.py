@@ -68,10 +68,10 @@ UTILITY_OUTPUT = (
 
 OPTION_SOURCE = """
 import "@std/option";
-import "@std/convert";
+import "@std/convert" as convert;
 
 fn plus_one(value: int) -> int { return value + 1; }
-fn fallback_value() -> int { return 9; }
+fn fallback_value() -> Option<int> { return Option<int>.Some(9); }
 fn is_positive(value: int) -> bool { return value > 0; }
 
 let parsed = convert::parse_int("-42");

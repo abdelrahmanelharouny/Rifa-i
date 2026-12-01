@@ -3,7 +3,8 @@ from __future__ import annotations
 import pytest
 
 from rifai import Compiler, VirtualMachine
-from rifai.bytecode import BytecodeFormatError, BytecodeSerializer
+from rifai.bytecode import BytecodeSerializer
+from rifai.ir import BytecodeToIR, IRToBytecode, IRVerifier
 
 
 def _compile(source: str):
@@ -225,3 +226,40 @@ print(apply(increment, 41));
 """
     compiled = _compile(source)
     assert VirtualMachine().execute(compiled.module).output == ("42",)
+
+
+
+def test_bytecode_v8_closures_round_trip_through_ir():
+    source = """
+fn make(seed: int) -> fn(int)->int {
+    return fn(value: int) -> int {
+        return seed + value;
+    };
+}
+let add = make(40);
+print(add(2));
+"""
+    compiled = _compile(source)
+    lifted = BytecodeToIR().build(compiled.module)
+    assert IRVerifier().verify(lifted).is_valid
+
+    rebuilt = IRToBytecode().lower(lifted)
+    assert rebuilt.format_version == 8
+    assert any(function.capture_types for function in rebuilt.functions)
+    assert VirtualMachine().execute(rebuilt).output == ("42",)
+
+
+def test_optimized_compilation_preserves_closure_capture_and_indirect_calls():
+    source = """
+fn make(seed: int) -> fn(int)->int {
+    return fn(value: int) -> int {
+        return seed + value;
+    };
+}
+let add = make(40);
+print(add(2));
+"""
+    result = Compiler().compile(source, source_name="phase32-optimized.rif")
+    assert result.is_success, result.diagnostics
+    assert result.module is not None
+    assert VirtualMachine().execute(result.module).output == ("42",)

@@ -106,6 +106,20 @@ print(read_value(box));
     assert VirtualMachine().execute(compiled.module).output == ("42", "42")
 
 
+def test_generic_trait_impl_bounds_are_order_independent():
+    source = """
+trait Renderable {}
+trait Readable {}
+struct Box<T: Renderable> { value: T, }
+impl Readable for Box<int>;
+impl Renderable for int;
+let box = Box<int>(42);
+print(box.value);
+"""
+    compiled = _compile(source)
+    assert VirtualMachine().execute(compiled.module).output == ("42",)
+
+
 def test_legacy_marker_traits_and_generic_constraints_remain_compatible():
     source = """
 trait Marker {}

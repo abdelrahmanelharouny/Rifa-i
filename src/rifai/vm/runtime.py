@@ -246,6 +246,15 @@ class VMRuntimeError(RuntimeError):
         super().__init__(message)
         self.stack_frames = tuple(stack_frames)
         self.runtime_profile = runtime_profile
+    def format_stack_trace(self) -> str:
+        """Render captured source-aware VM frames, or return an empty string."""
+        if not self.stack_frames:
+            return ""
+        return "\n".join(
+            ["Runtime stack trace (most recent call last):"]
+            + [frame.format() for frame in self.stack_frames]
+        )
+
         self.diagnostic = Diagnostic(
             phase=DiagnosticPhase.VM,
             message=message,

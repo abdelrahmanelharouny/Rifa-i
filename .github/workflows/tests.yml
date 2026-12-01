@@ -201,7 +201,7 @@ jobs:
 
       - name: Verify Phase 46 performance analysis and benchmark intelligence
         run: |
-          printf '%s\\n' 'fn add(left: int, right: int) -> int { return left + right; } print(add(20, 22));' > /tmp/rifai-phase46.rif
+          printf '%s\n' 'fn add(left: int, right: int) -> int { return left + right; } print(add(20, 22));' > /tmp/rifai-phase46.rif
           rifai profile /tmp/rifai-phase46.rif --output /tmp/rifai-phase46-profile.json
           rifai analyze-profile /tmp/rifai-phase46-profile.json --format json --output /tmp/rifai-phase46-advice.json
           python -c "import json; p=json.load(open('/tmp/rifai-phase46-advice.json', encoding='utf-8')); assert p['summary']['instructions_executed'] > 0 and p['top_functions']"

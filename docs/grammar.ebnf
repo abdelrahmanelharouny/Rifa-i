@@ -1,5 +1,5 @@
 (* ============================================================================
- * Rifa'i Programming Language — Formal EBNF Grammar (Version 7.4 / Phase 36)
+ * Rifa'i Programming Language — Formal EBNF Grammar (Bytecode v8 / Phase 42)
  * ============================================================================
  *
  * Phase 15 adds relative imports, nominal structs/enums, inferred locals, and
@@ -17,6 +17,9 @@
  * Phase 34 adds typed Result error propagation through postfix ?.
  * Phase 35 adds associated types and trait-based generalized for-in iteration.
  * Phase 36 aligns editor grammar, import-aware language services, and runtime parity.
+ * Phase 41 adds optional boolean guards to enum match arms; guarded arms do
+ * not contribute to exhaustiveness, which remains a semantic-analysis rule.
+ * Phase 42 audits and freezes this source grammar for the 1.0 candidate.
  *
  * Generic bounds use the built-in capabilities Numeric, Integral, Addable,
  * Comparable, Ordered, Equatable, Display, Printable, ArrayElement, and Copy.
@@ -148,7 +151,8 @@ primary              ::= INTEGER
 
 match_expr           ::= "match" "(" expression ")" "{"
                          match_arm ( "," match_arm )* ","? "}" ;
-match_arm            ::= pattern "=>" expression ;
+match_arm            ::= pattern guard_clause? "=>" expression ;
+guard_clause         ::= "if" expression ;
 pattern              ::= "_"
                        | qualified_identifier type_arguments? "." IDENTIFIER
                          ( "(" binding_list? ")" )? ;

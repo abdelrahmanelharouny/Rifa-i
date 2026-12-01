@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.39.0 — Phase 38
+
+- Added source line/column reporting to native C11 runtime failures using the shared IR source map.
+- Added cross-backend tests that compare VM and native runtime-failure coordinates for string, integer, array, output, and call-depth limits.
+- Preserved bytecode v8, language semantics, and the native ABI.
+
+
 All notable Rifa'i compiler and toolchain changes are recorded here. Version
 numbers refer to the Python distribution; the bytecode format is versioned
 independently.

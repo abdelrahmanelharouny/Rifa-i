@@ -186,12 +186,22 @@ allocation cap continues to apply when collection is disabled.
 ## Compatibility and remaining differences
 
 The native target supports the language operations listed above, but it is not
-a drop-in replacement for every host-level VM behavior. The VM still owns
-Python-specific debugger integration, source-aware runtime diagnostics,
-host-provided initial globals, and configurable execution through the Python
-VM API. Native frame-slot and IR-step budgets deliberately use native resource
-units rather than pretending to be identical to bytecode operand-stack slots
-or logical VM instructions.
+a drop-in replacement for every host-level VM behavior. Both backends report
+source line and column for runtime traps whenever the compiled IR carries
+source locations. The VM still owns Python-specific debugger integration and
+host-provided initial globals. The native runtime exits with status 70 and
+prints `Rifa'i native runtime error at line N, column M: ...`; when a host
+constructs IR without source locations, it falls back to a location-free
+runtime message.
+
+Resource counters retain backend-specific units where the execution models
+differ: the VM step budget counts logical bytecode instructions (including the
+logical work represented by superinstructions), while the native step budget
+counts emitted IR operations and terminators. The VM's operand-stack budget and
+the native backend's aggregate active-frame-slot budget likewise measure
+different storage models. These budgets are configurable and deterministic
+within each backend; they are not cross-backend wall-clock or byte-for-byte
+equivalence guarantees.
 
 Bytecode format v8, its serializer, the Python VM, debugger, and default
 `rifai compile` / `rifai run` workflows remain the shared language contract.
@@ -244,7 +254,9 @@ CI checks an integrated program containing closures, generic custom iterators,
 trait default methods, Result propagation, standard-library imports, and
 Unicode iteration against both execution targets. The integration is tested
 with compiler optimization enabled and disabled, and with low collection
-thresholds to exercise reference tracing.
+thresholds to exercise reference tracing. Runtime resource traps are also
+executed on both backends, and their reported source coordinates are compared
+against the reference VM.
 
 Parity does not mean identical host implementation details. The VM uses Python
 call frames and bytecode-step accounting; native execution uses C frames and

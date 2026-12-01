@@ -197,6 +197,7 @@ The current implementation is the result of the following milestones:
 - **Phase 35 — Generalized iterators:** Associated Item types, custom iterator implementations, and standard range/Unicode iterators.
 - **Phase 36 — Language maturity and runtime parity:** Import-aware LSP, current VS Code grammar, and integrated VM/native regression coverage.
 - **Phase 37 — Stability and release readiness:** Documentation alignment, distribution verification, multi-version CI, and reproducible release workflows.
+- **Phase 38 — Advanced runtime parity:** Source-mapped native runtime diagnostics and exact VM/native failure-coordinate regression coverage.
 
 ## 14. Native C11 Backend
 

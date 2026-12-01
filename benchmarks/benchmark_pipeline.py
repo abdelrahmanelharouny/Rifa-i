@@ -17,7 +17,6 @@ import argparse
 from dataclasses import dataclass
 import json
 import platform
-import statistics
 import sys
 import time
 from pathlib import Path
@@ -27,6 +26,12 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
 from rifai.compiler import Compiler
+from rifai.performance import (
+    PerformanceDataError,
+    compare_benchmark_documents,
+    render_benchmark_comparison,
+    summarize_timing_samples,
+)
 from rifai.vm import VirtualMachine
 
 
@@ -107,12 +112,7 @@ def measure(call: Callable[[], object], repeat: int, warmup: int) -> dict[str, f
         started = time.perf_counter_ns()
         call()
         samples.append((time.perf_counter_ns() - started) / 1_000_000)
-    return {
-        "median_ms": statistics.median(samples),
-        "best_ms": min(samples),
-        "mean_ms": statistics.fmean(samples),
-        "max_ms": max(samples),
-    }
+    return summarize_timing_samples(samples)
 
 
 def measure_scalar_push_heap_hook(iterations: int, repeat: int, warmup: int) -> dict[str, object]:
@@ -165,12 +165,15 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--repeat", type=int, default=5)
     parser.add_argument("--warmup", type=int, default=2)
     parser.add_argument("--json", type=Path, help="Write machine-readable benchmark results.")
+    parser.add_argument("--baseline", type=Path, help="Compare medians with a prior report from the same machine and workload.")
     args = parser.parse_args(argv)
     if args.iterations < 1 or args.repeat < 1 or args.warmup < 0:
         parser.error("--iterations and --repeat must be positive; --warmup cannot be negative.")
 
     workloads = build_workloads(args.iterations)
     report: dict[str, object] = {
+        "schema_version": 1,
+        "benchmark_suite": "pipeline",
         "environment": {
             "python": platform.python_version(),
             "implementation": platform.python_implementation(),
@@ -340,6 +343,15 @@ def main(argv: list[str] | None = None) -> int:
         + "x"
     )
     print("This isolates dispatch overhead; it is not a whole-program speedup claim.")
+    if args.baseline is not None:
+        try:
+            baseline_document = json.loads(args.baseline.read_text(encoding="utf-8"))
+            comparison = compare_benchmark_documents(baseline_document, report)
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError, PerformanceDataError) as exc:
+            print("Could not compare benchmark baseline: " + str(exc), file=sys.stderr)
+            return 2
+        report["baseline_comparison"] = comparison
+        print("\\n" + render_benchmark_comparison(comparison))
     print("\nTiming is informational; compare runs on the same machine and Python build.")
     if args.json is not None:
         try:

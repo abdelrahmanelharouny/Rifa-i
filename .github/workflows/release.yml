@@ -1,0 +1,111 @@
+name: Release
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build release distributions
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out release tag
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Verify release tag matches the Python package version
+        env:
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: |
+          python - <<'PY'
+          import os
+          import tomllib
+          from pathlib import Path
+
+          project = tomllib.loads(Path("pyproject.toml").read_text(encoding="utf-8"))["project"]
+          expected = f"v{project['version']}"
+          actual = os.environ["RELEASE_TAG"]
+          if actual != expected:
+              raise SystemExit(f"Release tag {actual!r} does not match {expected!r}")
+          PY
+
+      - name: Build and validate Python distributions
+        run: |
+          python -m pip install --upgrade pip build twine
+          python -m build
+          python -m twine check dist/*
+
+      - name: Smoke-test the installed wheel
+        run: |
+          python -m venv /tmp/rifai-release-venv
+          /tmp/rifai-release-venv/bin/python -m pip install --upgrade pip
+          /tmp/rifai-release-venv/bin/python -m pip install --no-deps dist/*.whl
+          /tmp/rifai-release-venv/bin/rifai --version
+          /tmp/rifai-release-venv/bin/python - <<'PY'
+          from importlib.resources import files
+          import rifai
+
+          assert rifai.__version__ == "0.38.0"
+          package = files("rifai")
+          assert package.joinpath("stdlib_modules/result.rif").is_file()
+          assert package.joinpath("stdlib_modules/iter.rif").is_file()
+          assert package.joinpath("native/runtime.c").is_file()
+          PY
+          printf 'print(40 + 2);\n' > /tmp/rifai-release-smoke.rif
+          /tmp/rifai-release-venv/bin/rifai run /tmp/rifai-release-smoke.rif
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Build VS Code VSIX
+        run: |
+          npm install --global @vscode/vsce
+          npm install --omit=dev
+          vsce package
+        working-directory: editors/vscode
+
+      - name: Upload Python distributions
+        uses: actions/upload-artifact@v4
+        with:
+          name: rifai-python-distributions
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload VS Code extension
+        uses: actions/upload-artifact@v4
+        with:
+          name: rifai-vscode-extension
+          path: editors/vscode/*.vsix
+          if-no-files-found: error
+          retention-days: 30
+
+  publish-pypi:
+    name: Publish to PyPI (opt-in)
+    if: vars.PYPI_PUBLISH_ENABLED == 'true'
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/p/rifai
+    permissions:
+      id-token: write
+    steps:
+      - name: Download Python distributions
+        uses: actions/download-artifact@v4
+        with:
+          name: rifai-python-distributions
+          path: dist/
+
+      - name: Publish with PyPI Trusted Publishing
+        uses: pypa/gh-action-pypi-publish@release/v1

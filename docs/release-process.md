@@ -1,0 +1,101 @@
+# Rifa'i Release Process
+
+This document defines the repeatable release path for the Python compiler/VM
+package and the VS Code extension.
+
+## Version policy
+
+- The Python distribution version is defined by `project.version` in
+  `pyproject.toml` and mirrored by `rifai.__version__`.
+- Git tags use the exact prefix form `vX.Y.Z`, for example `v0.38.0`.
+- Bytecode compatibility is versioned separately. Phase 37 ships bytecode
+  v8; do not change its format version merely because the Python package
+  version changes.
+- The VS Code extension has its own version in
+  `editors/vscode/package.json`. Bump it only when the extension itself
+  changes; it does not have to match the Python distribution version.
+
+## Verify a candidate release
+
+From a clean checkout of the intended release commit:
+
+```bash
+python -m pip install --upgrade pip build twine
+python -m pip install -e ".[dev]"
+python -m pytest -v
+python -m build
+python -m twine check dist/*
+```
+
+Install the wheel in a clean environment, outside the repository checkout:
+
+```bash
+python -m venv .release-venv
+# Windows: .release-venv\\Scripts\\activate
+# Linux/macOS: source .release-venv/bin/activate
+python -m pip install --no-deps dist/*.whl
+rifai --version
+```
+
+The distribution must include the `@std` source modules and the native C
+runtime source. The CI distribution-smoke job installs the built wheel in an
+isolated environment, checks these resources, and executes a small program.
+
+## Create a GitHub release
+
+1. Merge the release-ready changes to `main` and verify the complete CI run.
+2. Confirm `pyproject.toml` and `src/rifai/__init__.py` contain the same
+   version and that `CHANGELOG.md` describes the candidate.
+3. Create a Git tag matching that version (for example, `v0.38.0`) and publish
+   a GitHub Release for that tag.
+4. The `Release` workflow builds a wheel, source distribution, and VS Code
+   VSIX, validates the Python distributions, and uploads them as workflow
+   artifacts.
+
+The workflow rejects a release tag that does not match the Python package
+version. It does not create or publish a GitHub release on its own.
+
+## Optional PyPI publishing
+
+PyPI publishing is deliberately disabled by default. Before enabling it:
+
+1. Create/claim the `rifai` project on PyPI under the intended owner.
+2. Configure a PyPI Trusted Publisher for this GitHub repository, the
+   `.github/workflows/release.yml` workflow, and the `pypi` environment.
+3. Create the GitHub repository environment named `pypi` and add any desired
+   deployment protection rules.
+4. Set the repository Actions variable `PYPI_PUBLISH_ENABLED=true`.
+5. Publish a GitHub Release for a version tag. The workflow uses the OIDC
+   trusted-publishing action; it does not store a PyPI API token in GitHub
+   Secrets.
+
+Without all of those prerequisites, the workflow builds and stores release
+artifacts but skips PyPI upload. Do not enable the variable until the trusted
+publisher is configured and the package name/ownership has been verified.
+
+## VS Code extension distribution
+
+The release workflow packages
+`editors/vscode/rifai-language-<extension-version>.vsix` and uploads it as a
+separate artifact. Install and smoke-test it with **Extensions: Install from
+VSIX...** in VS Code before distributing it.
+
+Marketplace publishing is intentionally manual: it requires a Marketplace
+publisher account and a secret Personal Access Token. Use the publisher's
+approved credential workflow; never commit the token to the repository or
+place it in package metadata.
+
+## Release review checklist
+
+- [ ] Main-branch CI and distribution-smoke jobs pass.
+- [ ] Python package version and `rifai.__version__` match the tag.
+- [ ] Changelog and public documentation describe the release.
+- [ ] Wheel and source distribution pass `twine check`.
+- [ ] Clean-wheel install includes standard-library modules and native runtime.
+- [ ] Native compiler smoke test succeeds on supported CI platforms.
+- [ ] Legal license and ownership terms are explicitly selected for the Python
+      distribution before first public publication; this process does not
+      infer or invent them.
+- [ ] PyPI trusted publishing is configured before enabling the opt-in
+      publishing variable.
+- [ ] VSIX is installed and smoke-tested before Marketplace distribution.

@@ -100,7 +100,7 @@ terminal-colors = ">=1.0.0 <2.0.0"
 
 Supported range syntax includes exact and partial versions, wildcards (`1.x`, `1.2.*`), caret (`^1.2.3`), tilde (`~1.2.3`), comparison operators (`>=`, `<=`, `>`, `<`, `=`), whitespace/comma conjunctions, and `||` alternatives. Standard SemVer prerelease ordering is used; prerelease candidates are considered only when a range explicitly mentions a prerelease.
 
-The resolver includes transitive dependencies, sorts candidates deterministically from newest compatible stable versions, and backtracks when a selected version causes a downstream conflict. If no graph satisfies all constraints, installation fails with a dependency conflict rather than silently picking incompatible versions. Registry packages may declare registry dependencies; local `path = "..."` dependencies are not supported by this release.
+The resolver includes transitive dependencies, sorts candidates deterministically from newest compatible stable versions, and backtracks when a selected version causes a downstream conflict. If no graph satisfies all constraints, installation fails with a dependency conflict rather than silently picking incompatible versions. Registry dependencies and local path dependencies are supported. Path dependencies are intended for local development and workspaces; published packages cannot contain path dependencies because relative paths are not portable.
 
 ## Lockfile and installed packages
 
@@ -143,6 +143,8 @@ The standard library is organized as ordinary Rifa'i source modules under `src/r
 | `@std/collections` | Integer array contains/index lookup/sum/maximum |
 | `@std/convert` | Explicit integer/float/bool formatting and bool-to-int |
 | `@std/io` | File read/write convenience helpers |
+| `@std/iter` | Generalized iterators, ascending `range`, and Unicode-aware `chars` |
+| `@std/result` | Generic `Result<T, E>` helpers and typed error propagation |
 
 The standard modules call the existing typed language functions and intrinsics. They do not bypass type checking, runtime limits, the VM's file-I/O capability, or the native backend's file-I/O opt-in and sandbox.
 
@@ -245,7 +247,7 @@ A workspace build validates the full local dependency graph, computes a determin
     rifai pkg --project ./workspace workspace build --locked
     rifai pkg --project ./workspace workspace build --no-optimize
 
-Each package is compiled from its own manifest entry and receives its own `build/rifai/<package-name>.rbc` artifact. Workspace cycles and invalid graph declarations fail before compilation begins. The command produces portable bytecode v7; it does not build native executables. Use `rifai native` separately when a native C11 executable is required.
+Each package is compiled from its own manifest entry and receives its own `build/rifai/<package-name>.rbc` artifact. Workspace cycles and invalid graph declarations fail before compilation begins. The command produces portable bytecode v8; it does not build native executables. Use `rifai native` separately when a native C11 executable is required.
 
 ## Registry protocol v1 and reference server
 

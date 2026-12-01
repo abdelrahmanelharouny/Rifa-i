@@ -1065,7 +1065,8 @@ class GenericSpecializer:
         if not implemented:
             self._error(
                 statement.iterable.span,
-                f"for-in requires an array or a value implementing '{iterator_trait}'; got '{iterable_type}'.",
+                f"for-in requires an array or a value implementing "
+                f"'{iterator_trait.rsplit('__', 1)[-1]}'; got '{iterable_type}'.",
             )
             return replace(statement, iterable=iterable)
         associated = (

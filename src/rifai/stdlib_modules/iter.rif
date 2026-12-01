@@ -1,5 +1,5 @@
 // Generalized, statically dispatched iteration primitives.
-pub trait Iterator {
+trait Iterator {
     type Item;
     fn has_next(self: Self) -> bool;
     fn next(self: Self) -> Self::Item;

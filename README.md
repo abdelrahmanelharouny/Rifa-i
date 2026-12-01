@@ -47,10 +47,11 @@ Rifa'i (.rif) is a custom statically typed programming language with a Python-ho
 - **Phase 40 — Package Ecosystem Maturity (Complete):** Validates complete lockfile dependency graphs, tightens SemVer prerelease rules, hardens registry transport and immutable publishing, and checks package archives against their manifests. See [the Phase 40 report](docs/phase40-report.md).
 - **Phase 41 — Advanced Language Capabilities (Complete):** Adds guarded enum pattern matching with typed, short-circuiting guard expressions and preserves compile-time exhaustiveness. See [the Phase 41 report](docs/phase41-report.md).
 - **Phase 42 — Production Audit & Feature Freeze (Complete):** Aligns the current language specification, EBNF, architecture, and release policy; records the bytecode/runtime compatibility baseline and freezes the 1.0 candidate language surface. See [the Phase 42 report](docs/phase42-report.md).
+- **Phase 43 — Rifa'i TwinSpec (Complete):** Adds deterministic property generation, shared-source VM/Native C11 differential execution, reproducible seeds, automatic failure shrinking, and saved regression reproducers without changing language syntax or runtime semantics. See [the TwinSpec guide](docs/twinspec.md) and [Phase 43 report](docs/phase43-report.md).
 
 ## Releases
 
-The current development version is **0.43.0**. Release tags use the form `vX.Y.Z`; see [the release process](docs/release-process.md) for building, verifying, and publishing Python distributions and the VS Code extension. The package requires Python 3.11 or newer. The 1.0 candidate language surface is feature-frozen; remaining release gates are tracked in [the Phase 42 audit](docs/phase42-report.md).
+The current development version is **0.44.0**. Release tags use the form `vX.Y.Z`; see [the release process](docs/release-process.md) for building, verifying, and publishing Python distributions and the VS Code extension. The package requires Python 3.11 or newer. The 1.0 candidate language surface remains feature-frozen; TwinSpec is a tooling-only property and differential testing layer.
 
 ## Quick Start
 
@@ -169,6 +170,7 @@ python -m pytest -v
 | rifai repl | Start the interactive REPL |
 | rifai format file.rif [--write] [--check] [-o output] | Format or validate source formatting |
 | rifai test [path] [-v] | Run Rifa'i language smoke/golden tests |
+| rifai twinspec suite.toml [--targets vm,native] [--seed N] [--cases N] | Run deterministic properties and compare selected execution backends |
 | rifai pkg init / new / add / remove / install / update / build / publish / search / info / verify; rifai pkg workspace list / graph / check / build | Manage packages, build artifacts, dependencies, lockfiles, workspaces, and registries |
 
 ## Package Manager and Standard Library
@@ -381,3 +383,55 @@ docs/phase29-report.md for API examples, limitations, and ownership rules.
 ## Phase 30: Advanced Language Evolution
 
 The language now supports user-defined compile-time marker traits and explicit conformance checked during generic specialization, array for-in iteration (including nested and nominal element types, with correct break/continue behavior), and the generic Result<T, E> standard-library module for typed success/failure handling. These additions preserve the existing bytecode format and VM execution model. See docs/language-spec.md and docs/phase30-report.md for syntax, semantics, examples, and current boundaries.
+
+
+## Phase 43: Rifa'i TwinSpec
+
+TwinSpec is a tooling-only property and differential-testing system. It
+generates deterministic inputs from a fixed seed, compiles each property's
+program once to verified typed IR, executes the generated checks on the
+selected targets, and compares their observable boolean results. It does not
+add source syntax, bytecode instructions, or runtime behavior.
+
+Create a TOML suite with an existing Rifa'i source file:
+
+```toml
+[twinspec]
+version = 1
+name = "integer arithmetic"
+
+[[properties]]
+name = "addition is commutative"
+source_file = "arithmetic.rif"
+expression = "add({left}, {right}) == add({right}, {left})"
+cases = 250
+
+[[properties.generator]]
+name = "left"
+kind = "int"
+min = -10000
+max = 10000
+
+[[properties.generator]]
+name = "right"
+kind = "int"
+min = -10000
+max = 10000
+```
+
+Run the same generated cases on both backends:
+
+```bash
+rifai twinspec examples/twinspec/arithmetic.twinspec.toml --targets vm,native --seed 42
+```
+
+TwinSpec reports property failures, minimizes the first failing input in each
+property, and saves a runnable `.rif` reproducer plus a JSON failure record.
+Use `--no-minimize` to disable shrinking, `--cases` to override per-property
+case counts, and `--json-output report.json` for a machine-readable report.
+The native target requires Clang, GCC, or a compatible C compiler. Properties
+should be pure: each case is generated and evaluated in order within one
+isolated VM process and one isolated native process per property, so a
+property must not depend on mutations from an earlier generated case.
+See [docs/twinspec.md](docs/twinspec.md) for the schema, generator types,
+reproducibility rules, failure artifacts, and limitations.

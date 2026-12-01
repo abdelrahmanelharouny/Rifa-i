@@ -1,0 +1,45 @@
+[twinspec]
+version = 1
+name = "Rifa'i integer arithmetic"
+
+[[properties]]
+name = "addition is commutative"
+source_file = "arithmetic.rif"
+expression = "add({left}, {right}) == add({right}, {left})"
+cases = 250
+
+[[properties.generator]]
+name = "left"
+kind = "int"
+min = -10000
+max = 10000
+
+[[properties.generator]]
+name = "right"
+kind = "int"
+min = -10000
+max = 10000
+
+[[properties]]
+name = "addition has a zero identity"
+source_file = "arithmetic.rif"
+expression = "add({value}, 0) == {value}"
+cases = 250
+
+[[properties.generator]]
+name = "value"
+kind = "int"
+min = -1000000
+max = 1000000
+
+[[properties]]
+name = "multiplication by zero"
+source_file = "arithmetic.rif"
+expression = "multiply({value}, 0) == 0"
+cases = 150
+
+[[properties.generator]]
+name = "value"
+kind = "int"
+min = -1000000
+max = 1000000

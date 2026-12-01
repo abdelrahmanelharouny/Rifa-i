@@ -630,6 +630,23 @@ def build_parser() -> argparse.ArgumentParser:
     test_parser.add_argument("path", nargs="?", type=Path, default=Path("tests/language"))
     test_parser.add_argument("-v", "--verbose", action="store_true", help="Show every passing test.")
 
+    twinspec_parser = subparsers.add_parser(
+        "twinspec",
+        help="Run deterministic property tests and compare the VM with Native C11.",
+    )
+    twinspec_parser.add_argument("suite", type=Path, help="Path to a version-1 TwinSpec TOML suite.")
+    twinspec_parser.add_argument("--targets", default="vm,native", help="Comma-separated targets: vm,native (default: both).")
+    twinspec_parser.add_argument("--seed", type=int, default=42, help="Deterministic generation seed (default: 42).")
+    twinspec_parser.add_argument("--cases", type=int, help="Override the case count for every property.")
+    twinspec_parser.add_argument("--compiler", help="C compiler command for the native target.")
+    twinspec_parser.add_argument("--compile-timeout", type=int, default=120, help="Native compiler timeout in seconds.")
+    twinspec_parser.add_argument("--run-timeout", type=float, default=10.0, help="Native executable timeout in seconds.")
+    twinspec_parser.add_argument("--max-steps", type=int, default=1_000_000, help="Execution step budget for each target.")
+    twinspec_parser.add_argument("--failures-dir", type=Path, default=Path("twinspec-failures"), help="Directory for minimized .rif and JSON failure artifacts.")
+    twinspec_parser.add_argument("--json-output", type=Path, help="Write a machine-readable suite report to this path.")
+    twinspec_parser.add_argument("--no-minimize", action="store_true", help="Do not minimize the first failing case in each property.")
+    twinspec_parser.add_argument("--minimize-budget", type=int, default=64, help="Maximum shrink attempts per failing property.")
+
     subparsers.add_parser("debug-adapter", help="Start the Rifa'i Debug Adapter Protocol server over stdio.")
     subparsers.add_parser("lsp", help="Start the Rifa'i Language Server over stdio.")
 
@@ -765,6 +782,22 @@ def main(argv: Sequence[str] | None = None) -> int:
         return _run_format_command(args.file, check=args.check, write=args.write, output_path=args.output)
     if args.command == "test":
         return _run_language_tests(args.path, verbose=args.verbose)
+    if args.command == "twinspec":
+        from rifai.twinspec import run_twinspec
+        return run_twinspec(
+            args.suite,
+            targets=args.targets,
+            seed=args.seed,
+            cases=args.cases,
+            compiler=args.compiler,
+            compile_timeout=args.compile_timeout,
+            run_timeout=args.run_timeout,
+            max_steps=args.max_steps,
+            minimize=not args.no_minimize,
+            minimize_budget=args.minimize_budget,
+            failures_dir=args.failures_dir,
+            json_output=args.json_output,
+        )
     if args.command == "debug-adapter":
         from rifai.vm.dap import serve
         return serve()

@@ -12,7 +12,7 @@ from rifai.frontend.ast_nodes import (
     ArrayLiteralExpression, AssignmentStatement, BinaryExpression, BlockStatement,
     BreakStatement, ContinueStatement, EnumConstructorExpression, EnumDeclaration,
     Expression, ExpressionStatement, ForStatement, FunctionCallExpression,
-    FunctionDeclaration, GroupingExpression, IfStatement, IndexAssignmentStatement,
+    FunctionDeclaration, LambdaExpression, GroupingExpression, IfStatement, IndexAssignmentStatement,
     IndexExpression, LiteralExpression, MatchExpression, MemberAssignmentStatement,
     MemberExpression, PrintStatement, Program, ReturnStatement, SourceSpan,
     Statement, StructDeclaration, TypeAnnotation, TypeApplicationExpression, UnaryExpression,
@@ -180,6 +180,7 @@ class GenericSpecializer:
         parts: list[str] = []
         depth_angle = 0
         depth_square = 0
+        depth_paren = 0
         start = 0
         for index, character in enumerate(text):
             if character == "<":
@@ -190,12 +191,36 @@ class GenericSpecializer:
                 depth_square += 1
             elif character == "]":
                 depth_square -= 1
-            elif character == "," and depth_angle == 0 and depth_square == 0:
+            elif character == "(":
+                depth_paren += 1
+            elif character == ")":
+                depth_paren -= 1
+            elif character == "," and depth_angle == depth_square == depth_paren == 0:
                 parts.append(text[start:index].strip())
                 start = index + 1
         if start < len(text):
             parts.append(text[start:].strip())
         return tuple(item for item in parts if item)
+
+    @classmethod
+    def _parse_function_signature(
+        cls, name: str
+    ) -> tuple[tuple[str, ...], str] | None:
+        if not isinstance(name, str) or not name.startswith("fn("):
+            return None
+        depth = 0
+        close = -1
+        for index, character in enumerate(name[2:], start=2):
+            if character == "(":
+                depth += 1
+            elif character == ")":
+                depth -= 1
+                if depth == 0:
+                    close = index
+                    break
+        if close < 0 or not name.startswith("->", close + 1):
+            return None
+        return cls._split_top_level_types(name[3:close]), name[close + 3:]
 
     @classmethod
     def _parse_type_shape(cls, name: str) -> tuple[str, tuple[str, ...], int]:
@@ -342,6 +367,17 @@ class GenericSpecializer:
         substitutions: dict[str, str],
     ) -> str:
         """Resolve type variables and create concrete nominal generic instances."""
+        function_signature = self._parse_function_signature(name)
+        if function_signature is not None:
+            parameters, return_type = function_signature
+            specialized_parameters = tuple(
+                self._specialize_type_name(item, span, substitutions)
+                for item in parameters
+            )
+            specialized_return = self._specialize_type_name(
+                return_type, span, substitutions
+            )
+            return "fn(" + ",".join(specialized_parameters) + ")->" + specialized_return
         base, arguments, rank = self._parse_type_shape(name)
         if not base:
             return name
@@ -611,6 +647,23 @@ class GenericSpecializer:
         owner: str,
     ) -> bool:
         """Unify one generic type expression with its inferred concrete type."""
+        pattern_signature = self._parse_function_signature(pattern)
+        actual_signature = self._parse_function_signature(actual)
+        if pattern_signature is not None and actual_signature is not None:
+            pattern_parameters, pattern_return = pattern_signature
+            actual_parameters, actual_return = actual_signature
+            if len(pattern_parameters) != len(actual_parameters):
+                return True
+            valid = True
+            for expected, found in zip(pattern_parameters, actual_parameters):
+                valid = self._unify_type_pattern(
+                    expected, found, typevars, substitutions, span, owner
+                ) and valid
+            valid = self._unify_type_pattern(
+                pattern_return, actual_return, typevars, substitutions, span, owner
+            ) and valid
+            return valid
+
         pbase, pargs, prank = self._parse_type_shape(pattern)
         abase, aargs, arank = self._parse_type_shape(actual)
 
@@ -762,6 +815,32 @@ class GenericSpecializer:
                 self._error(expr.span,
                             f"Function or type '{expr.callee}' does not accept explicit type arguments.")
             return rewritten
+
+        if isinstance(expr, LambdaExpression):
+            params = tuple(
+                replace(
+                    parameter,
+                    type_annotation=self._specialize_annotation(
+                        parameter.type_annotation, substitutions
+                    ),
+                )
+                for parameter in expr.params
+            )
+            local_env = dict(env)
+            local_env.update({
+                parameter.name: parameter.type_annotation.name
+                for parameter in params
+            })
+            return_type = self._specialize_annotation(
+                expr.return_type, substitutions
+            )
+            body = self._rewrite_block(expr.body, local_env, substitutions)
+            return replace(
+                expr,
+                params=params,
+                return_type=return_type,
+                body=body,
+            )
 
         if isinstance(expr, TypeApplicationExpression):
             type_text = expr.name + "<" + ",".join(item.name for item in expr.type_arguments) + ">"
@@ -955,13 +1034,25 @@ class GenericSpecializer:
         return self._specialize_annotation(annotation, substitutions)
 
     def _infer_expression_type(self, expr: Expression, env: dict[str, str]) -> str | None:
+        if isinstance(expr, LambdaExpression):
+            return "fn(" + ",".join(
+                item.type_annotation.name for item in expr.params
+            ) + ")->" + expr.return_type.name
         if isinstance(expr, LiteralExpression):
             if isinstance(expr.value, bool): return "bool"
             if isinstance(expr.value, int): return "int"
             if isinstance(expr.value, float): return "float"
             if isinstance(expr.value, str): return "string"
         if isinstance(expr, VariableExpression):
-            return env.get(expr.name)
+            known = env.get(expr.name)
+            if known is not None:
+                return known
+            function = self._functions.get(expr.name)
+            if function is not None:
+                return "fn(" + ",".join(
+                    item.type_annotation.name for item in function.params
+                ) + ")->" + function.return_type.name
+            return None
         if isinstance(expr, GroupingExpression):
             return self._infer_expression_type(expr.expression, env)
         if isinstance(expr, ArrayLiteralExpression):

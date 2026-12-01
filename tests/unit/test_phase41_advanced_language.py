@@ -129,7 +129,7 @@ let item = match (Choice.Number(1)) {
     Choice.Empty if true => "empty",
 };
 """,
-            "Non-exhaustive match; missing variant(s): Number",
+            "Non-exhaustive match; missing variant(s): Empty, Number",
         ),
         (
             """
@@ -150,7 +150,7 @@ let item = match (Choice.Number(1)) {
     Choice.Empty if false => "empty",
 };
 """,
-            "Non-exhaustive match; missing variant(s): Number",
+            "Non-exhaustive match; missing variant(s): Empty, Number",
         ),
     ],
 )

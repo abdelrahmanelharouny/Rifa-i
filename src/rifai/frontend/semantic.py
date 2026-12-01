@@ -961,11 +961,17 @@ class SemanticAnalyzer:
                         )
                     else:
                         if variant.name in seen_variants:
-                            self._error(
-                                arm.span,
-                                f"Unreachable match arm for '{declaration.name}.{variant.name}'; "
-                                "an earlier unguarded arm already covers this variant.",
-                            )
+                            if arm.guard is None:
+                                self._error(
+                                    arm.span,
+                                    f"Duplicate match arm for '{declaration.name}.{variant.name}'.",
+                                )
+                            else:
+                                self._error(
+                                    arm.span,
+                                    f"Unreachable match arm for '{declaration.name}.{variant.name}'; "
+                                    "an earlier unguarded arm already covers this variant.",
+                                )
                         if arm.guard is None:
                             seen_variants.add(variant.name)
                         self._match_variant_bindings[id(arm)] = variant

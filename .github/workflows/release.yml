@@ -21,21 +21,15 @@ jobs:
           python-version: "3.11"
           cache: pip
 
-      - name: Verify release tag matches the Python package version
+      - name: Enforce strict production acceptance
         env:
           RELEASE_TAG: ${{ github.event.release.tag_name }}
-        run: |
-          python - <<'PY'
-          import os
-          import tomllib
-          from pathlib import Path
-
-          project = tomllib.loads(Path("pyproject.toml").read_text(encoding="utf-8"))["project"]
-          expected = f"v{project['version']}"
-          actual = os.environ["RELEASE_TAG"]
-          if actual != expected:
-              raise SystemExit(f"Release tag {actual!r} does not match {expected!r}")
-          PY
+          RIFAI_PYPI_OWNERSHIP_VERIFIED: ${{ vars.RIFAI_PYPI_OWNERSHIP_VERIFIED }}
+          RIFAI_PYPI_TRUSTED_PUBLISHER_VERIFIED: ${{ vars.RIFAI_PYPI_TRUSTED_PUBLISHER_VERIFIED }}
+          RIFAI_VSCODE_MARKETPLACE_VERIFIED: ${{ vars.RIFAI_VSCODE_MARKETPLACE_VERIFIED }}
+          RIFAI_MAIN_PROTECTION_ENABLED: ${{ vars.RIFAI_MAIN_PROTECTION_ENABLED }}
+          RIFAI_LOCAL_ACCEPTANCE_COMPLETE: ${{ vars.RIFAI_LOCAL_ACCEPTANCE_COMPLETE }}
+        run: python scripts/production_acceptance.py --strict --release-tag "$RELEASE_TAG"
 
       - name: Build and validate Python distributions
         run: |

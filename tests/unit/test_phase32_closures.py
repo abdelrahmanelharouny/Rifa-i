@@ -1,0 +1,176 @@
+from __future__ import annotations
+
+import pytest
+
+from rifai import Compiler, VirtualMachine
+from rifai.bytecode import BytecodeFormatError, BytecodeSerializer
+
+
+def _compile(source: str):
+    result = Compiler(optimize=False).compile(source, source_name="phase32.rif")
+    assert result.is_success, result.diagnostics
+    assert result.module is not None
+    return result
+
+
+def test_named_functions_are_first_class_values_and_indirect_calls_work():
+    source = """
+fn increment(value: int) -> int {
+    return value + 1;
+}
+
+fn apply(operation: fn(int)->int, value: int) -> int {
+    return operation(value);
+}
+
+let callback: fn(int)->int = increment;
+print(callback(41));
+print(apply(increment, 20));
+"""
+    compiled = _compile(source)
+    assert VirtualMachine().execute(compiled.module).output == ("42", "21")
+
+
+def test_lambda_closure_captures_primitive_values_at_creation_time():
+    source = """
+fn make_adder(seed: int) -> fn(int)->int {
+    let base: int = seed;
+    let add = fn(value: int) -> int {
+        return base + value;
+    };
+    base = 100;
+    return add;
+}
+
+let add_seven = make_adder(7);
+print(add_seven(3));
+"""
+    compiled = _compile(source)
+    assert VirtualMachine().execute(compiled.module).output == ("10",)
+
+
+def test_nested_closures_forward_captures_through_enclosing_environments():
+    source = """
+fn make_composer(seed: int) -> fn(int)->fn(int)->int {
+    return fn(first: int) -> fn(int)->int {
+        return fn(second: int) -> int {
+            return seed + first + second;
+        };
+    };
+}
+
+let compose = make_composer(10);
+let with_twenty = compose(20);
+print(with_twenty(12));
+"""
+    compiled = _compile(source)
+    assert VirtualMachine().execute(compiled.module).output == ("42",)
+
+
+def test_closure_captures_keep_shared_array_references():
+    source = """
+fn make_reader() -> fn()->int {
+    let values: int[] = [1];
+    let reader = fn() -> int {
+        return values[0];
+    };
+    values[0] = 42;
+    return reader;
+}
+
+let read_value = make_reader();
+print(read_value());
+"""
+    compiled = _compile(source)
+    assert VirtualMachine().execute(compiled.module).output == ("42",)
+
+
+def test_nested_closure_can_capture_and_call_an_outer_callable():
+    source = """
+fn make_dispatcher(operation: fn(int)->int) -> fn(int)->int {
+    return fn(value: int) -> int {
+        return operation(value);
+    };
+}
+
+fn triple(value: int) -> int {
+    return value * 3;
+}
+
+let dispatch = make_dispatcher(triple);
+print(dispatch(14));
+"""
+    compiled = _compile(source)
+    assert VirtualMachine().execute(compiled.module).output == ("42",)
+
+
+def test_captured_variables_cannot_be_reassigned_inside_a_closure():
+    source = """
+fn make_bad() -> fn()->int {
+    let value: int = 1;
+    return fn() -> int {
+        value = 2;
+        return value;
+    };
+}
+"""
+    result = Compiler().compile(source, source_name="captured-assignment.rif")
+    assert not result.is_success
+    assert any(
+        "value snapshot and cannot be reassigned" in item.message
+        for item in result.diagnostics
+    )
+
+
+def test_function_value_signature_mismatches_are_diagnostics():
+    source = """
+let invalid: fn(int)->int = fn(flag: bool) -> int {
+    return 1;
+};
+"""
+    result = Compiler().compile(source, source_name="function-type-mismatch.rif")
+    assert not result.is_success
+    assert any("Cannot initialize variable" in item.message for item in result.diagnostics)
+
+
+def test_bytecode_v8_round_trip_preserves_closure_metadata_and_execution():
+    source = """
+fn make(value: int) -> fn()->int {
+    return fn() -> int {
+        return value;
+    };
+}
+let get_value = make(42);
+print(get_value());
+"""
+    compiled = _compile(source)
+    encoded = BytecodeSerializer.to_bytes(compiled.module)
+    decoded = BytecodeSerializer.from_bytes(encoded)
+    assert decoded == compiled.module
+    assert decoded.format_version == 8
+    assert any(function.capture_types for function in decoded.functions)
+    assert VirtualMachine().execute(decoded).output == ("42",)
+
+
+def test_closure_opcodes_are_rejected_by_older_bytecode_versions():
+    source = """
+fn make(value: int) -> fn()->int {
+    return fn() -> int { return value; };
+}
+let callback = make(42);
+print(callback());
+"""
+    compiled = _compile(source)
+    legacy = compiled.module.__class__(
+        constants=compiled.module.constants,
+        main=compiled.module.main,
+        source_name=compiled.module.source_name,
+        format_version=7,
+        functions=compiled.module.functions,
+        debug_info=None,
+    )
+    from rifai.bytecode import BytecodeVerifier
+
+    result = BytecodeVerifier().verify(legacy)
+    assert not result.is_valid
+    assert any("requires bytecode version 8" in item.message for item in result.diagnostics)

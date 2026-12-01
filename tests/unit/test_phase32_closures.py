@@ -174,3 +174,54 @@ print(callback());
     result = BytecodeVerifier().verify(legacy)
     assert not result.is_valid
     assert any("requires bytecode version 8" in item.message for item in result.diagnostics)
+
+
+
+def test_inner_closure_captures_parent_local_snapshot_without_freezing_parent_binding():
+    source = """
+fn make_reader(seed: int) -> fn()->int {
+    let value: int = seed;
+    let read = fn() -> int {
+        return value;
+    };
+    value = 99;
+    return read;
+}
+let read = make_reader(7);
+print(read());
+"""
+    compiled = _compile(source)
+    assert VirtualMachine().execute(compiled.module).output == ("7",)
+
+
+def test_generic_function_specializations_get_distinct_lambda_targets():
+    source = """
+fn make_reader<T>(value: T) -> fn()->T {
+    return fn() -> T {
+        return value;
+    };
+}
+let read_int = make_reader<int>(42);
+let read_string = make_reader<string>("Rifa'i");
+print(read_int());
+print(read_string());
+"""
+    compiled = _compile(source)
+    assert VirtualMachine().execute(compiled.module).output == ("42", "Rifa'i")
+
+
+def test_generic_function_can_infer_types_from_function_values():
+    source = """
+fn apply<T>(operation: fn(T)->T, value: T) -> T {
+    let invoke = fn(item: T) -> T {
+        return operation(item);
+    };
+    return invoke(value);
+}
+fn increment(value: int) -> int {
+    return value + 1;
+}
+print(apply(increment, 41));
+"""
+    compiled = _compile(source)
+    assert VirtualMachine().execute(compiled.module).output == ("42",)

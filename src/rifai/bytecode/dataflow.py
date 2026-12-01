@@ -170,6 +170,24 @@ def _stack_heights(
     return heights
 
 
+def _parse_function_signature(value: str) -> tuple[tuple[str, ...], str] | None:
+    if not isinstance(value, str) or not value.startswith("fn("):
+        return None
+    depth = 0
+    close = -1
+    for index, character in enumerate(value[2:], start=2):
+        if character == "(":
+            depth += 1
+        elif character == ")":
+            depth -= 1
+            if depth == 0:
+                close = index
+                break
+    if close < 0 or not value.startswith("->", close + 1):
+        return None
+    return _split_signature_types(value[3:close]), value[close + 3:]
+
+
 def _split_signature_types(raw: str) -> tuple[str, ...]:
     if not raw:
         return ()
@@ -249,12 +267,12 @@ def _execute_abstract_instruction(
         _pop(stack, len(target.capture_types))
         stack.append(_UNKNOWN)
     elif opcode is Opcode.CALL_INDIRECT:
-        signature = instruction.operand
-        close = signature.find(")")
-        raw = signature[3:close]
-        count = 0 if not raw else len(_split_signature_types(raw))
-        _pop(stack, count + 1)
-        if signature[close + 3:] != "void":
+        parsed = _parse_function_signature(instruction.operand)
+        if parsed is None:
+            raise ValueError("Malformed function signature in CALL_INDIRECT.")
+        parameters, return_type = parsed
+        _pop(stack, len(parameters) + 1)
+        if return_type != "void":
             stack.append(_UNKNOWN)
     elif opcode is Opcode.CALL:
         target = functions.get(instruction.operand)

@@ -477,3 +477,41 @@ The earlier helpers `unwrap_or` and `error_or` remain available. Custom enums ca
 
 Errors remain explicit typed values. Ordinary VM faults such as invalid bytecode, resource-limit violations, and disabled file capabilities remain runtime diagnostics and are not catchable with Result propagation. This phase does not add throw/try/catch exception unwinding; recoverable application errors should be represented with Result<T, E>.
 
+
+
+## 14. Language services and runtime parity
+
+The command-line compiler and file-backed Language Server use the same source
+module resolver before generic specialization and semantic analysis. Relative
+project imports and standard-library imports such as `@std/iter` and
+`@std/result` are therefore visible to editor diagnostics, hover, navigation,
+and completion. Imported declarations participate in semantic analysis, while
+document navigation and diagnostics retain the opened file's source
+coordinates. Unsaved or virtual documents without a local file URI cannot
+resolve filesystem imports; local code without imports remains fully
+analyzable.
+
+The VS Code grammar covers the current language surface, including generic
+function declarations, traits and implementations, visibility modifiers,
+associated type declarations, `for-in` bindings, `Self::Item`, and the
+postfix Result-propagation operator. The formatter and parser remain the
+source of truth for syntax acceptance; TextMate highlighting is presentation
+only and does not replace semantic diagnostics.
+
+The Python VM and the native C11 target share verified typed IR. Generic
+specialization, trait dispatch, associated type substitution, generalized
+iterator lowering, and Result propagation occur before backend execution.
+Closures are represented by bytecode v8 closure values in the VM and typed C11
+closure adapters in native executables. The integrated Phase 36 regression
+program exercises these features together and compares output on both
+backends with compiler optimization enabled and disabled.
+
+Runtime parity is semantic rather than implementation-identical. The VM
+executes verified bytecode and accounts bytecode steps and operand-stack
+resources. Native executables consume verified IR and account IR operations
+and C-frame slots. Native does not provide the VM's interactive Python
+debugger hooks or host-provided initial-global injection. Platform math
+libraries may differ by a final floating-point unit in the last place.
+Unsupported native IR operations fail explicitly; native compilation never
+silently falls back to VM execution. These boundaries are part of the public
+runtime contract, not undocumented gaps.

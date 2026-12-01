@@ -239,6 +239,18 @@ jobs:
           python -c "from pathlib import Path; actual=Path('/tmp/rifai-phase35.txt').read_text(encoding='utf-8').strip().splitlines(); expected=['10', 'A', 'é', '🙂', '7', '8', '9']; print('Phase 35 output:', actual); assert actual == expected"
           rifai inspect examples/phase35_iterators.rif --output /tmp/rifai-phase35.json
           python -c "import json; p=json.load(open('/tmp/rifai-phase35.json', encoding='utf-8')); assert p['success'] and p['stages']['bytecode']['format_version'] == 8"
+      - name: Verify Phase 36 language maturity and runtime parity
+        run: |
+          rifai check examples/phase36_runtime_parity.rif
+          rifai run examples/phase36_runtime_parity.rif > /tmp/rifai-phase36-vm.txt
+          python -c "from pathlib import Path; actual=Path('/tmp/rifai-phase36-vm.txt').read_text(encoding='utf-8').strip().splitlines(); expected=['12', 'record=42', 'ok:value=40', 'err:offline', 'R', '🙂']; print('Phase 36 VM output:', actual); assert actual == expected"
+          rifai inspect examples/phase36_runtime_parity.rif --output /tmp/rifai-phase36.json
+          python -c "import json; p=json.load(open('/tmp/rifai-phase36.json', encoding='utf-8')); assert p['success'] and p['stages']['bytecode']['format_version'] == 8"
+          rifai native examples/phase36_runtime_parity.rif -o /tmp/rifai-phase36-native --gc-threshold 1
+          /tmp/rifai-phase36-native > /tmp/rifai-phase36-native.txt
+          python -c "from pathlib import Path; actual=Path('/tmp/rifai-phase36-native.txt').read_text(encoding='utf-8').strip().splitlines(); expected=['12', 'record=42', 'ok:value=40', 'err:offline', 'R', '🙂']; print('Phase 36 native output:', actual); assert actual == expected"
+          python -m pytest tests/unit/test_phase36_maturity.py -q
+
 
 
       - name: Verify Phase 26 native memory and runtime limits

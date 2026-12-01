@@ -556,7 +556,7 @@ def _run_profile_command(
         sys.stdout.write(rendered)
     else:
         try:
-            output_path.write_text(rendered, encoding="utf-8", newline="\n")
+        output_path.write_text(rendered, encoding="utf-8", newline="\n")
         except OSError as exc:
             print(f"[io] Could not write {output_path}: {exc}", file=sys.stderr)
             return 1
@@ -581,12 +581,12 @@ def _load_json_document(path: Path) -> dict[str, object] | None:
 def _write_analysis_document(
     document: dict[str, object], output_path: Path | None
 ) -> int:
-    rendered = json.dumps(document, ensure_ascii=False, indent=2, sort_keys=True) + "\\n"
+    rendered = json.dumps(document, ensure_ascii=False, indent=2, sort_keys=True) + "\n"
     if output_path is None:
         sys.stdout.write(rendered)
         return 0
     try:
-        output_path.write_text(rendered, encoding="utf-8", newline="\\n")
+        output_path.write_text(rendered, encoding="utf-8", newline="\n")
     except OSError as exc:
         print(f"[io] Could not write {output_path}: {exc}", file=sys.stderr)
         return 1
@@ -617,7 +617,7 @@ def _run_analyze_profile_command(
         print(rendered)
         return 0
     try:
-        output_path.write_text(rendered + "\\n", encoding="utf-8", newline="\\n")
+        output_path.write_text(rendered, encoding="utf-8", newline="\n")
     except OSError as exc:
         print(f"[io] Could not write {output_path}: {exc}", file=sys.stderr)
         return 1
@@ -648,7 +648,7 @@ def _run_compare_benchmarks_command(
         print(rendered)
         return 0
     try:
-        output_path.write_text(rendered + "\\n", encoding="utf-8", newline="\\n")
+        output_path.write_text(rendered, encoding="utf-8", newline="\n")
     except OSError as exc:
         print(f"[io] Could not write {output_path}: {exc}", file=sys.stderr)
         return 1

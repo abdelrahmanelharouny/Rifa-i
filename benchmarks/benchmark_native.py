@@ -9,18 +9,18 @@ from __future__ import annotations
 import argparse
 import json
 import platform
-import statistics
 import subprocess
 import sys
 import tempfile
 import time
 from pathlib import Path
-from typing import Callable
+from typing import Any, Callable
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
 from rifai import Compiler, NativeCompiler, VirtualMachine
+from rifai.performance import summarize_timing_samples
 
 
 def build_source(iterations: int) -> tuple[str, tuple[str, ...]]:
@@ -36,7 +36,7 @@ def build_source(iterations: int) -> tuple[str, tuple[str, ...]]:
     return source, (str(iterations * (iterations - 1) // 2),)
 
 
-def measure(call: Callable[[], object], repeat: int, warmup: int) -> dict[str, float]:
+def measure(call: Callable[[], object], repeat: int, warmup: int) -> dict[str, Any]:
     for _ in range(warmup):
         call()
     samples: list[float] = []
@@ -44,12 +44,7 @@ def measure(call: Callable[[], object], repeat: int, warmup: int) -> dict[str, f
         started = time.perf_counter_ns()
         call()
         samples.append((time.perf_counter_ns() - started) / 1_000_000)
-    return {
-        "median_ms": statistics.median(samples),
-        "best_ms": min(samples),
-        "mean_ms": statistics.fmean(samples),
-        "max_ms": max(samples),
-    }
+    return summarize_timing_samples(samples)
 
 
 def run_native(executable: Path, expected: tuple[str, ...]) -> None:
@@ -116,8 +111,11 @@ def main(argv: list[str] | None = None) -> int:
         if native_stats["median_ms"] > 0 else 0.0
     )
     report = {
+        "schema_version": 1,
+        "benchmark_suite": "native-vm",
         "environment": {
             "python": platform.python_version(),
+            "implementation": platform.python_implementation(),
             "platform": platform.platform(),
             "processor": platform.processor() or "unknown",
             "iterations": args.iterations,

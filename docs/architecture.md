@@ -169,6 +169,7 @@ The current implementation is the result of the following milestones:
 - **Phase 20 — Module and memory model:** Namespaced imports, visibility, package resolution, reference semantics, and managed heap tracking.
 - **Phase 21 — Developer toolchain:** REPL, formatter, LSP improvements, safe debugger watch expressions, and golden-output tests.
 - **Phases 22–23 — VM performance:** Benchmarks, reduced scalar push overhead, runtime superinstructions, and debugger-preserving deoptimization.
+- **Phases 45–46 — Runtime intelligence:** Opt-in VM profiling and call-stack diagnostics, bounded instruction tracing, profile-driven hotspot advice, and environment-aware benchmark comparison.
 - **Phases 24–26 — Native runtime:** C11 compilation, cross-backend runtime features, memory collection, resource limits, and platform-specific file I/O.
 - **Phases 27–28 — Package ecosystem:** Project manifests, SemVer resolution, lockfiles, registries, path dependencies, workspaces, and registry interoperability.
 - **Phase 29 — Native FFI:** C-to-Rifa'i shared-library exports and explicit Rifa'i-to-C bindings with documented ABI constraints.

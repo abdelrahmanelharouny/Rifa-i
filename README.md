@@ -50,10 +50,11 @@ Rifa'i (.rif) is a custom statically typed programming language with a Python-ho
 - **Phase 43 — Rifa'i TwinSpec (Complete):** Adds deterministic property generation, shared-source VM/Native C11 differential execution, reproducible seeds, automatic failure shrinking, and saved regression reproducers without changing language syntax or runtime semantics. See [the TwinSpec guide](docs/twinspec.md) and [Phase 43 report](docs/phase43-report.md).
 - **Phase 44 — Runtime Security & Reliability (Complete):** Bounds recursive parser, bytecode type-metadata, and host-provided nested-value validation; converts deeply nested LSP JSON into protocol errors; adds deterministic source fuzzing and bytecode mutation tests. Bytecode v8, language semantics, native ABI, and package protocol remain unchanged. See [the Phase 44 report](docs/phase44-report.md).
 - **Phase 45 — Runtime Observability & Diagnostics (Complete):** Adds opt-in VM profiling, bounded per-instruction traces, per-opcode/function/source-line counters, Chrome Trace export, and source-aware runtime call stacks with partial failure profiles. No language syntax, runtime semantics, bytecode v8, or native ABI changes. See [the observability guide](docs/runtime-observability.md) and [Phase 45 report](docs/phase45-report.md).
+- **Phase 46 — Performance Analysis & Optimization Intelligence (Complete):** Adds profile-driven hotspot ranking, evidence-labeled optimization leads, robust timing dispersion (median absolute deviation), and environment-aware benchmark comparison for VM/compiler and native measurements. No automatic code rewriting or machine-dependent performance claims. See [the performance guide](docs/performance-intelligence.md) and [Phase 46 report](docs/phase46-report.md).
 
 ## Releases
 
-The current development version is **0.46.0**. Release tags use the form `vX.Y.Z`; see [the release process](docs/release-process.md) for building, verifying, and publishing Python distributions and the VS Code extension. The package requires Python 3.11 or newer. The 1.0 candidate language surface remains feature-frozen; TwinSpec, Phase 44 security checks, and Phase 45 profiling/tracing are tooling-only validation layers.
+The current development version is **0.47.0**. Release tags use the form `vX.Y.Z`; see [the release process](docs/release-process.md) for building, verifying, and publishing Python distributions and the VS Code extension. The package requires Python 3.11 or newer. The 1.0 candidate language surface remains feature-frozen; TwinSpec, Phase 44 security checks, and Phase 45/46 profiling and performance analysis are tooling-only layers.
 
 ## Quick Start
 
@@ -107,6 +108,9 @@ rifai profile examples/hello.rif -o hello.profile.json
 # Export a Chrome Trace Event timeline (open the JSON in Perfetto)
 rifai profile examples/hello.rif --format chrome-trace -o hello.trace.json
 
+# Rank dynamic hotspots and get evidence-backed optimization leads
+rifai analyze-profile hello.profile.json -o hello.advice.json --format json
+
 # Start the Language Server (VS Code runs this over stdio)
 rifai-lsp
 # or: rifai lsp
@@ -152,6 +156,8 @@ python benchmarks/benchmark_native.py --iterations 100000 --repeat 5
 
 # Save machine-readable benchmark results
 python benchmarks/benchmark_pipeline.py --json benchmark-results.json
+python benchmarks/benchmark_pipeline.py --baseline previous-results.json --json candidate-results.json
+rifai compare-benchmarks previous-results.json candidate-results.json
 
 # Run the complete test suite
 python -m pytest -v
@@ -173,6 +179,8 @@ python -m pytest -v
 | rifai vm file.rbc | Execute an existing bytecode module |
 | rifai inspect file.rif [-o report.json] [--no-optimize] | Export tokens, AST, semantic bindings, bytecode, and optimization data as JSON |
 | rifai profile file.rif or file.rbc [-o profile.json] [--format json or chrome-trace] [--max-trace-events N] | Profile VM execution and export a bounded instruction trace |
+| rifai analyze-profile profile.json [--top N] [--min-share 0..1] [--format text or json] | Rank hot functions, source locations, opcode groups, and optimization leads |
+| rifai compare-benchmarks baseline.json candidate.json [--format text or json] | Compare median timings, dispersion, and environment compatibility |
 | rifai debug file.rif or file.rbc [-b line] [--no-optimize] | Start the interactive debugger |
 | rifai debug-adapter | Start the VS Code Debug Adapter Protocol server over stdio |
 | rifai lsp | Start the stdio Language Server |
@@ -206,7 +214,7 @@ Bytecode deserialization enforces the 16 MiB file limit and validates the comple
 
 ## Benchmarks
 
-Run `python benchmarks/benchmark_pipeline.py` to compare optimized and unoptimized compilation output and VM execution. Use `--iterations` and `--repeat` to scale the workload and sampling. The benchmark checks semantic output parity and reports local median/best timings; it does not impose unstable timing assertions in CI. See [benchmarks/README.md](benchmarks/README.md).
+Run `python benchmarks/benchmark_pipeline.py` to compare optimized and unoptimized compilation output and VM execution. Timing summaries include median, median absolute deviation (MAD), standard deviation, and raw samples. Save a baseline with `--json`, then pass it back through `--baseline` or compare two reports with `rifai compare-benchmarks`. Comparisons are only treated as comparable when Python, platform, processor, and workload size match. See [benchmarks/README.md](benchmarks/README.md) and [the Phase 46 guide](docs/performance-intelligence.md).
 
 ## Phase 4 Capabilities
 
@@ -470,3 +478,20 @@ scope, compatibility guarantees, and validation record.
 Use `--format chrome-trace` to export an instruction timeline for Perfetto/Chrome Trace Event viewers. The report also captures program output. On runtime failure, the CLI still writes the partial profile, structured diagnostic, and source-aware call stack, while returning a nonzero exit code.
 
 The Python API exposes `RuntimeProfiler` and `ExecutionResult.runtime_profile`; `VMRuntimeError` exposes `stack_frames`, `format_stack_trace()`, and a partial `runtime_profile` when a VM instruction faults. Profiling is opt-in; it disables VM superinstructions during that profiled run so per-opcode attribution remains exact. Consequently, profiled wall time includes instrumentation overhead and should not be used as an uninstrumented performance benchmark. See [docs/runtime-observability.md](docs/runtime-observability.md) for schema and interpretation details.
+
+
+## Phase 46: Performance Analysis & Optimization Intelligence
+
+Analyze a profile generated by rifai profile:
+
+    rifai profile examples/hello.rif -o hello.profile.json
+    rifai analyze-profile hello.profile.json
+    rifai analyze-profile hello.profile.json --format json -o hello.advice.json
+
+The advisor ranks dynamically executed functions, source locations, and opcodes. It groups scalar/control-flow, function-dispatch, array/collection, and struct-field activity into evidence-backed optimization leads. The counts represent execution frequency, not elapsed time, and recommendations are diagnostic leads rather than predicted speedups or automatic edits.
+
+Pipeline benchmark timing samples now retain raw measurements and report median absolute deviation (MAD), standard deviation, and coefficient of variation. Use --baseline previous-results.json with benchmark_pipeline.py, or compare pipeline/native JSON reports directly:
+
+    rifai compare-benchmarks baseline.json candidate.json
+
+The comparator refuses cross-environment speed claims when Python, platform, processor, or workload size differ. When sample counts or dispersion are unavailable, it labels the result directional-only rather than implying statistical confidence. Bytecode v8, language semantics, native ABI, and the feature freeze are unchanged.

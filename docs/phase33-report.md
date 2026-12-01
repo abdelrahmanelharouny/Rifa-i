@@ -101,6 +101,13 @@ The examples directory includes examples/phase33_advanced_traits.rif, and CI exe
 - Phase 30 marker-trait declarations and implementation syntax remain backward-compatible.
 - Existing named functions, closures, enum constructors, generic functions, module aliasing, and both execution backends keep their established representation.
 
-## Validation status
+## Validation
 
-CI validation is recorded here after the Phase 33 pull request has completed its full Linux and Windows workflow.
+Pull request [#34](https://github.com/abdelrahmanelharouny/Rifa-i/pull/34) CI passed on commit `e9c4cf02008041be2852e319aa4cbbbe510878d9`.
+
+- Linux, Python 3.11: **533 passed** in 17.19 seconds.
+- Windows native runtime and Win32 file-capability suite: **29 passed** in 22.28 seconds.
+- Phase 33 CLI smoke: `rifai check`, `rifai run`, and `rifai inspect` all passed; output was `42` and `Rendered: 42`, and inspection confirmed bytecode v8.
+- The complete repository test suite and both platform jobs passed.
+
+Workflow run: [46672656709](https://github.com/abdelrahmanelharouny/Rifa-i/actions/runs/46672656709).

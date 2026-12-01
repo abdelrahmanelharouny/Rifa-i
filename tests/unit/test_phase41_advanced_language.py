@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import shutil
 import subprocess
+from pathlib import Path
 
 import pytest
 
@@ -167,10 +168,7 @@ def test_invalid_guards_and_non_exhaustive_matches_are_compile_time_errors(
     reason="Clang/GCC C compiler is not installed",
 )
 @pytest.mark.parametrize("optimize", [False, True])
-def test_native_guarded_match_matches_vm(tmp_path, optimize: bool):
-    from pathlib import Path
-
-    assert isinstance(tmp_path, Path)
+def test_native_guarded_match_matches_vm(tmp_path: Path, optimize: bool):
     compiled = _compile(SOURCE, optimize=optimize)
     expected = VirtualMachine(gc_threshold=1).execute(compiled.module).output
     executable = tmp_path / ("phase41-native-opt" if optimize else "phase41-native")
@@ -186,3 +184,18 @@ def test_native_guarded_match_matches_vm(tmp_path, optimize: bool):
     )
     assert completed.returncode == 0, completed.stderr
     assert tuple(completed.stdout.splitlines()) == expected == EXPECTED
+
+    
+def test_phase41_guarded_matching_example_compiles_and_runs():
+    example_path = Path(__file__).resolve().parents[2] / "examples" / "phase41_guarded_matching.rif"
+    source = example_path.read_text(encoding="utf-8")
+    compiled = _compile(source)
+    assert VirtualMachine().execute(compiled.module).output == (
+        "negative code",
+        "zero code",
+        "large code",
+        "ordinary code",
+        "empty text",
+        "connected",
+        "empty signal",
+    )

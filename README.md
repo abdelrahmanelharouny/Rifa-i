@@ -122,6 +122,9 @@ rifai run examples/phase20_modules_memory.rif
 # Run the Phase 39 standard-library expansion example
 rifai run examples/phase39_standard_library.rif
 
+# Run the Phase 41 guarded pattern-matching example
+rifai run examples/phase41_guarded_matching.rif
+
 # Start the interactive shell
 rifai repl
 

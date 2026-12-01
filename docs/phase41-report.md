@@ -2,33 +2,45 @@
 
 ## Objective
 
-Add a more expressive matching construct while preserving static typing,
-exhaustiveness guarantees, source-level diagnostics, and backend parity.
+Extend Rifa'i's enum matching with expressive, statically checked guards
+without weakening exhaustiveness or splitting VM and Native semantics.
 
 ## Delivered
 
-- Added optional boolean guards to enum match arms:
-  \`Enum.Variant(bindings) if condition => expression\`.
-- Added guarded wildcard fallback syntax: \`_ if condition => expression\`.
-- Payload bindings are in scope while the guard and body are analyzed.
-- The guard must be boolean and is evaluated only after its pattern matches.
-- False guards continue to the next arm; the match subject is evaluated once.
-- Guarded patterns do not count toward exhaustive coverage. An unguarded
-  wildcard or an unguarded arm for every variant is still required.
-- Repeated guarded cases for a variant are allowed; once an unguarded case
-  covers a variant, later cases for that variant are diagnosed as unreachable.
-- Guard expressions participate in AST inspection and lambda/function
-  reference collection.
-- Lowering uses ordinary conditional IR blocks. No bytecode format, opcode,
-  runtime ABI, or native ABI change was needed.
+- Optional boolean guards on enum arms:
+  Enum.Variant(bindings) if condition => expression.
+- Guarded wildcard fallbacks: _ if condition => expression.
+- Guards run only after their pattern matches and payload bindings are ready.
+  A false guard continues to the next arm; the subject is evaluated once.
+- Repeated guarded cases for one variant are allowed. An unguarded case covers
+  its variant, so later cases for that variant are diagnosed as unreachable.
+- Guarded patterns do not count toward exhaustiveness, including guards that
+  happen to be constant true. Every enum variant still needs an unguarded case
+  or an unguarded wildcard fallback.
+- Guards must be boolean and payload names are available in both guard and
+  result expressions.
+- Guard expressions are included in AST inspection and nested function/lambda
+  collection.
+- Lowering uses ordinary typed IR branches shared by VM and Native.
 
 ## Compatibility
 
 - Python package version: **0.42.0**.
-- Bytecode remains **v8** and all existing match syntax remains valid.
-- No new external dependency.
-- VM and Native share the exact match/guard control-flow implementation.
+- Bytecode remains **v8**.
+- No new opcodes, parser-level type-system changes, VM/native runtime ABI
+  changes, or external dependencies.
+- Existing unguarded match syntax and diagnostics remain compatible.
 
 ## Validation
 
-CI results are recorded after the Phase 41 pull-request workflow completes.
+The final implementation commit passed PR CI run
+[46734920608](https://github.com/abdelrahmanelharouny/Rifa-i/actions/runs/46734920608):
+
+- **597 passed** on each of CPython 3.11, 3.12, 3.13, and 3.14.
+- **58 passed** in the Windows native-runtime suite, including guarded-match
+  execution checks.
+- VS Code VSIX packaging and archive inspection succeeded.
+- Python 0.42.0 wheel and source distribution built and validated; isolated
+  wheel installation verified package resources, version metadata, and CLI.
+
+The report/release-documentation commit is revalidated by the PR workflow.

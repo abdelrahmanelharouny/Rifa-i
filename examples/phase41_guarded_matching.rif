@@ -1,0 +1,21 @@
+enum Signal { Code(int), Text(string), Empty }
+
+fn describe(signal: Signal) -> string {
+    return match (signal) {
+        Signal.Code(value) if value < 0 => "negative code",
+        Signal.Code(value) if value == 0 => "zero code",
+        Signal.Code(value) if value >= 100 => "large code",
+        Signal.Code(value) => "ordinary code",
+        Signal.Text(text) if len(text) == 0 => "empty text",
+        Signal.Text(text) => text,
+        Signal.Empty => "empty signal",
+    };
+}
+
+print(describe(Signal.Code(-4)));
+print(describe(Signal.Code(0)));
+print(describe(Signal.Code(120)));
+print(describe(Signal.Code(42)));
+print(describe(Signal.Text("")));
+print(describe(Signal.Text("connected")));
+print(describe(Signal.Empty));

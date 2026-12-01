@@ -478,7 +478,11 @@ def _run_profile_command(
         )
         return 2
 
-    profiler = RuntimeProfiler(max_trace_events=max_trace_events)
+    try:
+        profiler = RuntimeProfiler(max_trace_events=max_trace_events)
+    except ValueError as exc:
+        print(f"[profile] {exc}", file=sys.stderr)
+        return 2
     execution = None
     failure: dict[str, object] | None = None
     status = "success"

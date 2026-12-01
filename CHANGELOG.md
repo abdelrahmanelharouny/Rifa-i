@@ -5,6 +5,8 @@
 - Added an executable production-acceptance audit with explicit repository, legal, distribution, and owner-controlled release gates.
 - Added strict release preflight, exact tag/version checks, license enforcement, and owner attestations for publisher, branch-protection, and local acceptance requirements.
 - Added regression coverage and CI reporting for release readiness while keeping language semantics and bytecode v8 frozen.
+- Selected the MIT License for the Python distribution, added the complete root license text, and declared SPDX/license-file metadata using PEP 639.
+- Extended CI to verify that wheel and source distributions both contain the MIT license expression and license text.
 
 ## 0.47.0 — Phase 46
 

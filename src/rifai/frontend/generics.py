@@ -171,6 +171,31 @@ class GenericSpecializer:
         )
         return GenericSpecializationResult(expanded, ())
 
+    def _result_type_arguments(self, type_name: str | None) -> tuple[str, str] | None:
+        """Return (T, E) for the imported generic Result<T, E> enum instance."""
+        if not type_name:
+            return None
+        descriptor = self._type_descriptors.get(type_name)
+        if descriptor is None:
+            return None
+        owner, arguments, kind = descriptor
+        # ModuleResolver gives imported declarations stable internal names such
+        # as __m_<digest>__Result, so compare the exported symbol suffix rather
+        # than the pre-flattening spelling.
+        exported_name = owner.rsplit("__", 1)[-1]
+        if exported_name != "Result" or kind != "enum" or len(arguments) != 2:
+            return None
+        template = self._generic_enums.get(owner)
+        if template is None or len(template.type_parameters) != 2:
+            return None
+        payloads = {
+            variant.name: tuple(item.name for item in variant.payload_types)
+            for variant in template.variants
+        }
+        if len(payloads.get("Ok", ())) != 1 or len(payloads.get("Err", ())) != 1:
+            return None
+        return arguments[0], arguments[1]
+
     def _canonical_type_name(self, type_name: str) -> str:
         base, arguments, rank = self._parse_type_shape(type_name)
         if rank:
@@ -909,9 +934,13 @@ class GenericSpecializer:
 
         if pbase in self._generic_structs or pbase in self._generic_enums:
             descriptor = self._type_descriptors.get(abase)
-            if descriptor is None:
-                return True
-            actual_owner, actual_arguments, _kind = descriptor
+            if descriptor is not None:
+                actual_owner, actual_arguments, _kind = descriptor
+            else:
+                # A non-generic function value can expose its declared generic
+                # nominal return type before that nominal instance has been
+                # materialized. Unify its source-level arguments directly.
+                actual_owner, actual_arguments, _actual_rank = self._parse_type_shape(actual)
             if actual_owner != pbase or len(pargs) != len(actual_arguments):
                 return True
             for left, right in zip(pargs, actual_arguments):
@@ -995,12 +1024,8 @@ class GenericSpecializer:
             value = self._rewrite_expression(expr.expression, env, substitutions)
             input_type = self._infer_expression_type(value, env)
             input_descriptor = self._type_descriptors.get(input_type or "")
-            if (
-                input_descriptor is None
-                or input_descriptor[0] != "Result"
-                or input_descriptor[2] != "enum"
-                or len(input_descriptor[1]) != 2
-            ):
+            input_arguments = self._result_type_arguments(input_type)
+            if input_arguments is None:
                 self._error(
                     expr.span,
                     "Postfix '?' requires a value of type Result<T, E>.",
@@ -1008,21 +1033,21 @@ class GenericSpecializer:
                 return replace(expr, expression=value)
 
             output_type = self._current_return_type
-            output_descriptor = self._type_descriptors.get(output_type or "")
-            if (
-                output_descriptor is None
-                or output_descriptor[0] != "Result"
-                or output_descriptor[2] != "enum"
-                or len(output_descriptor[1]) != 2
-            ):
+            output_arguments = self._result_type_arguments(output_type)
                 self._error(
                     expr.span,
                     "Postfix '?' is only valid inside a function returning Result<U, E>.",
                 )
                 return replace(expr, expression=value)
 
-            input_success, input_error = input_descriptor[1]
-            _output_success, output_error = output_descriptor[1]
+            input_success, input_error = input_arguments
+            if output_arguments is None:
+                self._error(
+                    expr.span,
+                    "Postfix '?' is only valid inside a function returning Result<U, E>.",
+                )
+                return replace(expr, expression=value)
+            _output_success, output_error = output_arguments
             if input_error != output_error:
                 self._error(
                     expr.span,

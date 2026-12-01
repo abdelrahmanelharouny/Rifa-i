@@ -379,20 +379,54 @@ Generic functions may call methods guaranteed by their custom trait bounds. The 
 
 A trait method may use Self in any parameter or return type; it is substituted with the concrete implementation type. Default methods are specialized in the same way. Multiple traits may be implemented for one type and may define the same method name. An unqualified call to a name supplied by more than one implemented trait is ambiguous and is rejected at that call site because the current method-call syntax has no trait qualification.
 
-Traits with no methods remain valid marker traits, and the original impl Marker for Point; syntax remains supported. Generic nominal instances may implement traits explicitly, for example impl Readable for Box<int> { ... }. Aliased module imports can qualify trait implementations and generic bounds, such as impl contracts::Renderable for Point { ... } and T: contracts::Renderable.
+Traits with no methods remain valid marker traits, and the original impl Marker for Point; syntax remains supported. Traits may also declare associated types, for example type Item; inside a trait and type Item = int; inside an implementation. Method signatures may use Self::Item, which is substituted alongside Self during implementation validation. Generic nominal instances may implement traits explicitly, for example impl Readable for Box<int> { ... }. Aliased module imports can qualify trait implementations and generic bounds, such as impl contracts::Renderable for Point { ... } and T: contracts::Renderable.
 
 Trait conformance and method resolution are checked during generic specialization. Unknown traits or implementation targets, duplicate implementations or methods, missing required methods, mismatched signatures, methods not declared by the trait, missing bounds, and ambiguous dispatch targets are compile-time diagnostics. Generic methods declared inside traits or implementations and runtime trait objects are not supported in this phase.
 
-## 12. Array iteration
+## 12. Generalized iterator protocol
 
-The for-in form iterates over a homogeneous array in source order:
+A trait may declare associated types with `type Name;`. Each implementation must provide a concrete binding using `type Name = SomeType;`. Trait method signatures may refer to an associated type through `Self::Name`; the compiler substitutes the implementation's concrete type before ordinary semantic analysis.
 
-    let values: int[] = [10, 20, 30];
-    for (value in values) {
+The standard iterator contract is provided by `@std/iter`:
+
+    import "@std/iter";
+
+    trait Iterator {
+        type Item;
+        fn has_next(self: Self) -> bool;
+        fn next(self: Self) -> Self::Item;
+    }
+
+A user-defined iterator implements the contract and chooses the type yielded by the loop:
+
+    struct Countdown {
+        current: int,
+        end: int,
+    }
+
+    impl Iterator for Countdown {
+        type Item = int;
+
+        fn has_next(self: Countdown) -> bool {
+            return self.current < self.end;
+        }
+
+        fn next(self: Countdown) -> int {
+            let value: int = self.current;
+            self.current = self.current + 1;
+            return value;
+        }
+    }
+
+    for (value in Countdown(1, 4)) {
         print(value);
     }
 
-The iterable expression is evaluated once before iteration. Each iteration binds a new loop-local variable whose type is the array's immediate element type. Nested arrays and arrays of structs or enums are supported. break and continue use the same control-flow semantics as the existing C-style for loop; continue always executes the increment step. Non-array values are rejected by static type checking. Iteration is index-based and observes array mutations according to the ordinary mutable-array semantics.
+The iterable expression is evaluated exactly once and stored in a compiler-generated local. The loop checks `has_next()` before each item and calls `next()` exactly once for each entered iteration. The yielded value is bound to a loop-local variable with the associated `Item` type. `break` exits immediately; `continue` proceeds to the next availability check. Implementations must keep `has_next()` observational (it must not consume an item); calling `next()` when it returns false is outside the iterator contract.
+
+The standard module also exports `range(start, end)`, an ascending half-open integer range `[start, end)`, and `chars(text)`, which yields one Unicode code point per item. Empty and descending ranges produce no values. Arrays retain their original built-in behavior and do not require importing `@std/iter`; nested arrays and arrays of nominal values remain supported.
+
+The protocol is statically dispatched. Generic functions constrained by `T: Iterator` are monomorphized for the concrete iterator type, and receiver calls are lowered to ordinary function calls. No trait objects, runtime vtables, iterator-specific bytecode opcodes, or additional VM/native runtime machinery are introduced. Invalid implementations, missing associated bindings, unknown associated types, non-iterator sources, and method-signature mismatches are compile-time errors.
 
 ## 13. Advanced structured error handling
 

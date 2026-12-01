@@ -33,11 +33,11 @@ without weakening exhaustiveness or splitting VM and Native semantics.
 
 ## Validation
 
-The final implementation commit passed PR CI run
-[46734920608](https://github.com/abdelrahmanelharouny/Rifa-i/actions/runs/46734920608):
+The final implementation, example, and documentation commit passed PR CI run
+[46735681105](https://github.com/abdelrahmanelharouny/Rifa-i/actions/runs/46735681105):
 
-- **597 passed** on each of CPython 3.11, 3.12, 3.13, and 3.14.
-- **58 passed** in the Windows native-runtime suite, including guarded-match
+- **598 passed** on each of CPython 3.11, 3.12, 3.13, and 3.14.
+- **59 passed** in the Windows native-runtime suite, including guarded-match
   execution checks.
 - VS Code VSIX packaging and archive inspection succeeded.
 - Python 0.42.0 wheel and source distribution built and validated; isolated

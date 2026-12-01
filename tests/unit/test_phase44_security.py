@@ -97,9 +97,9 @@ def test_lsp_rejects_excessively_nested_json_and_recovers_for_next_message() -> 
     ).encode("utf-8")
     follow_up = '{"jsonrpc":"2.0","id":8,"method":"unknown-method","params":{}}'.encode("utf-8")
     framed = (
-        f"Content-Length: {len(payload)}\\r\\n\\r\\n".encode("ascii")
+        f"Content-Length: {len(payload)}\r\n\r\n".encode("ascii")
         + payload
-        + f"Content-Length: {len(follow_up)}\\r\\n\\r\\n".encode("ascii")
+        + f"Content-Length: {len(follow_up)}\r\n\r\n".encode("ascii")
         + follow_up
     )
     output = BytesIO()

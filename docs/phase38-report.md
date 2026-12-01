@@ -41,7 +41,18 @@ v8, and the existing native ABI.
 
 ## Validation
 
-The Phase 38 CI run executes the full Python suite, the Phase 38 source-location
-parity tests, existing Linux native integration, Windows native-runtime
-coverage, and the distribution and VSIX checks. Final counts and merge status
-are recorded after CI completes.
+The Phase 38 pull-request CI completed successfully:
+
+- **Python 3.11:** 573 passed.
+- **Python 3.12:** 573 passed.
+- **Python 3.13:** 573 passed.
+- **Python 3.14:** 573 passed.
+- **Windows native runtime:** 34 passed, including all Phase 38 source-location
+  parity cases.
+- **VS Code VSIX packaging and archive inspection:** passed.
+- **Python wheel/source build, Twine validation, isolated wheel installation,
+  and installed CLI smoke test:** passed.
+
+The PR workflow was run at
+[run 46711683161](https://github.com/abdelrahmanelharouny/Rifa-i/actions/runs/46711683161).
+Post-merge main-branch validation is tracked separately.

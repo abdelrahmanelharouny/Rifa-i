@@ -1040,15 +1040,16 @@ class SemanticAnalyzer:
             return RifaiType.STRING
         return RifaiType.ERROR
 
-    def _capture_if_needed(self, symbol: VariableSymbol) -> VariableSymbol:
-        if not self._lambda_contexts or symbol.is_global:
+    def _capture_in_context(
+        self,
+        context: _LambdaContext,
+        symbol: VariableSymbol,
+    ) -> VariableSymbol:
+        """Make one lexical context own a hidden slot for an outer symbol."""
+        if symbol.is_global or symbol.scope_depth >= context.scope.depth:
             return symbol
-        context = self._lambda_contexts[-1]
-        scope_depth = getattr(context.scope, "depth", 0)
-        if symbol.scope_depth >= scope_depth:
-            return symbol
-        original_id = id(symbol)
-        alias = context.aliases.get(original_id)
+        source_id = id(symbol)
+        alias = context.aliases.get(source_id)
         if alias is None:
             alias = VariableSymbol(
                 name=symbol.name,
@@ -1056,16 +1057,33 @@ class SemanticAnalyzer:
                 declaration_span=symbol.declaration_span,
                 is_parameter=True,
                 is_global=False,
-                scope_depth=scope_depth,
+                scope_depth=context.scope.depth,
             )
-            define = getattr(context.scope, "define", None)
-            if define is None or not define(alias):
-                raise RuntimeError(f"Could not create closure capture for '{symbol.name}'.")
-            context.aliases[original_id] = alias
-            context.captures.append(alias)
-            context.sources.append(symbol)
+            if not context.scope.define(alias):
+                # A source variable may already have been shadowed by an alias
+                # with the same spelling. Resolve that alias rather than
+                # silently binding a different source value.
+                existing = context.scope.resolve_local(symbol.name)
+                if not isinstance(existing, VariableSymbol) or existing.rifai_type != symbol.rifai_type:
+                    raise RuntimeError(
+                        f"Could not create closure capture for '{symbol.name}'."
+                    )
+                alias = existing
+            context.aliases[source_id] = alias
+            if alias not in context.captures:
+                context.captures.append(alias)
+                context.sources.append(symbol)
             self._captured_symbol_ids.add(id(alias))
         return alias
+
+    def _capture_if_needed(self, symbol: VariableSymbol) -> VariableSymbol:
+        """Forward an outer symbol through every intervening closure environment."""
+        if not self._lambda_contexts or symbol.is_global:
+            return symbol
+        captured = symbol
+        for context in self._lambda_contexts:
+            captured = self._capture_in_context(context, captured)
+        return captured
 
     def _analyze_variable_expr(self, expr: VariableExpression) -> StaticType:
         symbol = self._symbol_table.resolve(expr.name)

@@ -31,8 +31,8 @@ after a successful temporary build.
 - Homogeneous arrays, including nested arrays and arrays of nominal values:
   construction, indexing, assignment, `len`, `push`, and `pop`.
 - Struct construction, field reads/writes, reference aliasing, and nested fields.
-- Unit and payload enums, enum equality, payload extraction, and exhaustive
-  `match` lowering.
+- Unit and payload enums, enum equality, payload extraction, exhaustive
+  `match` lowering, and guarded enum-match arms.
 - Scalar and aggregate `print` / `to_string`.
 - Numeric built-ins: `abs`, `min`, `max`, `sqrt`, `round`, `to_int`,
   and `to_float`.

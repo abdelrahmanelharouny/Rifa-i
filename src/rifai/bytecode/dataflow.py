@@ -170,6 +170,44 @@ def _stack_heights(
     return heights
 
 
+def _parse_function_signature(value: str) -> tuple[tuple[str, ...], str] | None:
+    if not isinstance(value, str) or not value.startswith("fn("):
+        return None
+    depth = 0
+    close = -1
+    for index, character in enumerate(value[2:], start=2):
+        if character == "(":
+            depth += 1
+        elif character == ")":
+            depth -= 1
+            if depth == 0:
+                close = index
+                break
+    if close < 0 or not value.startswith("->", close + 1):
+        return None
+    return _split_signature_types(value[3:close]), value[close + 3:]
+
+
+def _split_signature_types(raw: str) -> tuple[str, ...]:
+    if not raw:
+        return ()
+    parts: list[str] = []
+    start = 0
+    paren = square = angle = 0
+    for index, character in enumerate(raw):
+        if character == "(": paren += 1
+        elif character == ")": paren -= 1
+        elif character == "[": square += 1
+        elif character == "]": square -= 1
+        elif character == "<": angle += 1
+        elif character == ">": angle -= 1
+        elif character == "," and paren == square == angle == 0:
+            parts.append(raw[start:index])
+            start = index + 1
+    parts.append(raw[start:])
+    return tuple(parts)
+
+
 def _execute_abstract_instruction(
     instruction: Instruction,
     stack: list[object],
@@ -222,6 +260,21 @@ def _execute_abstract_instruction(
     elif opcode is Opcode.JUMP_IF_FALSE:
         condition = _pop(stack)[0]
         return condition if type(condition) is bool else None
+    elif opcode is Opcode.MAKE_CLOSURE:
+        target = functions.get(instruction.operand)
+        if target is None:
+            raise ValueError(f"Unknown closure target '{instruction.operand}'.")
+        _pop(stack, len(target.capture_types))
+        stack.append(_UNKNOWN)
+    elif opcode is Opcode.CALL_INDIRECT:
+        parsed = _parse_function_signature(instruction.operand)
+        if parsed is None:
+            raise ValueError("Malformed function signature in CALL_INDIRECT.")
+        parameters, return_type = parsed
+        _pop(stack, len(parameters) + 1)
+        globals_.clear()
+        if return_type != "void":
+            stack.append(_UNKNOWN)
     elif opcode is Opcode.CALL:
         target = functions.get(instruction.operand)
         arity = target.arity if target is not None else BUILTIN_ARITIES.get(instruction.operand)
@@ -255,7 +308,7 @@ def _execute_abstract_instruction(
         stack.append(_UNKNOWN)
     elif opcode is Opcode.ENUM_NEW_PAYLOAD:
         payload_text = instruction.operand.split("|", 2)[2]
-        count = len(payload_text.split(",")) if payload_text else 0
+        count = len(_split_signature_types(payload_text)) if payload_text else 0
         _pop(stack, count)
         stack.append(_UNKNOWN)
     elif opcode in (Opcode.ENUM_IS, Opcode.ENUM_GET):
@@ -808,7 +861,8 @@ def optimize_module_dataflow(module: BytecodeModule) -> DataFlowResult:
             folded += b_count
             removed += r_count
             new_functions.append(BytecodeFunction(
-                function.name, chunk, function.parameter_types, function.return_type
+                function.name, chunk, function.parameter_types, function.return_type,
+                function.capture_types,
             ))
         current = BytecodeModule(
             constants=current.constants,
@@ -846,7 +900,10 @@ def optimize_module_dataflow(module: BytecodeModule) -> DataFlowResult:
 
     new_functions = []
     for function in current.functions:
-        known_types = {index: rifai_type for index, rifai_type in enumerate(function.parameter_types)}
+        known_types = {
+            index: rifai_type
+            for index, rifai_type in enumerate((*function.parameter_types, *function.capture_types))
+        }
         known_types.update({
             slot: type_name
             for slot, (_, type_name) in debug_maps.get(function.name, {}).items()
@@ -863,7 +920,8 @@ def optimize_module_dataflow(module: BytecodeModule) -> DataFlowResult:
         if temps:
             all_temp_types[function.name] = temps
         new_functions.append(BytecodeFunction(
-            function.name, chunk, function.parameter_types, function.return_type
+            function.name, chunk, function.parameter_types, function.return_type,
+            function.capture_types,
         ))
 
     debug_info = current.debug_info

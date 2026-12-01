@@ -347,6 +347,16 @@ class FunctionCallExpression(Expression):
 
 
 @dataclass(frozen=True, slots=True)
+class LambdaExpression(Expression):
+    """Lexically scoped function expression with typed parameters and a block body."""
+
+    params: tuple[Parameter, ...]
+    return_type: TypeAnnotation
+    body: BlockStatement
+    span: SourceSpan
+
+
+@dataclass(frozen=True, slots=True)
 class TypeApplicationExpression(Expression):
     """A generic nominal type in expression position, before member selection."""
 
@@ -491,6 +501,9 @@ def _node_label(node: ASTNode) -> str:
     if isinstance(node, FunctionCallExpression):
         generic = "<" + ", ".join(item.name for item in node.type_arguments) + ">" if node.type_arguments else ""
         return f"FunctionCall({node.callee}{generic})"
+    if isinstance(node, LambdaExpression):
+        params = ", ".join(f"{item.name}: {item.type_annotation.name}" for item in node.params)
+        return f"LambdaExpression({params}) -> {node.return_type.name}"
     if isinstance(node, TypeApplicationExpression):
         return f"TypeApplication({node.name}<{', '.join(item.name for item in node.type_arguments)}>)"
     if isinstance(node, EnumConstructorExpression):
@@ -565,6 +578,8 @@ def _node_children(node: ASTNode) -> list[tuple[str | None, ASTNode]]:
         return [(None, node.expression)]
     if isinstance(node, FunctionCallExpression):
         return [(f"type_arg[{i}]", arg) for i, arg in enumerate(node.type_arguments)] + [(f"arg[{i}]", arg) for i, arg in enumerate(node.arguments)]
+    if isinstance(node, LambdaExpression):
+        return [(f"parameter[{i}]", item) for i, item in enumerate(node.params)] + [("body", node.body)]
     if isinstance(node, TypeApplicationExpression):
         return [(f"type_arg[{i}]", arg) for i, arg in enumerate(node.type_arguments)]
     if isinstance(node, EnumConstructorExpression):

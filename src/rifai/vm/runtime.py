@@ -38,7 +38,19 @@ class EnumValue:
         object.__setattr__(self, "payloads", tuple(self.payloads))
 
 
-RuntimeValue = int | float | bool | str | ArrayValue | StructValue | EnumValue
+@dataclass(frozen=True, slots=True)
+class ClosureValue:
+    """Immutable callable with a target function and value-snapshot captures."""
+
+    function_name: str
+    signature: str
+    captures: tuple[RuntimeValue, ...] = ()
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "captures", tuple(self.captures))
+
+
+RuntimeValue = int | float | bool | str | ArrayValue | StructValue | EnumValue | ClosureValue
 
 
 @dataclass(frozen=True, slots=True)
@@ -108,4 +120,6 @@ def format_value(value: RuntimeValue) -> str:
             payload = ", ".join(format_value(item) for item in value.payloads)
             return f"{value.type_name}.{value.variant}({payload})"
         return f"{value.type_name}.{value.variant}"
+    if isinstance(value, ClosureValue):
+        return f"<closure {value.signature}>"
     return str(value)

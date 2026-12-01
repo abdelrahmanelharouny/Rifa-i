@@ -36,6 +36,44 @@ class IRValidationResult:
         return not self.diagnostics
 
 
+def _parse_function_signature(value: str) -> tuple[tuple[str, ...], str] | None:
+    if not isinstance(value, str) or not value.startswith("fn("):
+        return None
+    depth = 0
+    close = -1
+    for index, character in enumerate(value[2:], start=2):
+        if character == "(":
+            depth += 1
+        elif character == ")":
+            depth -= 1
+            if depth == 0:
+                close = index
+                break
+    if close < 0 or not value.startswith("->", close + 1):
+        return None
+    return _split_signature_types(value[3:close]), value[close + 3:]
+
+
+def _split_signature_types(raw: str) -> tuple[str, ...]:
+    if not raw:
+        return ()
+    parts: list[str] = []
+    start = 0
+    paren = square = angle = 0
+    for index, character in enumerate(raw):
+        if character == "(": paren += 1
+        elif character == ")": paren -= 1
+        elif character == "[": square += 1
+        elif character == "]": square -= 1
+        elif character == "<": angle += 1
+        elif character == ">": angle -= 1
+        elif character == "," and paren == square == angle == 0:
+            parts.append(raw[start:index])
+            start = index + 1
+    parts.append(raw[start:])
+    return tuple(parts)
+
+
 class IRVerifier:
     """Validate IR definitions, operation contracts, block edges, and signatures."""
 
@@ -90,8 +128,8 @@ class IRVerifier:
             report("local_count must be a non-negative integer.")
         if type(function.arity) is not int or function.arity < 0 or function.arity > function.local_count:
             report("arity must be non-negative and cannot exceed local_count.")
-        if len(function.parameter_types) != function.arity:
-            report("parameter_types length does not match arity.")
+        if len(function.parameter_types) + len(function.capture_types) != function.arity:
+            report("parameter_types plus capture_types length does not match arity.")
         if not function.blocks:
             report("function must contain at least one basic block.")
             return
@@ -432,6 +470,27 @@ class IRVerifier:
             if value_type is not None and value_type != "string" and not value_type.endswith("[]"):
                 report(f"LENGTH in block {block_id} requires a string or array.")
             check_output("int")
+        elif opcode is Opcode.MAKE_CLOSURE:
+            target = functions.get(operation.operand)
+            if target is not None:
+                expected = "fn(" + ",".join(target.parameter_types) + ")->" + target.return_type
+                check_output(expected)
+                for index, expected_capture in enumerate(target.capture_types):
+                    check_input(index, expected_capture)
+        elif opcode is Opcode.CALL_INDIRECT:
+            signature = operation.operand
+            if input_types and input_types[0] is not None and input_types[0] != signature:
+                report(f"CALL_INDIRECT in block {block_id} callable signature does not match its operand.")
+            parsed = _parse_function_signature(signature)
+            if parsed is not None:
+                params, result_type = parsed
+                if len(params) + 1 != len(input_types):
+                    report(f"CALL_INDIRECT in block {block_id} has an argument count mismatch.")
+                else:
+                    for index, expected in enumerate(params, start=1):
+                        check_input(index, expected)
+                if result_type != "void":
+                    check_output(result_type)
         elif opcode is Opcode.CALL:
             target = functions.get(operation.operand)
             if target is not None:
@@ -451,7 +510,7 @@ class IRVerifier:
         elif opcode is Opcode.ENUM_NEW_PAYLOAD:
             parts = operation.operand.split("|", 2) if isinstance(operation.operand, str) else ()
             check_output(parts[0] if parts else None)
-            payload_types = parts[2].split(",") if len(parts) == 3 and parts[2] else []
+            payload_types = _split_signature_types(parts[2]) if len(parts) == 3 and parts[2] else ()
             if len(payload_types) != len(input_types):
                 report(f"ENUM_NEW_PAYLOAD in block {block_id} has payload arity mismatch.")
             else:
@@ -530,9 +589,28 @@ class IRVerifier:
             return 2, 0
         if opcode is Opcode.ARRAY_POP:
             return 1, 1
+        if opcode is Opcode.MAKE_CLOSURE:
+            target = functions.get(operation.operand) if isinstance(operation.operand, str) else None
+            if target is None:
+                report("MAKE_CLOSURE references an unknown function body.")
+                return None, 1
+            return len(target.capture_types), 1
+        if opcode is Opcode.CALL_INDIRECT:
+            parsed = _parse_function_signature(operation.operand)
+            if parsed is None:
+                report("CALL_INDIRECT requires a canonical function type operand.")
+                return None, None
+            parameters, return_type = parsed
+            if not return_type or any(not item or item == "void" for item in parameters):
+                report("CALL_INDIRECT has an invalid function signature.")
+                return None, None
+            return len(parameters) + 1, 0 if return_type == "void" else 1
         if opcode is Opcode.CALL:
             target = functions.get(operation.operand) if isinstance(operation.operand, str) else None
             if target is not None:
+                if target.capture_types:
+                    report(f"CALL cannot directly invoke closure body '{operation.operand}'.")
+                    return None, None
                 return target.arity, 1 if target.return_type != "void" else 0
             if operation.operand in BUILTIN_ARITIES:
                 return BUILTIN_ARITIES[operation.operand], 1

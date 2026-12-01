@@ -1,5 +1,5 @@
 (* ============================================================================
- * Rifa'i Programming Language — Formal EBNF Grammar (Version 6.0 / Phase 30)
+ * Rifa'i Programming Language — Formal EBNF Grammar (Version 7.0 / Phase 32)
  * ============================================================================
  *
  * Phase 15 adds relative imports, nominal structs/enums, inferred locals, and
@@ -11,6 +11,7 @@
  * Phase 20 adds aliased package imports, qualified names, and visibility
  * modifiers for module-level declarations.
  * Phase 30 adds marker traits, explicit trait implementations, and array for-in.
+ * Phase 32 adds structural function types, typed lambda expressions, and closures.
  *
  * Generic bounds use the built-in capabilities Numeric, Integral, Addable,
  * Comparable, Ordered, Equatable, Display, Printable, ArrayElement, and Copy.
@@ -62,13 +63,16 @@ constraint           ::= IDENTIFIER ;
    also valid constraints. *)
 
 type_arguments       ::= "<" type_spec ( "," type_spec )* ">" ;
-type_spec            ::= primitive_type array_suffix*
+type_spec            ::= function_type array_suffix*
+                       | primitive_type array_suffix*
                        | qualified_identifier type_arguments? array_suffix* ;
+function_type        ::= "fn" "(" type_list? ")" "->" return_type ;
 qualified_identifier ::= IDENTIFIER ( "::" IDENTIFIER )* ;
 array_suffix         ::= "[" "]" ;
 
 param_list           ::= param ( "," param )* ;
 param                ::= IDENTIFIER ":" type_spec ;
+lambda_expr          ::= "fn" "(" param_list? ")" "->" return_type block ;
 primitive_type       ::= "int" | "float" | "bool" | "string" ;
 return_type          ::= type_spec | "void" ;
 
@@ -125,6 +129,7 @@ primary              ::= INTEGER
                        | "true"
                        | "false"
                        | match_expr
+                       | lambda_expr
                        | qualified_identifier
                        | "(" expression ")"
                        | array_literal ;

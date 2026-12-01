@@ -16,6 +16,7 @@ from rifai.frontend.ast_nodes import (
     ExpressionStatement,
     FunctionCallExpression,
     FunctionDeclaration,
+    LambdaExpression,
     TypeApplicationExpression,
     GroupingExpression,
     IndexAssignmentStatement,
@@ -425,6 +426,25 @@ class Parser:
 
     def _parse_type_annotation(self, message: str) -> TypeAnnotation:
         token = self._peek()
+        if token.token_type is TokenType.FN:
+            self._advance()
+            self._consume(TokenType.LEFT_PAREN, "Expected '(' after 'fn' in function type.")
+            parameters: list[TypeAnnotation] = []
+            if not self._check(TokenType.RIGHT_PAREN):
+                while True:
+                    parameters.append(self._parse_type_annotation("Expected function parameter type."))
+                    if self._match(TokenType.COMMA) is None:
+                        break
+            self._consume(TokenType.RIGHT_PAREN, "Expected ')' after function parameter types.")
+            self._consume(TokenType.ARROW, "Expected '->' in function type.")
+            result = self._parse_type_annotation("Expected function return type.")
+            name = "fn(" + ",".join(item.name for item in parameters) + ")->" + result.name
+            end: Token | SourceSpan = result.span
+            while self._match(TokenType.LEFT_BRACKET) is not None:
+                close = self._consume(TokenType.RIGHT_BRACKET, "Expected ']' after array type brackets.")
+                name += "[]"
+                end = close
+            return TypeAnnotation(name=name, token=token, span=SourceSpan.between(token, end))
         if token.token_type not in _TYPE_TOKENS and token.token_type is not TokenType.IDENTIFIER:
             raise self._error(token, message)
         self._advance()
@@ -950,7 +970,9 @@ class Parser:
 
     def _parse_primary(self) -> Expression:
         expression: Expression
-        if self._check(TokenType.MATCH):
+        if self._check(TokenType.FN):
+            expression = self._parse_lambda_expression()
+        elif self._check(TokenType.MATCH):
             expression = self._parse_match_expression()
         elif (
             token := self._match(
@@ -1093,6 +1115,36 @@ class Parser:
                     break
         close = self._consume(TokenType.RIGHT_PAREN, "Expected ')' after arguments.")
         return tuple(arguments), close
+
+    def _parse_lambda_expression(self) -> LambdaExpression:
+        keyword = self._consume(TokenType.FN, "Expected 'fn'.")
+        self._consume(TokenType.LEFT_PAREN, "Expected '(' after 'fn'.")
+        params: list[Parameter] = []
+        if not self._check(TokenType.RIGHT_PAREN):
+            while True:
+                name = self._consume(TokenType.IDENTIFIER, "Expected lambda parameter name.")
+                self._consume(TokenType.COLON, "Expected ':' after lambda parameter name.")
+                annotation = self._parse_type_annotation("Expected lambda parameter type.")
+                params.append(Parameter(
+                    name=name.lexeme,
+                    name_token=name,
+                    type_annotation=annotation,
+                    span=SourceSpan.between(name, annotation.span),
+                ))
+                if self._match(TokenType.COMMA) is None:
+                    break
+        self._consume(TokenType.RIGHT_PAREN, "Expected ')' after lambda parameters.")
+        self._consume(TokenType.ARROW, "Expected '->' before lambda return type.")
+        return_type = self._parse_type_annotation("Expected lambda return type.")
+        if not self._check(TokenType.LEFT_BRACE):
+            raise self._error(self._peek(), "Expected '{' before lambda body.")
+        body = self._parse_block()
+        return LambdaExpression(
+            params=tuple(params),
+            return_type=return_type,
+            body=body,
+            span=SourceSpan.between(keyword, body.span),
+        )
 
     def _parse_match_expression(self) -> MatchExpression:
         keyword = self._consume(TokenType.MATCH, "Expected 'match'.")

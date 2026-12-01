@@ -43,6 +43,44 @@ _BINARY = frozenset({
 _UNARY = frozenset({Opcode.NEGATE, Opcode.NOT})
 
 
+def _split_signature_types(value: str) -> tuple[str, ...]:
+    if not value:
+        return ()
+    parts: list[str] = []
+    start = 0
+    paren = square = angle = 0
+    for index, character in enumerate(value):
+        if character == "(": paren += 1
+        elif character == ")": paren -= 1
+        elif character == "[": square += 1
+        elif character == "]": square -= 1
+        elif character == "<": angle += 1
+        elif character == ">": angle -= 1
+        elif character == "," and paren == square == angle == 0:
+            parts.append(value[start:index])
+            start = index + 1
+    parts.append(value[start:])
+    return tuple(parts)
+
+
+def _parse_function_signature(value: str) -> tuple[tuple[str, ...], str] | None:
+    if not isinstance(value, str) or not value.startswith("fn("):
+        return None
+    depth = 0
+    close = -1
+    for index, character in enumerate(value[2:], start=2):
+        if character == "(":
+            depth += 1
+        elif character == ")":
+            depth -= 1
+            if depth == 0:
+                close = index
+                break
+    if close < 0 or not value.startswith("->", close + 1):
+        return None
+    return _split_signature_types(value[3:close]), value[close + 3:]
+
+
 def _constant_type(value: object) -> str | None:
     if type(value) is bool:
         return "bool"
@@ -82,6 +120,14 @@ def _operation_type(
         return "float" if types[0] in ("int", "float") and types[0] == types[1] else None
     if opcode in _BINARY:
         return types[0] if types[0] == types[1] else None
+    if opcode is Opcode.MAKE_CLOSURE:
+        target = functions.get(instruction.operand)
+        if target is None:
+            return None
+        return "fn(" + ",".join(target.parameter_types) + ")->" + target.return_type
+    if opcode is Opcode.CALL_INDIRECT:
+        parsed = _parse_function_signature(instruction.operand)
+        return None if parsed is None else parsed[1]
     if opcode is Opcode.CALL:
         target = functions.get(instruction.operand)
         if target is not None:
@@ -135,6 +181,17 @@ def _stack_effect(
     return_type: str,
 ) -> tuple[int, int]:
     opcode = instruction.opcode
+    if opcode is Opcode.MAKE_CLOSURE:
+        target = functions.get(instruction.operand)
+        if target is None:
+            raise ValueError(f"Unknown closure target '{instruction.operand}'.")
+        return len(target.capture_types), 1
+    if opcode is Opcode.CALL_INDIRECT:
+        parsed = _parse_function_signature(instruction.operand)
+        if parsed is None:
+            raise ValueError("Malformed function signature in CALL_INDIRECT.")
+        parameter_types, result_type = parsed
+        return len(parameter_types) + 1, 1 if result_type != "void" else 0
     if opcode is Opcode.CALL:
         target = functions.get(instruction.operand)
         if target is not None:
@@ -146,7 +203,7 @@ def _stack_effect(
         return int(instruction.operand.rsplit("|", 1)[1]), 1
     if opcode is Opcode.ENUM_NEW_PAYLOAD:
         payload_text = instruction.operand.split("|", 2)[2]
-        return (len(payload_text.split(",")) if payload_text else 0), 1
+        return len(_split_signature_types(payload_text)), 1
     if opcode in (Opcode.ENUM_IS, Opcode.ENUM_GET):
         return 1, 1
     if opcode is Opcode.RETURN:
@@ -190,6 +247,7 @@ class BytecodeToIR:
             functions_by_name,
             module.constants,
             local_metadata.get("<main>", {}),
+            (),
         )
         functions = tuple(
             self._build_function(
@@ -199,6 +257,7 @@ class BytecodeToIR:
                 functions_by_name,
                 module.constants,
                 local_metadata.get(function.name, {}),
+                function.capture_types,
             )
             for function in module.functions
         )
@@ -219,6 +278,7 @@ class BytecodeToIR:
         functions: dict[str, BytecodeFunction],
         constants: tuple[object, ...],
         local_metadata: dict[int, tuple[str, str]],
+        capture_types: tuple[str, ...] = (),
     ) -> IRFunction:
         graph = build_control_flow_graph(chunk)
         heights = self._block_entry_heights(chunk, graph, functions, return_type)
@@ -234,7 +294,14 @@ class BytecodeToIR:
             parameters[block.block_id] = tuple(block_params)
 
         block_by_start = {block.start: block for block in graph.blocks}
-        local_types = {slot: type_name for slot, (_, type_name) in local_metadata.items()}
+        local_types = {
+            index: type_name
+            for index, type_name in enumerate((*parameter_types, *capture_types))
+        }
+        local_types.update({
+            slot: type_name
+            for slot, (_, type_name) in local_metadata.items()
+        })
         blocks: list[IRBlock] = []
         for block in graph.blocks:
             stack = list(parameters[block.block_id])
@@ -405,6 +472,7 @@ class BytecodeToIR:
             parameter_types=parameter_types,
             return_type=return_type,
             local_symbols=locals_,
+            capture_types=capture_types,
         )
 
     @staticmethod

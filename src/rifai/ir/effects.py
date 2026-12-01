@@ -54,6 +54,8 @@ class IRSideEffectAnalysis:
         Opcode.ARRAY_POP,
         Opcode.FIELD_SET,
         Opcode.CALL,
+        Opcode.CALL_INDIRECT,
+        Opcode.MAKE_CLOSURE,
         Opcode.PRINT,
     })
     _READS_MEMORY = frozenset({
@@ -83,6 +85,8 @@ class IRSideEffectAnalysis:
         Opcode.ENUM_NEW_PAYLOAD,
         Opcode.ENUM_GET,
         Opcode.CALL,
+        Opcode.CALL_INDIRECT,
+        Opcode.MAKE_CLOSURE,
         Opcode.ADD,
         Opcode.SUBTRACT,
         Opcode.MULTIPLY,

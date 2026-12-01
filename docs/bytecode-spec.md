@@ -35,7 +35,7 @@ The `debug_info` object contains:
 
 Debug metadata is optional for hand-authored bytecode, but compiler-produced source programs embed it by default. Embedded source text is limited to 8 Mi characters and the complete bytecode file is limited to 16 MiB. The verifier rejects unknown chunks, duplicate chunk entries, duplicate slots, invalid names/types, and slots outside their owning chunk. Metadata is informational and does not affect VM execution semantics.
 
-The serializer writes version 7 by default and retains v1-v6 read/write compatibility. Version 4 adds primitive typed-array instructions; version 5 adds nominal structs, unit enums, and intrinsic standard-library CALL targets; version 6 adds typed enum payload construction and pattern matching; version 7 adds recursive/nominal typed-array construction. The reader and verifier accept versions 1 through 7. Constants are tagged as int, float, bool, or string; non-finite floats are forbidden. JSON keys must be unique.
+The serializer writes version 8 by default and retains v1-v7 read/write compatibility. Version 4 adds primitive typed-array instructions; version 5 adds nominal structs, unit enums, and intrinsic standard-library CALL targets; version 6 adds typed enum payload construction and pattern matching; version 7 adds recursive/nominal typed-array construction; version 8 adds first-class function values and lexical closures. The reader and verifier accept versions 1 through 8. Constants are tagged as int, float, bool, or string; non-finite floats are forbidden. JSON keys must be unique.
 
 ## 2. Code Chunks and Frames
 
@@ -45,9 +45,9 @@ A code chunk contains:
 - `local_count`: number of local slots
 - `instructions`: ordered instruction array
 
-For a function chunk, arity must equal the length of its parameter signature and local_count must be at least arity. The first arity slots hold parameters in declaration order. Other locals use the remaining zero-based slots.
+For a function chunk in versions 2–7, arity equals the explicit parameter signature length. In version 8, arity equals the explicit parameter count plus the hidden capture count. Explicit parameters occupy the first slots; hidden captures follow them in capture_types order. Other locals use the remaining zero-based slots.
 
-Version 1 modules contain only the main chunk. Version 2–7 modules contain one main chunk and zero or more function chunks.
+Version 1 modules contain only the main chunk. Version 2–8 modules contain one main chunk and zero or more function chunks.
 
 ## 3. Instruction Encoding
 
@@ -81,12 +81,12 @@ Jump targets are absolute, zero-based instruction indices within the current chu
 | PRINT | none | -1 | Consume and capture a printable value |
 | JUMP | instruction index | 0 | Unconditional branch |
 | JUMP_IF_FALSE | instruction index | -1 | Pop bool and branch when false |
-| CALL | function name | -arity + returns-value | Invoke a function with arguments already on the stack |
+| CALL | function name | -arity + returns-value | Invoke a function with arguments already on the stack; target must not require hidden captures |\n| MAKE_CLOSURE | function name | 1 - capture-count | Consume capture values in metadata order and push a callable closure object |\n| CALL_INDIRECT | function signature | -arity - 1 + returns-value | Consume a closure and its explicit arguments, then invoke the closure target |
 | RETURN | none | function terminal | Return the top value from value functions; void functions return no value |
 | ARRAY_NEW_INT / ARRAY_NEW_FLOAT / ARRAY_NEW_BOOL / ARRAY_NEW_STRING | element count | 1 - count | Pop count homogeneous primitive values and create a typed array |
 | ARRAY_NEW_TYPED | `ElementType|Count` | 1 - count | Pop count homogeneous values of the declared recursive/nominal element type and create an array |\n| ARRAY_GET | none | -1 | Pop an integer index and array; push the indexed element |\n| ARRAY_SET | none | -3 | Pop value, index, and array; mutate one element |\n| LENGTH | none | 0 | Replace a string or array with its length |\n| ARRAY_PUSH | none | -2 | Pop value and array; append the typed value |\n| ARRAY_POP | none | 0 | Pop an array and push its final element |\n| HALT | none | 0 | End the main chunk |
 
-+1 means a value is added to the stack; -1 means a value is removed; 0 means stack height is unchanged. CALL consumes exactly the callee's arity. It pushes one result for non-void functions and no result for void functions. RETURN is valid only in function chunks; HALT is valid only in the main chunk.
++1 means a value is added to the stack; -1 means a value is removed; 0 means stack height is unchanged. CALL consumes exactly the target's explicit arity. MAKE_CLOSURE consumes the target's capture_types count and pushes one closure. CALL_INDIRECT consumes the closure plus the explicit function-type arity, and pushes one result for non-void signatures or none for void signatures. RETURN is valid only in function chunks; HALT is valid only in the main chunk.
 
 ### Version 5 Nominal-Type Instructions
 
@@ -146,6 +146,21 @@ ARRAY_GET consumes array and index, then pushes the element. ARRAY_SET consumes 
 These original array values are mutable references with a fixed primitive element type. The VM validates runtime element type, zero-based index bounds, empty-pop behavior, and a configurable item-count cap. Array construction counts are verifier-bounded. Formats 1 through 3 cannot use these instructions; collection opcodes in older formats are rejected by the verifier.
 
 
+
+### Version 8 First-Class Functions and Closures
+
+Version 8 extends each function record with a `capture_types` array. The ordered `parameter_types` array continues to describe source-visible arguments only. The function chunk's `arity` and initial local slots include both explicit parameters and hidden captures. Versions 1–7 retain their original function-record shape without this field.
+
+Function type names use the canonical form `fn(Type1,Type2)->ReturnType`; zero-argument and nested callable signatures are valid. `void` is permitted only as a function return type. Function types are structural and use exact parameter/result matching in bytecode verification.
+
+| Opcode | Operand | Stack effect | Behavior |
+|---|---|---:|---|
+| MAKE_CLOSURE | target function name | 1 - capture-count | Pop values matching the target's ordered capture_types, then push a closure containing the target and capture environment |
+| CALL_INDIRECT | canonical function type | -arity - 1 + returns-value | Pop explicit arguments and the closure object, verify the exact signature, then invoke the target with its hidden environment |
+
+A closure captures values at the point where MAKE_CLOSURE executes. Primitive values are snapshots; arrays and structs retain their existing reference semantics, so mutations through shared references remain visible. Hidden capture slots are runtime locals, not source-visible parameters. CALL cannot invoke a function that declares captures; such a function must be reached through a closure and CALL_INDIRECT.
+
+The VM and native runtime trace closure environments as managed objects, including references held by nested closures. Malformed signatures, capture counts, target names, and stack effects are rejected before execution. Version 8 adds no changes to versions 1–7; the serializer continues to read and write older formats with their original schemas.
 
 ### Version 7 Recursive and Nominal Arrays
 

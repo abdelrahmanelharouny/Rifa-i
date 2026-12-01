@@ -98,10 +98,18 @@ typedef struct {
     } as;
 } rif_value;
 
+typedef rif_value (*rif_closure_entry)(
+    size_t argument_count,
+    const rif_value *arguments,
+    size_t capture_count,
+    const rif_value *captures
+);
+
 typedef enum {
     RIF_OBJECT_ARRAY = 1,
     RIF_OBJECT_STRUCT,
-    RIF_OBJECT_ENUM
+    RIF_OBJECT_ENUM,
+    RIF_OBJECT_CLOSURE
 } rif_object_kind;
 
 typedef struct {
@@ -126,6 +134,13 @@ typedef struct {
     rif_value *values;
 } rif_enum_data;
 
+typedef struct {
+    rif_closure_entry entry;
+    size_t arity;
+    size_t capture_count;
+    rif_value *captures;
+} rif_closure_data;
+
 struct rif_object {
     rif_object_kind kind;
     const char *type_name;
@@ -133,6 +148,7 @@ struct rif_object {
         rif_array_data array;
         rif_struct_data record;
         rif_enum_data enumeration;
+        rif_closure_data closure;
     } as;
 };
 
@@ -344,6 +360,11 @@ static void rif_gc_collect(void) {
             (void)rif_mark_pointer(object->as.enumeration.values);
             for (size_t index = 0; index < object->as.enumeration.count; ++index) {
                 rif_mark_value(object->as.enumeration.values[index]);
+            }
+        } else if (object->kind == RIF_OBJECT_CLOSURE) {
+            (void)rif_mark_pointer(object->as.closure.captures);
+            for (size_t index = 0; index < object->as.closure.capture_count; ++index) {
+                rif_mark_value(object->as.closure.captures[index]);
             }
         }
     }
@@ -1215,6 +1236,11 @@ static bool rif_value_matches(rif_value value, const char *expected) {
     if (strcmp(expected, "float") == 0) return value.kind == RIF_VALUE_FLOAT;
     if (strcmp(expected, "bool") == 0) return value.kind == RIF_VALUE_BOOL;
     if (strcmp(expected, "string") == 0) return value.kind == RIF_VALUE_STRING;
+    if (strncmp(expected, "fn(", 3) == 0) {
+        return value.kind == RIF_VALUE_OBJECT && value.as.object != NULL &&
+            value.as.object->kind == RIF_OBJECT_CLOSURE &&
+            strcmp(value.as.object->type_name, expected) == 0;
+    }
     if (value.kind != RIF_VALUE_OBJECT || value.as.object == NULL) return false;
     rif_object *object = value.as.object;
     if (rif_type_is_array(expected)) {
@@ -1333,6 +1359,43 @@ static void rif_struct_set(rif_object *object, const char *field, rif_value valu
     object->as.record.initialized[index] = true;
 }
 
+static rif_object *rif_closure_new(
+    const char *signature,
+    rif_closure_entry entry,
+    size_t arity,
+    size_t capture_count,
+    const rif_value *captures
+) {
+    if (signature == NULL || entry == NULL) rif_fail("invalid closure construction metadata");
+    rif_object *object = rif_object_new(RIF_OBJECT_CLOSURE, signature);
+    object->as.closure.entry = entry;
+    object->as.closure.arity = arity;
+    object->as.closure.capture_count = capture_count;
+    object->as.closure.captures = capture_count == 0 ? NULL :
+        (rif_value *)rif_alloc(capture_count * sizeof(rif_value));
+    if (capture_count != 0) {
+        if (captures == NULL) rif_fail("closure captures are missing");
+        memcpy(object->as.closure.captures, captures, capture_count * sizeof(rif_value));
+    }
+    return object;
+}
+
+static rif_value rif_closure_call(
+    rif_object *object,
+    const char *signature,
+    size_t argument_count,
+    const rif_value *arguments
+) {
+    if (object == NULL || object->kind != RIF_OBJECT_CLOSURE) rif_fail("indirect call requires a closure");
+    if (strcmp(object->type_name, signature) != 0) rif_fail("indirect closure signature mismatch");
+    if (argument_count != object->as.closure.arity) rif_fail("indirect call argument count mismatch");
+    return object->as.closure.entry(
+        argument_count, arguments,
+        object->as.closure.capture_count,
+        object->as.closure.captures
+    );
+}
+
 static rif_object *rif_enum_new(
     const char *type_name, const char *variant, size_t count,
     const char *const *types, const rif_value *values
@@ -1393,6 +1456,7 @@ static bool rif_value_equal(rif_value left, rif_value right, size_t depth) {
                 }
                 return true;
             }
+            if (a->kind == RIF_OBJECT_CLOSURE) return a == b;
             if (strcmp(a->type_name, b->type_name) != 0 ||
                 strcmp(a->as.enumeration.variant, b->as.enumeration.variant) != 0 ||
                 a->as.enumeration.count != b->as.enumeration.count) return false;
@@ -1445,6 +1509,10 @@ static void rif_format_value(rif_string_builder *builder, rif_value value, size_
                     }
                 }
                 rif_sb_append(builder, "}");
+            } else if (object->kind == RIF_OBJECT_CLOSURE) {
+                rif_sb_append(builder, "<closure ");
+                rif_sb_append(builder, object->type_name);
+                rif_sb_append(builder, ">");
             } else {
                 rif_sb_append(builder, object->type_name);
                 rif_sb_append(builder, ".");

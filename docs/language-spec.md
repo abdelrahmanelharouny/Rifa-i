@@ -1,6 +1,6 @@
-# Rifa'i Language Specification (Version 6.0 — Phase 30)
+# Rifa'i Language Specification (Version 7.0 — Phase 32)
 
-Rifa'i (.rif) is a statically typed, block-structured language compiled into portable stack bytecode (.rbc) and executed by the Rifa'i VM. The language includes relative source modules, nominal records and algebraic enums, exhaustive matching, inferred local variables, bounded generics, generic structs and enums, recursive homogeneous arrays, and capability-controlled text file I/O.
+Rifa'i (.rif) is a statically typed, block-structured language compiled into portable stack bytecode (.rbc) and executed by the Rifa'i VM. The language includes relative source modules, nominal records and algebraic enums, exhaustive matching, inferred local variables, bounded generics, generic structs and enums, recursive homogeneous arrays, capability-controlled text file I/O, and first-class functions with lexical closures.
 
 ## 1. Lexical structure
 
@@ -195,6 +195,39 @@ Function signatures are collected before function bodies, so recursion, mutual r
 
 Variables must be declared before use. Duplicate names in one lexical scope are rejected; nested blocks may shadow outer variables. Function parameters share the function body's outermost scope.
 
+### First-class function values and lexical closures
+
+A function type is written as `fn(parameter-types)->return-type`. The parameter list may be empty, and function types may be nested:
+
+~~~rif
+fn(int)->int
+fn(string, int)->bool
+fn()->void
+fn(int)->fn(int)->int
+~~~
+
+Named functions are values and may be assigned to variables, passed as arguments, returned from functions, and invoked through a function-typed variable. Function types are structural and exact: parameter count, parameter types, and return type must all match. No implicit function conversion is performed.
+
+A lambda is an anonymous function expression with explicitly typed parameters, an explicit return type, and a block body:
+
+~~~rif
+let increment = fn(value: int) -> int {
+    return value + 1;
+};
+
+fn apply(operation: fn(int)->int, value: int) -> int {
+    return operation(value);
+}
+
+print(apply(increment, 41));
+~~~
+
+A lambda may refer to variables from enclosing lexical scopes. Its environment is created at the point where the lambda expression executes. Captured bindings use value-snapshot semantics: later reassignment of the original primitive binding does not change the captured value. Capturing an array, struct, enum payload reference, or another closure copies the reference/value, not a deep clone; mutations to a captured mutable array or struct remain visible through that shared reference.
+
+A captured binding cannot be reassigned from inside the closure, because that would imply mutable shared-cell semantics. The closure may still mutate the object referenced by a captured array or struct. Nested closures forward required captures through every enclosing closure environment, so no returned closure depends on a completed caller frame. Captured values are managed runtime roots and remain alive while reachable closures retain them.
+
+Lambdas require explicit parameter and return types and use block bodies; expression-bodied lambdas, implicit parameter inference, and mutation of captured bindings are not part of this version.
+
 if, while, and present for-loop conditions must be bool. A for loop uses C-style clauses: for (initializer; condition; increment) { ... }. Each clause is optional; an omitted condition is treated as true. The initializer may be a let declaration, assignment, or expression statement. A variable declared in the initializer is visible in the condition, increment, and body, but not after the loop. break and continue are allowed only inside loops and always target the innermost enclosing loop. In a for loop, continue executes the increment clause before checking the condition again. Top-level return is invalid. A void function may return without a value or fall through; a non-void function must return a matching value on all execution paths.
 
 ## 4.1 Runtime memory model
@@ -255,9 +288,11 @@ Array element types may be primitive values, structs, enums, or other arrays. Ex
 
 ## 8. Bytecode compatibility
 
-Generic functions, structs, and enums are specialized into ordinary concrete declarations before IR generation. Type constraints are compile-time checks and add no runtime dispatch. Primitive one-dimensional arrays continue to use their existing typed constructor opcodes. Bytecode v7 adds `ARRAY_NEW_TYPED` for nested arrays and arrays containing nominal values, and expands valid function/debug type names to recursive array types.
+Generic functions, structs, and enums are specialized into ordinary concrete declarations before IR generation. Type constraints remain compile-time checks and add no runtime generic dispatch. Bytecode v7 adds `ARRAY_NEW_TYPED` for nested arrays and arrays containing nominal values; bytecode v8 adds closure metadata and the `MAKE_CLOSURE` / `CALL_INDIRECT` instructions. Function signatures and debugger-local type names may now contain recursively nested function types.
 
-Bytecode v5 introduced `STRUCT_NEW`, `FIELD_GET`, `FIELD_SET`, and unit `ENUM_NEW`. Bytecode v6 adds `ENUM_NEW_PAYLOAD`, `ENUM_IS`, and `ENUM_GET` for algebraic enum construction and matching. Bytecode v7 adds generic typed-array construction. The serializer and verifier accept versions 1–7; versions 1–6 remain readable and executable. `ARRAY_NEW_TYPED` is rejected in versions 1–6. The compiler emits v7 modules by default.
+Bytecode v5 introduced `STRUCT_NEW`, `FIELD_GET`, `FIELD_SET`, and unit `ENUM_NEW`. Bytecode v6 adds `ENUM_NEW_PAYLOAD`, `ENUM_IS`, and `ENUM_GET`. Bytecode v7 adds generic typed-array construction. Bytecode v8 stores each function's hidden `capture_types` after its explicit parameters; a function chunk's arity therefore equals the explicit parameter count plus the capture count. `MAKE_CLOSURE` consumes the declared capture values and creates a callable object; `CALL_INDIRECT` consumes a callable and its explicit arguments. Direct `CALL` cannot invoke a function body that requires hidden captures.
+
+The serializer and verifier accept versions 1–8. Versions 1–7 remain readable and executable without closure opcodes or capture metadata. The compiler emits v8 modules by default.
 
 ## 9. Evaluation order and runtime limits
 
@@ -302,7 +337,7 @@ traversal and symlink escapes are rejected, reads/writes are bounded, and
 writes are atomic. The runtime uses POSIX APIs on Linux/macOS and Win32 APIs
 on Windows; both implementations are exercised by native-runtime CI jobs.
 
-These native-target changes do not modify bytecode v7 or the default
+The Phase 32 closure implementation extends the bytecode format to v8 while preserving v1-v7 readability. The default
 `rifai compile` / `rifai run` VM workflows.
 
 

@@ -21,6 +21,7 @@ from rifai.frontend.ast_nodes import (
     Expression,
     ExpressionStatement,
     FunctionCallExpression,
+    LambdaExpression,
     EnumConstructorExpression,
     MatchExpression,
     FunctionDeclaration,
@@ -94,8 +95,10 @@ class _MutableBlock:
 
 
 def _walk(root: ASTNode):
-    """Yield every AST node that may carry a semantic variable binding."""
+    """Walk one function body without entering nested lambda bodies."""
     yield root
+    if isinstance(root, LambdaExpression):
+        return
     if isinstance(root, FunctionDeclaration):
         yield from _walk(root.body)
     elif isinstance(root, BlockStatement):
@@ -161,6 +164,75 @@ def _walk(root: ASTNode):
             yield from _walk(arm.body)
 
 
+def _walk_all(root: ASTNode):
+    """Walk nested lambda bodies as well; used to collect all generated functions."""
+    yield root
+    if isinstance(root, LambdaExpression):
+        yield from _walk_all(root.body)
+    elif isinstance(root, Program):
+        for item in root.declarations:
+            yield from _walk_all(item)
+    elif isinstance(root, FunctionDeclaration):
+        yield from _walk_all(root.body)
+    elif isinstance(root, BlockStatement):
+        for item in root.statements:
+            yield from _walk_all(item)
+    elif isinstance(root, VariableDeclaration):
+        yield from _walk_all(root.initializer)
+    elif isinstance(root, AssignmentStatement):
+        yield from _walk_all(root.value)
+    elif isinstance(root, IndexAssignmentStatement):
+        yield from _walk_all(root.array)
+        yield from _walk_all(root.index)
+        yield from _walk_all(root.value)
+    elif isinstance(root, MemberAssignmentStatement):
+        yield from _walk_all(root.object)
+        yield from _walk_all(root.value)
+    elif isinstance(root, MemberExpression):
+        yield from _walk_all(root.object)
+    elif isinstance(root, ArrayLiteralExpression):
+        for item in root.elements:
+            yield from _walk_all(item)
+    elif isinstance(root, IndexExpression):
+        yield from _walk_all(root.array)
+        yield from _walk_all(root.index)
+    elif isinstance(root, IfStatement):
+        yield from _walk_all(root.condition)
+        yield from _walk_all(root.then_branch)
+        if root.else_branch is not None:
+            yield from _walk_all(root.else_branch)
+    elif isinstance(root, WhileStatement):
+        yield from _walk_all(root.condition)
+        yield from _walk_all(root.body)
+    elif isinstance(root, ForStatement):
+        for item in (root.initializer, root.condition, root.increment, root.body):
+            if isinstance(item, ASTNode):
+                yield from _walk_all(item)
+    elif isinstance(root, ReturnStatement) and root.value is not None:
+        yield from _walk_all(root.value)
+    elif isinstance(root, PrintStatement):
+        yield from _walk_all(root.expression)
+    elif isinstance(root, ExpressionStatement):
+        yield from _walk_all(root.expression)
+    elif isinstance(root, UnaryExpression):
+        yield from _walk_all(root.operand)
+    elif isinstance(root, BinaryExpression):
+        yield from _walk_all(root.left)
+        yield from _walk_all(root.right)
+    elif isinstance(root, GroupingExpression):
+        yield from _walk_all(root.expression)
+    elif isinstance(root, FunctionCallExpression):
+        for item in root.arguments:
+            yield from _walk_all(item)
+    elif isinstance(root, EnumConstructorExpression):
+        for item in root.arguments:
+            yield from _walk_all(item)
+    elif isinstance(root, MatchExpression):
+        yield from _walk_all(root.subject)
+        for arm in root.arms:
+            yield from _walk_all(arm.body)
+
+
 class ASTToIR:
     """Build verified-ready IR directly from a typed and semantically-bound AST."""
 
@@ -206,6 +278,13 @@ class ASTToIR:
             if generated is not None:
                 functions.append(generated)
 
+        lambda_expressions = [
+            item for item in _walk_all(program)
+            if isinstance(item, LambdaExpression)
+        ]
+        for expression in lambda_expressions:
+            functions.append(self._build_lambda_function(expression, semantic))
+
         main_statements = tuple(
             item for item in program.declarations
             if not isinstance(item, FunctionDeclaration)
@@ -237,6 +316,8 @@ class ASTToIR:
         )
 
     def _reset_function(self, name: str, roots, parameters, semantic: SemanticResult) -> None:
+        self._active_capture_types = ()
+        self._active_parameters = tuple(parameters)
         self._function_name = name
         self._blocks = {}
         self._block_order = []
@@ -265,6 +346,8 @@ class ASTToIR:
             for node in _walk(root):
                 if isinstance(node, (VariableDeclaration, AssignmentStatement, VariableExpression)):
                     add(semantic.variable_bindings.get(id(node)))
+                if isinstance(node, FunctionCallExpression):
+                    add(semantic.indirect_call_bindings.get(id(node)))
                 if isinstance(node, MatchExpression):
                     for arm in node.arms:
                         for symbol in semantic.pattern_bindings.get(id(arm), ()):
@@ -330,12 +413,46 @@ class ASTToIR:
                     f"Non-void function '{declaration.name}' has a reachable fallthrough."
                 )
 
+        self._active_capture_types = ()
         return self._freeze_function(
             name=symbol.name,
             order=list(self._block_order),
-            parameter_types=tuple(item.rifai_type.value for item in symbol.params),
-            return_type=symbol.return_type.value,
+            parameter_types=tuple(type_name(item.rifai_type) for item in symbol.params),
+            return_type=type_name(symbol.return_type),
             arity=len(symbol.params),
+        )
+
+    def _build_lambda_function(
+        self,
+        expression: LambdaExpression,
+        semantic: SemanticResult,
+    ) -> IRFunction:
+        symbol = semantic.lambda_function_bindings.get(id(expression))
+        captures = semantic.lambda_captures.get(id(expression), ())
+        if symbol is None:
+            raise ValueError("Missing semantic function binding for lambda expression.")
+        parameters = (*symbol.params, *captures)
+        self._reset_function(
+            symbol.name,
+            expression.body.statements,
+            parameters,
+            semantic,
+        )
+        self._compile_statements(expression.body.statements)
+        if self._current is not None:
+            if type_name(symbol.return_type) == "void":
+                self._terminate(IRReturn(None, self._location(expression.body.span)))
+            else:
+                raise ValueError(
+                    f"Non-void lambda '{symbol.name}' has a reachable fallthrough."
+                )
+        self._active_capture_types = tuple(type_name(item.rifai_type) for item in captures)
+        return self._freeze_function(
+            name=symbol.name,
+            order=list(self._block_order),
+            parameter_types=tuple(type_name(item.rifai_type) for item in symbol.params),
+            return_type=type_name(symbol.return_type),
+            arity=len(parameters),
         )
 
     def _freeze_function(
@@ -369,6 +486,10 @@ class ASTToIR:
             id(symbol): symbol
             for bindings in self._semantic.pattern_bindings.values()
             for symbol in bindings
+        })
+        symbols_by_id.update({
+            id(symbol): symbol
+            for symbol in getattr(self, "_active_parameters", ())
         })
         local_symbols = tuple(
             IRLocal(
@@ -408,6 +529,7 @@ class ASTToIR:
             parameter_types=parameter_types,
             return_type=return_type,
             local_symbols=local_symbols,
+            capture_types=getattr(self, "_active_capture_types", ()),
         )
 
     def _new_block(self, parameter_types: tuple[str, ...] = ()) -> int:
@@ -861,7 +983,33 @@ class ASTToIR:
                 span=expression.span,
             )
         elif isinstance(expression, VariableExpression):
-            result = self._load(self._variable_symbol(expression), expression.span)
+            if self._semantic is None:
+                raise RuntimeError("ASTToIR has no active semantic result.")
+            referenced_function = self._semantic.function_reference_bindings.get(id(expression))
+            if referenced_function is not None:
+                result = self._emit(
+                    Opcode.MAKE_CLOSURE,
+                    output_type=result_type,
+                    operand=referenced_function.name,
+                    span=expression.span,
+                )
+            else:
+                result = self._load(self._variable_symbol(expression), expression.span)
+        elif isinstance(expression, LambdaExpression):
+            if self._semantic is None:
+                raise RuntimeError("ASTToIR has no active semantic result.")
+            function = self._semantic.lambda_function_bindings.get(id(expression))
+            sources = self._semantic.lambda_capture_sources.get(id(expression), ())
+            if function is None:
+                raise ValueError("Missing lambda function metadata.")
+            captures = tuple(self._load(item, expression.span) for item in sources)
+            result = self._emit(
+                Opcode.MAKE_CLOSURE,
+                captures,
+                output_type=result_type,
+                operand=function.name,
+                span=expression.span,
+            )
         elif isinstance(expression, GroupingExpression):
             return self._compile_expression(expression.expression)
         elif isinstance(expression, ArrayLiteralExpression):
@@ -994,6 +1142,20 @@ class ASTToIR:
                         span=argument.span,
                     )
             else:
+                indirect_symbol = self._semantic.indirect_call_bindings.get(id(expression))
+                if indirect_symbol is not None:
+                    closure = self._load(indirect_symbol, SourceSpan.from_token(expression.callee_token))
+                    arguments = tuple(self._compile_value(item) for item in expression.arguments)
+                    result = self._emit(
+                        Opcode.CALL_INDIRECT,
+                        (closure, *arguments),
+                        output_type=None if result_type == "void" else result_type,
+                        operand=indirect_symbol.rifai_type.value,
+                        span=expression.span,
+                    )
+                    if result is None and result_type != "void":
+                        raise ValueError("Indirect call failed to produce its declared result.")
+                    return result
                 arguments = tuple(
                     self._compile_value(item)
                     for item in expression.arguments

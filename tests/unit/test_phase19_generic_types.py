@@ -5,6 +5,7 @@ from dataclasses import replace
 import pytest
 
 from rifai.bytecode import (
+    FORMAT_VERSION,
     GENERIC_TYPES_FORMAT_VERSION,
     BytecodeSerializer,
     BytecodeVerifier,
@@ -114,7 +115,8 @@ def _compile(source: str, *, optimize: bool = False):
 @pytest.mark.parametrize("optimize", [False, True])
 def test_generic_structs_enums_bounds_explicit_arguments_and_recursive_arrays(optimize: bool):
     compiled = _compile(SOURCE, optimize=optimize)
-    assert compiled.module.format_version == GENERIC_TYPES_FORMAT_VERSION == 7
+    assert compiled.module.format_version == FORMAT_VERSION == 8
+    assert GENERIC_TYPES_FORMAT_VERSION == 7
     assert VirtualMachine().execute(compiled.module).output == (
         "42",
         "rifai",
@@ -264,7 +266,8 @@ print(to_string(nested[1][1]));
 
 def test_bytecode_v6_compatibility_and_v7_opcode_version_gate():
     compiled = _compile("let values: int[] = [1, 2]; print(values[1]);")
-    assert compiled.module.format_version == 7
+    assert compiled.module.format_version == 8
+    assert GENERIC_TYPES_FORMAT_VERSION == 7
     legacy = replace(compiled.module, format_version=6)
     assert BytecodeVerifier().verify(legacy).is_valid
     restored = BytecodeSerializer.from_bytes(BytecodeSerializer.to_bytes(legacy))

@@ -30,6 +30,7 @@ class IRToBytecode:
                 chunk=self._lower_function_selected(function, materialize),
                 parameter_types=function.parameter_types,
                 return_type=function.return_type,
+                capture_types=function.capture_types,
             )
             for function in module.functions
         )

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.48.0 — Phase 47
+
+- Added an executable production-acceptance audit with explicit repository, legal, distribution, and owner-controlled release gates.
+- Added strict release preflight, exact tag/version checks, license enforcement, and owner attestations for publisher, branch-protection, and local acceptance requirements.
+- Added regression coverage and CI reporting for release readiness while keeping language semantics and bytecode v8 frozen.
+
 ## 0.47.0 — Phase 46
 
 - Added profile-driven hotspot analysis for functions, source lines, opcodes, and runtime pressure categories.

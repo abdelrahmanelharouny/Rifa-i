@@ -332,6 +332,18 @@ class UnaryExpression(Expression):
 
 
 @dataclass(frozen=True, slots=True)
+class TryExpression(Expression):
+    """Propagate a typed Result error and unwrap its successful payload."""
+
+    expression: Expression
+    span: SourceSpan
+    result_type_name: str | None = None
+    output_result_type_name: str | None = None
+    success_type_name: str | None = None
+    error_type_name: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
 class BinaryExpression(Expression):
     """Infix binary expression."""
 
@@ -521,6 +533,8 @@ def _node_label(node: ASTNode) -> str:
         return f"Variable({node.name})"
     if isinstance(node, UnaryExpression):
         return f"UnaryExpression({node.operator.lexeme})"
+    if isinstance(node, TryExpression):
+        return "TryExpression (?)"
     if isinstance(node, BinaryExpression):
         return f"BinaryExpression({node.operator.lexeme})"
     if isinstance(node, GroupingExpression):
@@ -569,6 +583,8 @@ def _node_children(node: ASTNode) -> list[tuple[str | None, ASTNode]]:
         return [("object", node.object), ("value", node.value)]
     if isinstance(node, MemberExpression):
         return [("object", node.object)]
+    if isinstance(node, TryExpression):
+        return [("result", node.expression)]
     if isinstance(node, MethodCallExpression):
         return [("receiver", node.receiver), *[(f"arg[{i}]", item) for i, item in enumerate(node.arguments)]]
     if isinstance(node, FunctionDeclaration):

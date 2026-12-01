@@ -1,4 +1,4 @@
-# Rifa'i Language Specification (Version 7.1 — Phase 33)
+# Rifa'i Language Specification (Version 7.2 — Phase 34)
 
 Rifa'i (.rif) is a statically typed, block-structured language compiled into portable stack bytecode (.rbc) and executed by the Rifa'i VM. The language includes relative source modules, nominal records and algebraic enums, exhaustive matching, inferred local variables, bounded generics, generic structs and enums, recursive homogeneous arrays, capability-controlled text file I/O, and first-class functions with lexical closures.
 
@@ -394,23 +394,52 @@ The for-in form iterates over a homogeneous array in source order:
 
 The iterable expression is evaluated once before iteration. Each iteration binds a new loop-local variable whose type is the array's immediate element type. Nested arrays and arrays of structs or enums are supported. break and continue use the same control-flow semantics as the existing C-style for loop; continue always executes the increment step. Non-array values are rejected by static type checking. Iteration is index-based and observes array mutations according to the ordinary mutable-array semantics.
 
-## 13. Structured error values
+## 13. Advanced structured error handling
 
-The standard library module @std/result provides the generic algebraic Result<T, E> type with Ok(T) and Err(E) cases, plus is_ok, is_err, unwrap_or, and error_or helpers:
+The standard library module @std/result provides the generic algebraic Result<T, E> type with Ok(T) and Err(E) cases. Its helpers include is_ok, is_err, unwrap_or, error_or, map, map_err, and_then, or_else, and unwrap_or_else.
+
+### Typed propagation with postfix ?
+
+The postfix question-mark operator unwraps a successful Result and propagates an error out of the current function:
 
     import "@std/result";
-    fn load_count(ok: bool) -> Result<int, string> {
-        if (ok) {
-            return Result<int, string>.Ok(42);
+
+    fn parse_count(value: int, valid: bool) -> Result<int, string> {
+        if (valid) {
+            return Result<int, string>.Ok(value);
         }
         return Result<int, string>.Err("unavailable");
     }
 
-    let result = load_count(false);
-    print(match (result) {
-        Result.Err(message) => "error: " + message,
-        Result.Ok(value) => "value: " + to_string(value),
-    });
+    fn describe(value: Result<int, string>) -> Result<string, string> {
+        let count: int = value?;
+        return Result<string, string>.Ok("value=" + to_string(count));
+    }
 
-Errors remain ordinary typed values. Callers must explicitly inspect or propagate an Err branch with match; the VM does not use implicit exception unwinding, and the language does not yet provide a postfix ? operator or try/catch syntax.
+For an operand of type Result<T, E>, value? has type T. If the value is Ok(item), the expression evaluates to item and execution continues. If it is Err(error), the current function returns an Err(error) constructed with that function's own Result<U, E> return type. The success payload types T and U may differ; the error payload type E must match exactly.
+
+The operator is valid only inside a function returning Result<U, E>. It accepts the standard Result type, not arbitrary enums with similarly named variants, and it rejects non-Result operands, non-Result function returns, and mismatched error types during compilation. The operand is evaluated exactly once. Propagation uses ordinary verified control flow and function return semantics; it does not introduce hidden exception unwinding or alter the bytecode format.
+
+### Transforming and recovering Results
+
+The standard-library combinators support composable pipelines:
+
+- `map(result, transform)` applies a function to Ok payloads and preserves Err payloads.
+- `map_err(result, transform)` transforms only the error payload.
+- `and_then(result, transform)` chains a function that itself returns Result.
+- `or_else(result, recover)` invokes a recovery function only for Err.
+- `unwrap_or_else(result, fallback)` converts Err into a fallback value computed from the error.
+
+The earlier helpers `unwrap_or` and `error_or` remain available. Custom enums can be used as E, allowing applications to define structured error categories and payloads:
+
+    enum LoadError { Missing, Denied, Invalid(string) }
+
+    fn load(enabled: bool) -> Result<int, LoadError> {
+        if (enabled) {
+            return Result<int, LoadError>.Ok(42);
+        }
+        return Result<int, LoadError>.Err(LoadError.Denied);
+    }
+
+Errors remain explicit typed values. Ordinary VM faults such as invalid bytecode, resource-limit violations, and disabled file capabilities remain runtime diagnostics and are not catchable with Result propagation. This phase does not add throw/try/catch exception unwinding; recoverable application errors should be represented with Result<T, E>.
 

@@ -147,14 +147,29 @@ def inspect_source(
         result["diagnostics"] = _diagnostics(parsed.diagnostics)
         return result
 
-    specialization = GenericSpecializer().specialize(parsed.program)
+    compiler = Compiler(optimize=optimize)
+    expanded_program, debug_source, module_diagnostics = compiler._expand_imports(
+        parsed.program,
+        source,
+        source_name,
+    )
+    result["stages"]["modules"] = {
+        "success": not module_diagnostics,
+        "declaration_count": len(expanded_program.declarations),
+        "source_length": len(debug_source),
+    }
+    if module_diagnostics:
+        result["diagnostics"] = _diagnostics(module_diagnostics)
+        return result
+
+    specialization = GenericSpecializer().specialize(expanded_program)
     from rifai.frontend.ast_nodes import StructDeclaration, EnumDeclaration
     generic_templates = [
-        declaration for declaration in parsed.program.declarations
+        declaration for declaration in expanded_program.declarations
         if isinstance(declaration, FunctionDeclaration) and declaration.type_parameters
     ]
     generic_types = [
-        declaration for declaration in parsed.program.declarations
+        declaration for declaration in expanded_program.declarations
         if isinstance(declaration, (StructDeclaration, EnumDeclaration))
         and declaration.type_parameters
     ]
@@ -259,7 +274,7 @@ def inspect_source(
         result["diagnostics"] = _diagnostics(semantic.diagnostics)
         return result
 
-    compilation = Compiler(optimize=optimize).compile(source, source_name=source_name)
+    compilation = compiler.compile(source, source_name=source_name)
     if not compilation.is_success or compilation.module is None:
         result["diagnostics"] = _diagnostics(compilation.diagnostics)
         return result

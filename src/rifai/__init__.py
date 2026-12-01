@@ -98,7 +98,7 @@ from rifai.vm import (
     VMRuntimeError,
 )
 
-__version__ = "0.34.0"
+__version__ = "0.35.0"
 
 __all__ = [
     "BasicBlock",

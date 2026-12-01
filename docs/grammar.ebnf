@@ -1,5 +1,5 @@
 (* ============================================================================
- * Rifa'i Programming Language — Formal EBNF Grammar (Version 7.1 / Phase 33)
+ * Rifa'i Programming Language — Formal EBNF Grammar (Version 7.2 / Phase 34)
  * ============================================================================
  *
  * Phase 15 adds relative imports, nominal structs/enums, inferred locals, and
@@ -14,6 +14,7 @@
  * Phase 32 adds structural function types, typed lambda expressions, and closures.
  * Phase 33 adds method-bearing traits, default methods, explicit method impls,
  * receiver method calls, and compile-time static dispatch through generic bounds.
+ * Phase 34 adds typed Result error propagation through postfix ?.
  *
  * Generic bounds use the built-in capabilities Numeric, Integral, Addable,
  * Comparable, Ordered, Equatable, Display, Printable, ArrayElement, and Copy.
@@ -126,7 +127,8 @@ postfix_expr         ::= primary postfix_suffix* ;
 postfix_suffix       ::= type_arguments
                        | "(" arg_list? ")"
                        | "[" expression "]"
-                       | "." IDENTIFIER ;
+                       | "." IDENTIFIER
+                       | "?" ;
 
 primary              ::= INTEGER
                        | FLOAT

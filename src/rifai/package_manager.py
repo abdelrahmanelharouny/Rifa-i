@@ -445,7 +445,7 @@ class Registry:
                 raise PackageError(f"Registry resource not found: {relative}") from exc
             except OSError as exc:
                 raise PackageError(f"Cannot read registry resource {relative}: {exc}") from exc
-        request = Request(self._url(relative), headers={"User-Agent": "rifai-package-manager/0.34.0"})
+        request = Request(self._url(relative), headers={"User-Agent": "rifai-package-manager/0.35.0"})
         if self.token:
             request.add_header("Authorization", f"Bearer {self.token}")
         try:

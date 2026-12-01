@@ -213,6 +213,12 @@ def format_source(source: str) -> str:
             previous = current
             continue
 
+        if current is TokenType.QUESTION:
+            trim()
+            emit("?")
+            previous = current
+            continue
+
         if current in _BINARY_TYPES:
             unary_minus = current is TokenType.MINUS and (
                 previous is None or previous in {

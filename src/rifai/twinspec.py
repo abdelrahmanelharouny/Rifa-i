@@ -271,8 +271,7 @@ def _generate_value(generator: GeneratorSpec, rng: random.Random) -> int | float
     if generator.kind == "int":
         return rng.randint(int(generator.minimum), int(generator.maximum))
     if generator.kind == "float":
-        value = rng.uniform(float(generator.minimum), float(generator.maximum))
-        return round(value, 8)
+        return rng.uniform(float(generator.minimum), float(generator.maximum))
     if generator.kind == "bool":
         return bool(rng.getrandbits(1))
     length = rng.randint(generator.min_length, generator.max_length)
@@ -312,8 +311,10 @@ def _literal(value: int | float | bool | str) -> str:
     if type(value) is int:
         return str(value)
     if type(value) is float:
-        rendered = f"{value:.8f}".rstrip("0").rstrip(".")
-        if "." not in rendered:
+        rendered = format(Decimal(repr(value)), "f")
+        if "." in rendered:
+            rendered = rendered.rstrip("0").rstrip(".")
+        else:
             rendered += ".0"
         return rendered
     return _rifai_string(value)

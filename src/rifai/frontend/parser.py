@@ -45,6 +45,7 @@ from rifai.frontend.ast_nodes import (
     Statement,
     TypeAnnotation,
     UnaryExpression,
+    TryExpression,
     VariableDeclaration,
     VariableExpression,
     WhileStatement,
@@ -1184,6 +1185,12 @@ class Parser:
                     name=member.lexeme,
                     name_token=member,
                     span=SourceSpan.between(expression.span, member),
+                )
+                continue
+            if (question := self._match(TokenType.QUESTION)) is not None:
+                expression = TryExpression(
+                    expression=expression,
+                    span=SourceSpan.between(expression.span, question),
                 )
                 continue
             break

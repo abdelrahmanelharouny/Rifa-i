@@ -147,23 +147,25 @@ class TraitMethodSignature(ASTNode):
 
 @dataclass(frozen=True, slots=True)
 class TraitDeclaration(Statement):
-    """A compile-time trait with required and optional default methods."""
+    """A compile-time trait with required/default methods and associated types."""
 
     name: str
     name_token: Token
     span: SourceSpan
     methods: tuple[TraitMethodSignature, ...] = ()
+    associated_types: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
 class TraitImplementation(Statement):
-    """Explicit conformance of one concrete type to a trait."""
+    """Explicit conformance including method and associated-type definitions."""
 
     trait_name: str
     trait_token: Token
     type_annotation: TypeAnnotation
     span: SourceSpan
     methods: tuple[FunctionDeclaration, ...] = ()
+    associated_types: tuple[tuple[str, TypeAnnotation], ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -260,6 +262,19 @@ class ForStatement(Statement):
     increment: Statement | None
     body: BlockStatement
     span: SourceSpan
+
+
+@dataclass(frozen=True, slots=True)
+class ForInStatement(Statement):
+    """Source-level iteration over an array or a statically dispatched Iterator."""
+
+    name: str
+    name_token: Token
+    iterable: Expression
+    body: BlockStatement
+    span: SourceSpan
+    temporary_name: str
+    index_name: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -473,11 +488,11 @@ def _node_label(node: ASTNode) -> str:
     if isinstance(node, ImportDeclaration):
         return f"Import {node.path}" + (f" as {node.alias}" if node.alias else "")
     if isinstance(node, TraitDeclaration):
-        return f"TraitDeclaration {node.name} ({len(node.methods)} method(s))"
+        return f"TraitDeclaration {node.name} ({len(node.methods)} method(s), {len(node.associated_types)} associated type(s))"
     if isinstance(node, TraitMethodSignature):
         return f"TraitMethod {node.name}"
     if isinstance(node, TraitImplementation):
-        return f"TraitImplementation {node.trait_name} for {node.type_annotation.name} ({len(node.methods)} method(s))"
+        return f"TraitImplementation {node.trait_name} for {node.type_annotation.name} ({len(node.methods)} method(s), {len(node.associated_types)} associated type(s))"
     if isinstance(node, StructDeclaration):
         generic = "<" + ", ".join(item.lexeme for item in node.type_parameters) + ">" if node.type_parameters else ""
         return f"StructDeclaration {node.name}{generic}"
@@ -517,6 +532,8 @@ def _node_label(node: ASTNode) -> str:
         return "WhileStatement"
     if isinstance(node, ForStatement):
         return "ForStatement"
+    if isinstance(node, ForInStatement):
+        return f"ForInStatement {node.name}"
     if isinstance(node, BreakStatement):
         return "BreakStatement"
     if isinstance(node, ContinueStatement):
@@ -574,7 +591,11 @@ def _node_children(node: ASTNode) -> list[tuple[str | None, ASTNode]]:
             children.append(("default_body", node.body))
         return children
     if isinstance(node, TraitImplementation):
-        return [("target_type", node.type_annotation), *[(f"method[{i}]", item) for i, item in enumerate(node.methods)]]
+        return [
+            ("target_type", node.type_annotation),
+            *[(f"associated[{name}]", item) for name, item in node.associated_types],
+            *[(f"method[{i}]", item) for i, item in enumerate(node.methods)],
+        ]
     if isinstance(node, StructDeclaration):
         return [(None, item) for item in node.fields]
     if isinstance(node, EnumDeclaration):
@@ -621,6 +642,8 @@ def _node_children(node: ASTNode) -> list[tuple[str | None, ASTNode]]:
             children.append(("increment", node.increment))
         children.append(("body", node.body))
         return children
+    if isinstance(node, ForInStatement):
+        return [("iterable", node.iterable), ("body", node.body)]
     if isinstance(node, (BreakStatement, ContinueStatement)):
         return []
     if isinstance(node, ReturnStatement):

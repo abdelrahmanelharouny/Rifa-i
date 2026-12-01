@@ -442,9 +442,17 @@ class Parser:
             names.append(name)
             parameter_bounds: list[str] = []
             if self._match(TokenType.COLON) is not None:
-                parameter_bounds.append(self._consume(TokenType.IDENTIFIER, "Expected type constraint name.").lexeme)
+                def parse_constraint(message: str) -> str:
+                    first = self._consume(TokenType.IDENTIFIER, message)
+                    name = first.lexeme
+                    while self._match(TokenType.DOUBLE_COLON) is not None:
+                        part = self._consume(TokenType.IDENTIFIER, "Expected constraint name after '::'.")
+                        name += "::" + part.lexeme
+                    return name
+                parameter_bounds.append(parse_constraint("Expected type constraint name."))
                 while self._match(TokenType.PLUS) is not None:
-                    parameter_bounds.append(self._consume(TokenType.IDENTIFIER, "Expected type constraint after '+'.").lexeme)
+                    parameter_bounds.append(parse_constraint("Expected type constraint after '+'."))
+
             bounds.append(tuple(parameter_bounds))
             if self._match(TokenType.COMMA) is None:
                 break

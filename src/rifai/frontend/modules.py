@@ -247,7 +247,17 @@ class ModuleResolver:
         resolve_name: Callable[[str], str],
     ) -> object:
         if isinstance(value, TypeAnnotation):
-            return replace(value, name=_TYPE_PART.sub(lambda match: resolve_name(match.group(0)), value.name))
+            return replace(
+                value,
+                name=_TYPE_PART.sub(
+                    lambda match: (
+                        match.group(0)
+                        if match.group(0) == "Self" or match.group(0).startswith("Self::")
+                        else resolve_name(match.group(0))
+                    ),
+                    value.name,
+                ),
+            )
         if isinstance(value, TraitDeclaration):
             return replace(
                 value,

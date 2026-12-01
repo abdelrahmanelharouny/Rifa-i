@@ -282,17 +282,20 @@ trait Renderable {
     source = """
 import "traits.rif" as contracts;
 struct Point { x: int, }
+struct Wrapper<T: contracts::Renderable> { value: T, }
 impl contracts::Renderable for Point {
     fn render(self: Point) -> string { return to_string(self.x); }
 }
 fn display<T: contracts::Renderable>(value: T) -> string { return value.render(); }
+let wrapper = Wrapper<Point>(Point(42));
 print(display(Point(42)));
+print(wrapper.value.render());
 """
     path = tmp_path / "main.rif"
     compiled = Compiler(optimize=False).compile(source, source_name=str(path))
     assert compiled.is_success, compiled.diagnostics
     assert compiled.module is not None
-    assert VirtualMachine().execute(compiled.module).output == ("42",)
+    assert VirtualMachine().execute(compiled.module).output == ("42", "42")
 
 
 def test_trait_syntax_round_trips_through_source_formatter():

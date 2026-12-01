@@ -1,0 +1,28 @@
+// Phase 33 — Advanced Traits and Static Method Dispatch
+
+trait Renderable {
+    fn render(self: Self) -> string;
+
+    fn describe(self: Self) -> string {
+        return "Rendered: " + self.render();
+    }
+}
+
+struct Point {
+    x: int,
+    y: int,
+}
+
+impl Renderable for Point {
+    fn render(self: Point) -> string {
+        return to_string(self.x + self.y);
+    }
+}
+
+fn render_value<T: Renderable>(value: T) -> string {
+    return value.describe();
+}
+
+let point = Point(20, 22);
+print(point.render());
+print(render_value(point));

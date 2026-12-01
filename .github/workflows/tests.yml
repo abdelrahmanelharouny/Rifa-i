@@ -296,6 +296,8 @@ jobs:
           /tmp/rifai-wheel-venv/bin/python -m pip install --upgrade pip
           /tmp/rifai-wheel-venv/bin/python -m pip install --no-deps dist/*.whl
           /tmp/rifai-wheel-venv/bin/rifai --version
+          /tmp/rifai-wheel-venv/bin/rifai-twinspec --help
+          /tmp/rifai-wheel-venv/bin/rifai twinspec examples/twinspec/arithmetic.twinspec.toml --targets vm --seed 42 --cases 5 --no-minimize
           /tmp/rifai-wheel-venv/bin/python - <<'PY'
           from importlib.resources import files
           from pathlib import Path

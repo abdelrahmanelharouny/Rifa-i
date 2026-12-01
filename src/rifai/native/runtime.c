@@ -1510,7 +1510,9 @@ static void rif_format_value(rif_string_builder *builder, rif_value value, size_
                 }
                 rif_sb_append(builder, "}");
             } else if (object->kind == RIF_OBJECT_CLOSURE) {
-                rif_sb_append(builder, "<closure>");
+                rif_sb_append(builder, "<closure ");
+                rif_sb_append(builder, object->type_name);
+                rif_sb_append(builder, ">");
             } else {
                 rif_sb_append(builder, object->type_name);
                 rif_sb_append(builder, ".");

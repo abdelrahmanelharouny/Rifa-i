@@ -1244,6 +1244,7 @@ class NativeCompiler:
         def emit_step(
             live_values: set[int],
             live_locals: set[int],
+            location: object | None,
         ) -> str:
             indexes = {
                 local_root_indexes[slot]
@@ -1257,12 +1258,14 @@ class NativeCompiler:
             )
             indexes.update(global_root_indexes.values())
             ordered = sorted(indexes)
+            line = getattr(location, "line", 0) if location is not None else 0
+            column = getattr(location, "column", 0) if location is not None else 0
             if not ordered:
-                return "rif_step(&rif_frame, NULL, 0);"
+                return f"rif_step(&rif_frame, NULL, 0, {line}, {column});"
             rendered = ", ".join(str(index) for index in ordered)
             return (
                 f"rif_step(&rif_frame, (const size_t[]){{{rendered}}}, "
-                f"{len(ordered)});"
+                f"{len(ordered)}, {line}, {column});"
             )
 
         for block in function.blocks:
@@ -1272,6 +1275,7 @@ class NativeCompiler:
                     "    " + emit_step(
                         value_before_operation[(block.block_id, operation_index)],
                         local_before_operation[(block.block_id, operation_index)],
+                        operation.location,
                     )
                 )
                 lines.extend(
@@ -1291,6 +1295,7 @@ class NativeCompiler:
                 "    " + emit_step(
                     value_before_terminator[block.block_id],
                     local_before_terminator[block.block_id],
+                    term.location,
                 )
             )
             if isinstance(term, IRJump):

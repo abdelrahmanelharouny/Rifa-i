@@ -51,9 +51,14 @@ jobs:
           /tmp/rifai-release-venv/bin/rifai --version
           /tmp/rifai-release-venv/bin/python - <<'PY'
           from importlib.resources import files
+          from pathlib import Path
+          import tomllib
           import rifai
 
-          assert rifai.__version__ == "0.38.0"
+          expected_version = tomllib.loads(
+              Path("pyproject.toml").read_text(encoding="utf-8")
+          )["project"]["version"]
+          assert rifai.__version__ == expected_version
           package = files("rifai")
           assert package.joinpath("stdlib_modules/result.rif").is_file()
           assert package.joinpath("stdlib_modules/iter.rif").is_file()

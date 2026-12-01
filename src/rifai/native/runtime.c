@@ -188,6 +188,8 @@ static void rif_fail(const char *message);
 static size_t rif_call_depth = 0;
 static size_t rif_active_stack_slots = 0;
 static size_t rif_executed_steps = 0;
+static size_t rif_current_source_line = 0;
+static size_t rif_current_source_column = 0;
 static size_t rif_output_chars = 0;
 static size_t rif_allocations_since_gc = 0;
 static size_t rif_allocated_bytes = 0;
@@ -204,7 +206,17 @@ static size_t rif_utf8_length(const char *text);
 static void rif_validate_string(const char *text);
 
 static void rif_fail(const char *message) {
-    fprintf(stderr, "Rifa'i native runtime error: %s\n", message);
+    if (rif_current_source_line > 0 && rif_current_source_column > 0) {
+        fprintf(
+            stderr,
+            "Rifa'i native runtime error at line %zu, column %zu: %s\n",
+            rif_current_source_line,
+            rif_current_source_column,
+            message
+        );
+    } else {
+        fprintf(stderr, "Rifa'i native runtime error: %s\n", message);
+    }
     exit(70);
 }
 
@@ -398,8 +410,12 @@ static void rif_gc_safe_point(void) {
 static void rif_step(
     rif_root_frame *frame,
     const size_t *active_slots,
-    size_t active_count
+    size_t active_count,
+    size_t source_line,
+    size_t source_column
 ) {
+    rif_current_source_line = source_line;
+    rif_current_source_column = source_column;
     if (frame == NULL || rif_root_top != frame) {
         rif_fail("invalid native root frame at execution safe point");
     }

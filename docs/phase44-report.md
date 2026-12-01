@@ -48,9 +48,21 @@ feature freeze intact.
 
 ## Validation
 
-The new tests are committed to CI and will be validated on the repository's
-supported CPython matrix and Windows native-runtime job. The final CI run and
-merge commit are recorded here after the checks complete.
+All required jobs passed on the final implementation in
+[GitHub Actions run 619](https://github.com/abdelrahmanelharouny/Rifa-i/actions/runs/46753644969),
+head commit `33df3e16b42a117f26ebf8316abb716ce6935981`:
+
+- **CPython 3.11:** 625 tests passed.
+- **CPython 3.12:** 625 tests passed.
+- **CPython 3.13:** 625 tests passed.
+- **CPython 3.14:** 625 tests passed.
+- **Windows native runtime:** 82 tests passed.
+- **VS Code extension:** VSIX packaging completed successfully.
+- **Python distributions:** built `rifai-0.45.0` wheel and source distribution; both passed distribution checks.
+- **Isolated wheel smoke test:** installed the built wheel outside the source tree, verified `rifai 0.45.0`, `rifai-twinspec --help`, ran the TwinSpec sample, and executed a Rifa'i program that printed `42`.
+
+These results are from GitHub Actions. No claim is made that tests were
+executed on the developer's local machine.
 
 ## Completion criteria
 
@@ -61,4 +73,4 @@ merge commit are recorded here after the checks complete.
 - [x] Deterministic adversarial source and bytecode mutation tests added.
 - [x] Windows CI includes the new security regression suite.
 - [x] Language feature freeze, bytecode v8, and Native ABI preserved.
-- [ ] Final required CI jobs pass and are recorded.
+- [x] Final required CI jobs pass and are recorded.

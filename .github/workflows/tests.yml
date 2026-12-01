@@ -199,6 +199,15 @@ jobs:
           python benchmarks/benchmark_pipeline.py --iterations 100 --repeat 1 --warmup 0 --json /tmp/rifai-phase23-bench.json
           python -c "import json; p=json.load(open('/tmp/rifai-phase23-bench.json', encoding='utf-8')); w=p['workloads']; assert set(w) == {'scalar-loop', 'function-calls', 'array-growth', 'struct-field'}; assert all('dispatch_engine' in w[n] for n in w); assert all(w[n]['dispatch_engine']['disabled']['dispatches_executed'] == w[n]['dispatch_engine']['disabled']['logical_instructions'] for n in w); assert w['scalar-loop']['dispatch_engine']['enabled']['superinstructions_executed'] > 0; assert w['scalar-loop']['dispatch_engine']['enabled']['dispatches_executed'] < w['scalar-loop']['dispatch_engine']['enabled']['logical_instructions']"
 
+      - name: Verify Phase 46 performance analysis and benchmark intelligence
+        run: |
+          printf 'fn add(left: int, right: int) -> int { return left + right; } print(add(20, 22));\\n' > /tmp/rifai-phase46.rif
+          rifai profile /tmp/rifai-phase46.rif --output /tmp/rifai-phase46-profile.json
+          rifai analyze-profile /tmp/rifai-phase46-profile.json --format json --output /tmp/rifai-phase46-advice.json
+          python -c "import json; p=json.load(open('/tmp/rifai-phase46-advice.json', encoding='utf-8')); assert p['summary']['instructions_executed'] > 0 and p['top_functions']"
+          python benchmarks/benchmark_pipeline.py --iterations 50 --repeat 3 --warmup 0 --json /tmp/rifai-phase46-baseline.json
+          python benchmarks/benchmark_pipeline.py --iterations 50 --repeat 3 --warmup 0 --baseline /tmp/rifai-phase46-baseline.json --json /tmp/rifai-phase46-candidate.json
+          python -c "import json; p=json.load(open('/tmp/rifai-phase46-candidate.json', encoding='utf-8')); c=p['baseline_comparison']; assert c['environment_compatible'] and c['comparison_count'] > 0; assert all('mad_ms' in p['workloads'][n]['optimized']['execute'] for n in p['workloads'])"
       - name: Verify Phase 24 native C11 backend
         run: |
           rifai --version
@@ -298,6 +307,8 @@ jobs:
           /tmp/rifai-wheel-venv/bin/rifai --version
           /tmp/rifai-wheel-venv/bin/rifai-twinspec --help
           /tmp/rifai-wheel-venv/bin/rifai profile --help
+/tmp/rifai-wheel-venv/bin/rifai analyze-profile --help
+/tmp/rifai-wheel-venv/bin/rifai compare-benchmarks --help
           /tmp/rifai-wheel-venv/bin/rifai twinspec examples/twinspec/arithmetic.twinspec.toml --targets vm --seed 42 --cases 5 --no-minimize
           /tmp/rifai-wheel-venv/bin/python - <<'PY'
           from importlib.resources import files
@@ -320,6 +331,8 @@ jobs:
           printf 'print(40 + 2);\n' > /tmp/rifai-wheel-smoke/main.rif
           /tmp/rifai-wheel-venv/bin/rifai run /tmp/rifai-wheel-smoke/main.rif > /tmp/rifai-wheel-smoke/output.txt
           /tmp/rifai-wheel-venv/bin/rifai profile /tmp/rifai-wheel-smoke/main.rif --output /tmp/rifai-wheel-smoke/profile.json --no-optimize
+/tmp/rifai-wheel-venv/bin/rifai analyze-profile /tmp/rifai-wheel-smoke/profile.json --format json --output /tmp/rifai-wheel-smoke/advice.json
+python -c "import json; p=json.load(open('/tmp/rifai-wheel-smoke/advice.json', encoding='utf-8')); assert p['analyzer'] == 'rifai-performance-advisor' and p['summary']['instructions_executed'] > 0"
           python -c "import json; p=json.load(open('/tmp/rifai-wheel-smoke/profile.json', encoding='utf-8')); assert p['status'] == 'success' and p['profile']['instructions_executed'] > 0"
           python -c "from pathlib import Path; assert Path('/tmp/rifai-wheel-smoke/output.txt').read_text(encoding='utf-8').strip() == '42'"
 
@@ -385,4 +398,4 @@ jobs:
           python -m pip install -e ".[dev]"
 
       - name: Run native runtime parity, Win32 capability, and source-diagnostic tests
-        run: python -m pytest tests/unit/test_phase25_native_runtime.py tests/unit/test_phase26_native_limits.py tests/unit/test_phase38_runtime_parity.py tests/unit/test_phase39_standard_library.py tests/unit/test_phase40_package_ecosystem.py tests/unit/test_phase41_advanced_language.py tests/unit/test_phase43_twinspec.py tests/unit/test_phase44_security.py tests/unit/test_phase45_observability.py -q
+        run: python -m pytest tests/unit/test_phase25_native_runtime.py tests/unit/test_phase26_native_limits.py tests/unit/test_phase38_runtime_parity.py tests/unit/test_phase39_standard_library.py tests/unit/test_phase40_package_ecosystem.py tests/unit/test_phase41_advanced_language.py tests/unit/test_phase43_twinspec.py tests/unit/test_phase44_security.py tests/unit/test_phase45_observability.py tests/unit/test_phase46_performance_intelligence.py -q

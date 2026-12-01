@@ -251,7 +251,21 @@ def _valid_debug_type_name(
                 start = index + 1
         if raw_params:
             params.append(raw_params[start:])
-        return all(_valid_debug_type_name(item, allow_nominal=allow_nominal, allow_generic_types=True) for item in params) and _valid_debug_type_name(value[close + 3:], allow_nominal=allow_nominal, allow_generic_types=True)
+        result_type = value[close + 3:]
+        valid_parameters = all(
+            item != "void" and _valid_debug_type_name(
+                item,
+                allow_nominal=allow_nominal,
+                allow_generic_types=True,
+            )
+            for item in params
+        )
+        valid_result = result_type == "void" or _valid_debug_type_name(
+            result_type,
+            allow_nominal=allow_nominal,
+            allow_generic_types=True,
+        )
+        return valid_parameters and valid_result
     return (
         allow_nominal
         and value != "void"

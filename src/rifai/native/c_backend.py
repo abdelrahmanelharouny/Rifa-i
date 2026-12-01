@@ -1651,7 +1651,7 @@ class NativeCompiler:
                 if capture_values else "NULL"
             )
             return [
-                f"v{output_id} = rif_box_object(rif_closure_new({_c_string(signature)}, {adapter}, {len(target_function.parameter_types)}, {len(inputs)}, {captures_expression}));"
+                f"v{output_id} = rif_closure_new({_c_string(signature)}, {adapter}, {len(target_function.parameter_types)}, {len(inputs)}, {captures_expression});"
             ]
         if opcode is Opcode.CALL_INDIRECT:
             signature = str(operation.operand)

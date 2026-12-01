@@ -50,6 +50,7 @@ from rifai.frontend.ast_nodes import (
     VariableExpression,
     WhileStatement,
     ForStatement,
+    ForInStatement,
     BreakStatement,
     ContinueStatement,
 )
@@ -239,8 +240,17 @@ class Parser:
         name = self._consume(TokenType.IDENTIFIER, "Expected trait name.")
         self._consume(TokenType.LEFT_BRACE, "Expected '{' after trait name.")
         methods: list[TraitMethodSignature] = []
+        associated_types: list[str] = []
         while not self._check(TokenType.RIGHT_BRACE) and not self._is_at_end():
-            method = self._consume(TokenType.FN, "Expected a trait method declaration.")
+            if self._check(TokenType.IDENTIFIER) and self._peek().lexeme == "type":
+                self._advance()
+                associated = self._consume(TokenType.IDENTIFIER, "Expected associated type name.")
+                if associated.lexeme in associated_types:
+                    raise self._error(associated, f"Associated type '{associated.lexeme}' is declared more than once.")
+                self._consume(TokenType.SEMICOLON, "Expected ';' after associated type declaration.")
+                associated_types.append(associated.lexeme)
+                continue
+            method = self._consume(TokenType.FN, "Expected a trait method or associated type declaration.")
             method_name = self._consume(TokenType.IDENTIFIER, "Expected trait method name.")
             if self._check(TokenType.LESS):
                 raise self._error(self._peek(), "Generic trait methods are not supported in this version.")
@@ -282,6 +292,7 @@ class Parser:
             name_token=name,
             span=SourceSpan.between(keyword, close),
             methods=tuple(methods),
+            associated_types=tuple(associated_types),
         )
 
     def _parse_trait_implementation(self) -> TraitImplementation:
@@ -302,9 +313,22 @@ class Parser:
             )
         self._consume(TokenType.LEFT_BRACE, "Expected ';' or '{' after trait implementation target.")
         methods: list[FunctionDeclaration] = []
+        associated_types: list[tuple[str, TypeAnnotation]] = []
+        seen_associated: set[str] = set()
         while not self._check(TokenType.RIGHT_BRACE) and not self._is_at_end():
+            if self._check(TokenType.IDENTIFIER) and self._peek().lexeme == "type":
+                self._advance()
+                associated = self._consume(TokenType.IDENTIFIER, "Expected associated type name.")
+                if associated.lexeme in seen_associated:
+                    raise self._error(associated, f"Associated type '{associated.lexeme}' is defined more than once.")
+                self._consume(TokenType.ASSIGN, "Expected '=' in associated type definition.")
+                value = self._parse_type_annotation("Expected associated type value.")
+                self._consume(TokenType.SEMICOLON, "Expected ';' after associated type definition.")
+                seen_associated.add(associated.lexeme)
+                associated_types.append((associated.lexeme, value))
+                continue
             if not self._check(TokenType.FN):
-                raise self._error(self._peek(), "Expected a method function inside trait implementation.")
+                raise self._error(self._peek(), "Expected a method or associated type definition inside trait implementation.")
             methods.append(self._parse_function_declaration())
         close = self._consume(TokenType.RIGHT_BRACE, "Expected '}' after trait implementation.")
         return TraitImplementation(
@@ -313,6 +337,7 @@ class Parser:
             type_annotation=concrete_type,
             span=SourceSpan.between(keyword, close),
             methods=tuple(methods),
+            associated_types=tuple(associated_types),
         )
 
     def _parse_import_declaration(self) -> ImportDeclaration:
@@ -732,14 +757,8 @@ class Parser:
         )
 
 
-    def _parse_for_each_statement(self, keyword: Token) -> BlockStatement:
-        """Lower array iteration syntax into the existing verified for-loop AST.
-
-        The iterable expression is evaluated exactly once. The generated loop
-        uses the normal for-loop increment edge, so continue still advances.
-        """
-        from rifai.frontend.ast_nodes import LiteralExpression
-
+    def _parse_for_each_statement(self, keyword: Token) -> ForInStatement:
+        """Parse a source-level for-in statement for later type-directed lowering."""
         binding = self._consume(TokenType.IDENTIFIER, "Expected iterator binding name.")
         self._consume(TokenType.IN, "Expected 'in' after iterator binding.")
         iterable = self._parse_expression()
@@ -748,111 +767,27 @@ class Parser:
             raise self._error(self._peek(), "Expected '{' before iterator body.")
         body = self._parse_block()
 
+        occupied = {
+            token.lexeme
+            for token in self._tokens
+            if token.token_type is TokenType.IDENTIFIER
+        }
         suffix = keyword.start_offset
-        occupied = {token.lexeme for token in self._tokens if token.token_type is TokenType.IDENTIFIER}
-        while f"__rifai_iterable_{suffix}" in occupied or f"__rifai_index_{suffix}" in occupied:
-            suffix += 1
-        iterable_name = f"__rifai_iterable_{suffix}"
+        temporary_name = f"__rifai_iterator_{suffix}"
         index_name = f"__rifai_index_{suffix}"
+        while temporary_name in occupied or index_name in occupied:
+            suffix += 1
+            temporary_name = f"__rifai_iterator_{suffix}"
+            index_name = f"__rifai_index_{suffix}"
 
-        def synthetic(name: str, token_type: TokenType = TokenType.IDENTIFIER,
-                      literal=None) -> Token:
-            return Token(
-                token_type=token_type,
-                lexeme=name,
-                literal=literal,
-                line=keyword.line,
-                column=keyword.column,
-                start_offset=keyword.start_offset,
-                end_offset=keyword.end_offset,
-            )
-
-        iterable_token = synthetic(iterable_name)
-        index_token = synthetic(index_name)
-        zero_token = synthetic("0", TokenType.INTEGER, 0)
-        zero = LiteralExpression(
-            value=0, token=zero_token, span=SourceSpan.from_token(zero_token)
-        )
-        iterable_decl = VariableDeclaration(
-            name=iterable_name,
-            name_token=iterable_token,
-            type_annotation=None,
-            initializer=iterable,
-            span=SourceSpan.between(keyword, iterable.span),
-        )
-        index_decl = VariableDeclaration(
-            name=index_name,
-            name_token=index_token,
-            type_annotation=None,
-            initializer=zero,
-            span=SourceSpan.from_token(index_token),
-        )
-
-        iterable_ref = VariableExpression(
-            name=iterable_name,
-            token=iterable_token,
-            span=SourceSpan.from_token(iterable_token),
-        )
-        index_ref = VariableExpression(
-            name=index_name,
-            token=index_token,
-            span=SourceSpan.from_token(index_token),
-        )
-        len_token = synthetic("len")
-        length = FunctionCallExpression(
-            callee="len",
-            callee_token=len_token,
-            arguments=(iterable_ref,),
-            span=SourceSpan.from_token(len_token),
-        )
-        less_token = synthetic("<", TokenType.LESS)
-        condition = BinaryExpression(
-            left=index_ref,
-            operator=less_token,
-            right=length,
-            span=SourceSpan.between(index_ref.span, length.span),
-        )
-        increment = AssignmentStatement(
-            name=index_name,
-            name_token=index_token,
-            value=BinaryExpression(
-                left=index_ref,
-                operator=synthetic("+", TokenType.PLUS),
-                right=LiteralExpression(
-                    value=1,
-                    token=synthetic("1", TokenType.INTEGER, 1),
-                    span=SourceSpan.from_token(synthetic("1", TokenType.INTEGER, 1)),
-                ),
-                span=SourceSpan.from_token(index_token),
-            ),
-            span=SourceSpan.from_token(index_token),
-        )
-        item_value = IndexExpression(
-            array=iterable_ref,
-            index=index_ref,
-            span=SourceSpan.between(iterable_ref.span, index_ref.span),
-        )
-        item_decl = VariableDeclaration(
+        return ForInStatement(
             name=binding.lexeme,
             name_token=binding,
-            type_annotation=None,
-            initializer=item_value,
-            span=body.span,
-        )
-        loop_body = BlockStatement(
-            statements=(item_decl, *body.statements),
-            span=body.span,
-        )
-        loop = ForStatement(
-            initializer=index_decl,
-            condition=condition,
-            increment=increment,
-            body=loop_body,
+            iterable=iterable,
+            body=body,
             span=SourceSpan.between(keyword, body.span),
-        )
-        return BlockStatement(
-            statements=(iterable_decl, loop),
-            span=SourceSpan.between(keyword, body.span),
+            temporary_name=temporary_name,
+            index_name=index_name,
         )
 
     def _parse_for_clause(self, *, consume_semicolon: bool) -> Statement:

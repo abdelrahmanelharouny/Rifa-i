@@ -62,4 +62,4 @@ for (row in rows) {
 def test_for_in_rejects_non_iterable_values(source: str):
     compiled = Compiler().compile(source, source_name="phase30-invalid-iterator.rif")
     assert not compiled.is_success
-    assert any("Indexing requires an array" in item.message for item in compiled.diagnostics)
+    assert any("for-in requires an array" in item.message for item in compiled.diagnostics)

@@ -247,7 +247,17 @@ class ModuleResolver:
         resolve_name: Callable[[str], str],
     ) -> object:
         if isinstance(value, TypeAnnotation):
-            return replace(value, name=_TYPE_PART.sub(lambda match: resolve_name(match.group(0)), value.name))
+            return replace(
+                value,
+                name=_TYPE_PART.sub(
+                    lambda match: (
+                        match.group(0)
+                        if match.group(0) == "Self" or match.group(0).startswith("Self::")
+                        else resolve_name(match.group(0))
+                    ),
+                    value.name,
+                ),
+            )
         if isinstance(value, TraitDeclaration):
             return replace(
                 value,
@@ -260,6 +270,10 @@ class ModuleResolver:
                 trait_name=resolve_name(value.trait_name),
                 type_annotation=self._rewrite(value.type_annotation, resolve_name),
                 methods=tuple(self._rewrite(item, resolve_name) for item in value.methods),
+                associated_types=tuple(
+                    (name, self._rewrite(annotation, resolve_name))
+                    for name, annotation in value.associated_types
+                ),
             )
         if isinstance(value, StructDeclaration):
             return replace(

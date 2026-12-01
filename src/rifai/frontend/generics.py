@@ -12,14 +12,14 @@ from rifai.frontend.ast_nodes import (
     ArrayLiteralExpression, AssignmentStatement, BinaryExpression, BlockStatement,
     BreakStatement, ContinueStatement, EnumConstructorExpression, EnumDeclaration,
     Expression, ExpressionStatement, ForStatement, FunctionCallExpression,
-    FunctionDeclaration, LambdaExpression, GroupingExpression, IfStatement, IndexAssignmentStatement,
+    FunctionDeclaration, LambdaExpression, GroupingExpression, IfStatement, ForInStatement, IndexAssignmentStatement,
     IndexExpression, LiteralExpression, MatchExpression, MemberAssignmentStatement,
     MemberExpression, MethodCallExpression, TryExpression, PrintStatement, Program, ReturnStatement, SourceSpan,
     Statement, StructDeclaration, TraitMethodSignature, TypeAnnotation, TypeApplicationExpression, UnaryExpression,
     VariableDeclaration, VariableExpression, WhileStatement, TraitDeclaration,
     TraitImplementation,
 )
-from rifai.frontend.tokens import Token
+from rifai.frontend.tokens import Token, TokenType
 from rifai.frontend.types import type_from_name
 from rifai.stdlib import BUILTIN_FUNCTIONS
 
@@ -71,6 +71,7 @@ class GenericSpecializer:
         self._trait_declarations: dict[str, TraitDeclaration] = {}
         self._method_dispatch: dict[tuple[str, str], str | None] = {}
         self._method_return_types: dict[tuple[str, str], str] = {}
+        self._associated_type_bindings: dict[tuple[str, str], dict[str, str]] = {}
         self._trait_method_functions: list[FunctionDeclaration] = []
         self._current_return_type: str | None = None
 
@@ -207,35 +208,60 @@ class GenericSpecializer:
         owner, concrete_arguments, _kind = descriptor
         return owner + "<" + ",".join(concrete_arguments) + ">"
 
-    def _replace_self_types(self, value: object, concrete_type: str) -> object:
-        """Replace the trait-only Self type recursively without changing names or spans."""
+    def _replace_self_types(
+        self,
+        value: object,
+        concrete_type: str,
+        associated_types: dict[str, str] | None = None,
+    ) -> object:
+        """Substitute Self and Self::Associated references in a trait implementation."""
         if isinstance(value, TypeAnnotation):
-            # Substitute Self lexically here; concrete generic types and their
-            # bounds are specialized later, after the full trait registry exists.
+            associated = associated_types or {}
+            specialized = re.sub(
+                r"(?<![A-Za-z0-9_])Self::([A-Za-z_][A-Za-z0-9_]*)",
+                lambda match: associated.get(match.group(1), match.group(0)),
+                value.name,
+            )
             specialized = re.sub(
                 r"(?<![A-Za-z0-9_])Self(?![A-Za-z0-9_])",
                 lambda _match: concrete_type,
-                value.name,
+                specialized,
             )
             return replace(value, name=specialized)
         if isinstance(value, tuple):
-            return tuple(self._replace_self_types(item, concrete_type) for item in value)
+            return tuple(self._replace_self_types(item, concrete_type, associated_types) for item in value)
         if isinstance(value, list):
-            return [self._replace_self_types(item, concrete_type) for item in value]
+            return [self._replace_self_types(item, concrete_type, associated_types) for item in value]
         if is_dataclass(value) and not isinstance(value, Token):
             return replace(
                 value,
                 **{
-                    item.name: self._replace_self_types(getattr(value, item.name), concrete_type)
+                    item.name: self._replace_self_types(getattr(value, item.name), concrete_type, associated_types)
                     for item in fields(value)
                 },
             )
         return value
 
     def _validate_trait_declaration(self, trait: TraitDeclaration) -> None:
-        """Validate trait contracts even when no concrete type implements them."""
+        """Validate method contracts and associated-type references."""
+        associated = set(trait.associated_types)
+        if len(associated) != len(trait.associated_types):
+            self._error(SourceSpan.from_token(trait.name_token),
+                        f"Trait '{trait.name}' declares an associated type more than once.")
         seen: set[str] = set()
         for method in trait.methods:
+            annotations = [item.type_annotation for item in method.params]
+            annotations.append(method.return_type)
+            for annotation in annotations:
+                for referenced in re.findall(
+                    r"(?<![A-Za-z0-9_])Self::([A-Za-z_][A-Za-z0-9_]*)",
+                    annotation.name,
+                ):
+                    if referenced not in associated:
+                        self._error(
+                            annotation.span,
+                            f"Trait '{trait.name}' references undeclared associated type 'Self::{referenced}'.",
+                        )
             if method.name in seen:
                 self._error(
                     method.span,
@@ -297,6 +323,32 @@ class GenericSpecializer:
                 continue
             self._trait_implementations.add(implementation_key)
 
+            required_associated = set(trait.associated_types)
+            supplied_associated: dict[str, str] = {}
+            for associated_name, associated_annotation in declaration.associated_types:
+                if associated_name not in required_associated:
+                    self._error(
+                        associated_annotation.span,
+                        f"Trait '{trait_name}' does not declare associated type '{associated_name}'.",
+                    )
+                    continue
+                associated_value = associated_annotation.name
+                if associated_value == "void" or not self._is_known_concrete_type(associated_value):
+                    self._error(
+                        associated_annotation.span,
+                        f"Associated type '{associated_name}' for '{concrete_type}' must resolve to a known value type, got '{associated_value}'.",
+                    )
+                    continue
+                supplied_associated[associated_name] = associated_value
+            for associated_name in sorted(required_associated - supplied_associated.keys()):
+                self._error(
+                    declaration.span,
+                    f"Trait '{trait_name}' requires associated type '{associated_name}' for '{concrete_type}'.",
+                )
+            canonical_target = self._canonical_type_name(concrete_type)
+            self._associated_type_bindings[(trait_name, concrete_type)] = supplied_associated
+            self._associated_type_bindings[(trait_name, canonical_target)] = supplied_associated
+
             signatures: dict[str, TraitMethodSignature] = {
                 signature.name: signature for signature in trait.methods
             }
@@ -322,10 +374,14 @@ class GenericSpecializer:
                     continue
 
                 if implementation is not None:
-                    method = self._replace_self_types(implementation, concrete_type)
+                    method = self._replace_self_types(
+                        implementation, concrete_type, supplied_associated
+                    )
                     assert isinstance(method, FunctionDeclaration)
                     expected_params = tuple(
-                        self._replace_self_types(item.type_annotation, concrete_type).name
+                        self._replace_self_types(
+                            item.type_annotation, concrete_type, supplied_associated
+                        ).name
                         for item in signature.params
                     )
                     actual_params = tuple(item.type_annotation.name for item in method.params)
@@ -339,7 +395,9 @@ class GenericSpecializer:
                             method.span,
                             f"Implementation method '{method_name}' must declare its first parameter as 'self: {concrete_type}'.",
                         )
-                    expected_return = self._replace_self_types(signature.return_type, concrete_type).name
+                    expected_return = self._replace_self_types(
+                        signature.return_type, concrete_type, supplied_associated
+                    ).name
                     if method.return_type.name != expected_return:
                         self._error(
                             method.return_type.span,
@@ -352,11 +410,15 @@ class GenericSpecializer:
                 else:
                     assert signature.body is not None
                     params = tuple(
-                        self._replace_self_types(item, concrete_type)
+                        self._replace_self_types(item, concrete_type, supplied_associated)
                         for item in signature.params
                     )
-                    return_type = self._replace_self_types(signature.return_type, concrete_type)
-                    body = self._replace_self_types(deepcopy(signature.body), concrete_type)
+                    return_type = self._replace_self_types(
+                        signature.return_type, concrete_type, supplied_associated
+                    )
+                    body = self._replace_self_types(
+                        deepcopy(signature.body), concrete_type, supplied_associated
+                    )
                     span = signature.span
 
                 digest = sha256(
@@ -819,8 +881,254 @@ class GenericSpecializer:
         statements = tuple(self._rewrite_statement(s, local, substitutions) for s in block.statements)
         return replace(block, statements=statements) if statements != block.statements else block
 
+    @staticmethod
+    def _synthetic_token(
+        text: str,
+        span: SourceSpan,
+        token_type: TokenType = TokenType.IDENTIFIER,
+        literal: object = None,
+    ) -> Token:
+        return Token(
+            token_type=token_type,
+            lexeme=text,
+            literal=literal,
+            line=span.line,
+            column=span.column,
+            start_offset=span.start_offset,
+            end_offset=span.end_offset,
+        )
+
+    def _lower_for_in_statement(
+        self,
+        statement: ForInStatement,
+        env: dict[str, str],
+        substitutions: dict[str, str],
+    ) -> Statement:
+        """Lower arrays and statically implemented Iterator values to ordinary control flow."""
+        iterable = self._rewrite_expression(statement.iterable, env, substitutions)
+        iterable_type = self._infer_expression_type(iterable, env)
+        if iterable_type is None:
+            self._error(
+                statement.iterable.span,
+                "Cannot determine the for-in source type; add an explicit type or use a typed iterator value.",
+            )
+            return replace(statement, iterable=iterable)
+
+        span = statement.span
+        iterable_token = self._synthetic_token(statement.temporary_name, span)
+        iterable_ref = VariableExpression(
+            name=statement.temporary_name,
+            token=iterable_token,
+            span=span,
+        )
+        iterable_type_token = self._synthetic_token(iterable_type, span)
+        iterable_annotation = TypeAnnotation(
+            name=iterable_type,
+            token=iterable_type_token,
+            span=span,
+        )
+        iterable_declaration = VariableDeclaration(
+            name=statement.temporary_name,
+            name_token=iterable_token,
+            type_annotation=iterable_annotation,
+            initializer=iterable,
+            span=span,
+        )
+
+        if iterable_type.endswith("[]"):
+            element_type = iterable_type[:-2]
+            index_token = self._synthetic_token(statement.index_name, span)
+            zero_token = self._synthetic_token("0", span, TokenType.INTEGER, 0)
+            one_token = self._synthetic_token("1", span, TokenType.INTEGER, 1)
+            zero = LiteralExpression(value=0, token=zero_token, span=span)
+            one = LiteralExpression(value=1, token=one_token, span=span)
+            index_ref = VariableExpression(
+                name=statement.index_name,
+                token=index_token,
+                span=span,
+            )
+            len_token = self._synthetic_token("len", span)
+            length = FunctionCallExpression(
+                callee="len",
+                callee_token=len_token,
+                arguments=(iterable_ref,),
+                span=span,
+            )
+            less_token = self._synthetic_token("<", span, TokenType.LESS)
+            condition = BinaryExpression(
+                left=index_ref,
+                operator=less_token,
+                right=length,
+                span=span,
+            )
+            plus_token = self._synthetic_token("+", span, TokenType.PLUS)
+            increment = AssignmentStatement(
+                name=statement.index_name,
+                name_token=index_token,
+                value=BinaryExpression(
+                    left=index_ref,
+                    operator=plus_token,
+                    right=one,
+                    span=span,
+                ),
+                span=span,
+            )
+            item_value = IndexExpression(
+                array=iterable_ref,
+                index=index_ref,
+                span=span,
+            )
+            binding_type_token = self._synthetic_token(element_type, span)
+            binding_declaration = VariableDeclaration(
+                name=statement.name,
+                name_token=statement.name_token,
+                type_annotation=TypeAnnotation(
+                    name=element_type,
+                    token=binding_type_token,
+                    span=span,
+                ),
+                initializer=item_value,
+                span=statement.body.span,
+            )
+            loop_body = BlockStatement(
+                statements=(binding_declaration, *statement.body.statements),
+                span=statement.body.span,
+            )
+            index_declaration = VariableDeclaration(
+                name=statement.index_name,
+                name_token=index_token,
+                type_annotation=TypeAnnotation(
+                    name="int",
+                    token=self._synthetic_token("int", span, TokenType.TYPE_INT),
+                    span=span,
+                ),
+                initializer=zero,
+                span=span,
+            )
+            loop = ForStatement(
+                initializer=index_declaration,
+                condition=condition,
+                increment=increment,
+                body=loop_body,
+                span=span,
+            )
+            lowered: Statement = BlockStatement(
+                statements=(iterable_declaration, loop),
+                span=span,
+            )
+            return self._rewrite_statement(lowered, dict(env), substitutions)
+
+        iterator_traits = [
+            name for name in self._trait_declarations
+            if name == "Iterator" or name.endswith("__Iterator") or name.endswith("::Iterator")
+        ]
+        if len(iterator_traits) != 1:
+            message = (
+                "for-in requires an array or a value implementing 'Iterator'; "
+                "import '@std/iter' to use the standard iterator protocol."
+                if not iterator_traits
+                else "for-in requires exactly one visible 'Iterator' trait; multiple declarations are ambiguous."
+            )
+            self._error(span, message)
+            return replace(statement, iterable=iterable)
+
+        iterator_trait = iterator_traits[0]
+        trait = self._trait_declarations[iterator_trait]
+        if "Item" not in trait.associated_types:
+            self._error(
+                trait.span,
+                "The 'Iterator' trait must declare the associated type 'Item'.",
+            )
+            return replace(statement, iterable=iterable)
+        signatures = {item.name: item for item in trait.methods}
+        has_next_signature = signatures.get("has_next")
+        next_signature = signatures.get("next")
+        if (
+            has_next_signature is None
+            or len(has_next_signature.params) != 1
+            or has_next_signature.return_type.name != "bool"
+            or next_signature is None
+            or len(next_signature.params) != 1
+            or next_signature.return_type.name != "Self::Item"
+        ):
+            self._error(
+                trait.span,
+                "The 'Iterator' trait must declare 'has_next(self: Self) -> bool' and 'next(self: Self) -> Self::Item'.",
+            )
+            return replace(statement, iterable=iterable)
+
+        canonical_type = self._canonical_type_name(iterable_type)
+        implemented = (
+            (iterator_trait, iterable_type) in self._trait_implementations
+            or (iterator_trait, canonical_type) in self._trait_implementations
+        )
+        if not implemented:
+            self._error(
+                statement.iterable.span,
+                f"for-in requires an array or a value implementing "
+                f"'{iterator_trait.rsplit('__', 1)[-1]}'; got '{iterable_type}'.",
+            )
+            return replace(statement, iterable=iterable)
+        associated = (
+            self._associated_type_bindings.get((iterator_trait, iterable_type))
+            or self._associated_type_bindings.get((iterator_trait, canonical_type))
+            or {}
+        )
+        item_type = associated.get("Item")
+        if item_type is None:
+            self._error(
+                statement.iterable.span,
+                f"Iterator implementation for '{iterable_type}' has no concrete 'Item' type.",
+            )
+            return replace(statement, iterable=iterable)
+
+        has_next_token = self._synthetic_token("has_next", span)
+        has_next = MethodCallExpression(
+            receiver=iterable_ref,
+            name="has_next",
+            name_token=has_next_token,
+            arguments=(),
+            span=span,
+        )
+        next_token = self._synthetic_token("next", span)
+        next_value = MethodCallExpression(
+            receiver=iterable_ref,
+            name="next",
+            name_token=next_token,
+            arguments=(),
+            span=span,
+        )
+        item_token = self._synthetic_token(item_type, span)
+        item_declaration = VariableDeclaration(
+            name=statement.name,
+            name_token=statement.name_token,
+            type_annotation=TypeAnnotation(
+                name=item_type,
+                token=item_token,
+                span=span,
+            ),
+            initializer=next_value,
+            span=statement.body.span,
+        )
+        loop_body = BlockStatement(
+            statements=(item_declaration, *statement.body.statements),
+            span=statement.body.span,
+        )
+        loop = WhileStatement(
+            condition=has_next,
+            body=loop_body,
+            span=span,
+        )
+        lowered = BlockStatement(
+            statements=(iterable_declaration, loop),
+            span=span,
+        )
+        return self._rewrite_statement(lowered, dict(env), substitutions)
+
     def _rewrite_statement(self, stmt: Statement, env: dict[str, str],
                            substitutions: dict[str, str]) -> Statement:
+        if isinstance(stmt, ForInStatement):
+            return self._lower_for_in_statement(stmt, env, substitutions)
         if isinstance(stmt, VariableDeclaration):
             init = self._rewrite_expression(stmt.initializer, env, substitutions)
             annotation = self._specialize_annotation(stmt.type_annotation, substitutions)

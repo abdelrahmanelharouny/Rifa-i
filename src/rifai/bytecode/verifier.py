@@ -56,21 +56,47 @@ def _is_nominal_type_name(value: str) -> bool:
     )
 
 
-def _valid_type_name(value: str, allow_nominal: bool) -> bool:
+def _valid_type_name(
+    value: str,
+    allow_nominal: bool,
+    *,
+    allow_closures: bool = False,
+) -> bool:
     if value.endswith("[]"):
-        return _valid_type_name(value[:-2], allow_nominal)
-    return value in {"int", "float", "bool", "string"} or (
-        allow_nominal and _is_nominal_type_name(value)
-    )
+        return _valid_type_name(
+            value[:-2], allow_nominal, allow_closures=allow_closures
+        )
+    if value in {"int", "float", "bool", "string"}:
+        return True
+    if value.startswith("fn("):
+        return _valid_function_type_name(
+            value, allow_nominal=allow_nominal, allow_closures=allow_closures
+        )
+    return allow_nominal and _is_nominal_type_name(value)
 
 
-def _valid_versioned_type_name(value: str, supports_nominal: bool, supports_generic: bool) -> bool:
+def _valid_versioned_type_name(
+    value: str,
+    supports_nominal: bool,
+    supports_generic: bool,
+    supports_closures: bool = False,
+) -> bool:
     if value == "void":
         return False
     if value in _ALLOWED_VALUE_TYPES:
         return True
+    if supports_closures and value.startswith("fn("):
+        return _valid_function_type_name(
+            value,
+            allow_nominal=supports_nominal,
+            allow_closures=True,
+        )
     if supports_generic and value.endswith("[]"):
-        return _valid_type_name(value, allow_nominal=True)
+        return _valid_type_name(
+            value[:-2],
+            allow_nominal=True,
+            allow_closures=supports_closures,
+        )
     return supports_nominal and _is_nominal_type_name(value)
 
 
@@ -94,9 +120,9 @@ def _split_signature_types(raw: str) -> tuple[str, ...]:
     return tuple(parts)
 
 
-def _valid_function_type_name(value: str, *, allow_nominal: bool, allow_closures: bool) -> bool:
-    if not allow_closures or not isinstance(value, str) or not value.startswith("fn("):
-        return False
+def _parse_function_type_name(value: str) -> tuple[tuple[str, ...], str] | None:
+    if not isinstance(value, str) or not value.startswith("fn("):
+        return None
     depth = 0
     close = -1
     for index, character in enumerate(value[2:], start=2):
@@ -108,24 +134,41 @@ def _valid_function_type_name(value: str, *, allow_nominal: bool, allow_closures
                 close = index
                 break
     if close < 0 or not value.startswith("->", close + 1):
+        return None
+    return _split_signature_types(value[3:close]), value[close + 3:]
+
+
+def _valid_function_type_name(value: str, *, allow_nominal: bool, allow_closures: bool) -> bool:
+    if not allow_closures:
         return False
-    parameters = _split_signature_types(value[3:close])
-    result = value[close + 3:]
+    parsed = _parse_function_type_name(value)
+    if parsed is None:
+        return False
+    parameters, result = parsed
     return (
         all(
-            _valid_versioned_type_name(item, supports_nominal=allow_nominal, supports_generic=allow_closures)
-            or _valid_function_type_name(item, allow_nominal=allow_nominal, allow_closures=allow_closures)
+            item != "void"
+            and _valid_versioned_type_name(
+                item,
+                supports_nominal=allow_nominal,
+                supports_generic=True,
+                supports_closures=True,
+            )
             for item in parameters
         )
         and (
             result == "void"
-            or _valid_versioned_type_name(result, supports_nominal=allow_nominal, supports_generic=allow_closures)
-            or _valid_function_type_name(result, allow_nominal=allow_nominal, allow_closures=allow_closures)
+            or _valid_versioned_type_name(
+                result,
+                supports_nominal=allow_nominal,
+                supports_generic=True,
+                supports_closures=True,
+            )
         )
     )
 
 
-def _valid_struct_schema(value: str, *, allow_generic_types: bool = False) -> bool:
+def _valid_struct_schema(value: str, *, allow_generic_types: bool = False, allow_closures: bool = False) -> bool:
     if len(value) > 4096 or "|" not in value:
         return False
     type_name, fields = value.split("|", 1)
@@ -138,7 +181,7 @@ def _valid_struct_schema(value: str, *, allow_generic_types: bool = False) -> bo
         name, field_type = field.split(":", 1)
         if not _is_identifier(name) or name in seen:
             return False
-        if not _valid_versioned_type_name(field_type, supports_nominal=True, supports_generic=allow_generic_types):
+        if not _valid_versioned_type_name(field_type, supports_nominal=True, supports_generic=allow_generic_types, supports_closures=allow_closures):
             return False
         seen.add(name)
     return bool(seen)
@@ -159,7 +202,7 @@ def _valid_enum_variant(value: str) -> bool:
     )
 
 
-def _valid_enum_payload_schema(value: str, *, allow_generic_types: bool = False) -> bool:
+def _valid_enum_payload_schema(value: str, *, allow_generic_types: bool = False, allow_closures: bool = False) -> bool:
     if len(value) > 4096 or value.count("|") != 2:
         return False
     enum_name, variant, payload_text = value.split("|", 2)
@@ -167,7 +210,7 @@ def _valid_enum_payload_schema(value: str, *, allow_generic_types: bool = False)
         return False
     payload_types = payload_text.split(",") if payload_text else []
     return len(payload_types) <= 256 and all(
-        _valid_versioned_type_name(item, supports_nominal=True, supports_generic=allow_generic_types)
+        _valid_versioned_type_name(item, supports_nominal=True, supports_generic=allow_generic_types, supports_closures=allow_closures)
         for item in payload_types
     )
 
@@ -181,7 +224,7 @@ def _valid_enum_test(value: str) -> bool:
     )
 
 
-def _valid_enum_payload_access(value: str, *, allow_generic_types: bool = False) -> bool:
+def _valid_enum_payload_access(value: str, *, allow_generic_types: bool = False, allow_closures: bool = False) -> bool:
     if len(value) > 1024 or value.count("|") != 3:
         return False
     enum_name, variant, index_text, expected = value.split("|", 3)
@@ -190,7 +233,7 @@ def _valid_enum_payload_access(value: str, *, allow_generic_types: bool = False)
         and _is_identifier(variant)
         and index_text.isdigit()
         and int(index_text) <= 255
-        and _valid_versioned_type_name(expected, supports_nominal=True, supports_generic=allow_generic_types)
+        and _valid_versioned_type_name(expected, supports_nominal=True, supports_generic=allow_generic_types, supports_closures=allow_closures)
     )
 
 
@@ -606,7 +649,7 @@ class BytecodeVerifier:
                         continue
                     element_type, count_text = operand.rsplit("|", 1)
                     if (
-                        not _valid_type_name(element_type, allow_nominal=True)
+                        not _valid_type_name(element_type, allow_nominal=True, allow_closures=supports_closures)
                         or not count_text.isdigit()
                         or int(count_text) > 1_000_000
                     ):
@@ -619,7 +662,7 @@ class BytecodeVerifier:
                     if not isinstance(operand, str) or not operand:
                         report(f"{opcode.value} requires a non-empty string operand.", instruction)
                         continue
-                    if opcode is Opcode.STRUCT_NEW and not _valid_struct_schema(operand, allow_generic_types=supports_generic_types):
+                    if opcode is Opcode.STRUCT_NEW and not _valid_struct_schema(operand, allow_generic_types=supports_generic_types, allow_closures=supports_closures):
                         report("STRUCT_NEW has an invalid or oversized field schema.", instruction)
                         continue
                     if opcode in (Opcode.FIELD_GET, Opcode.FIELD_SET) and not _is_identifier(operand):
@@ -636,9 +679,9 @@ class BytecodeVerifier:
                         report(f"{opcode.value} requires a non-empty string operand.", instruction)
                         continue
                     valid = (
-                        _valid_enum_payload_schema(operand, allow_generic_types=supports_generic_types) if opcode is Opcode.ENUM_NEW_PAYLOAD
+                        _valid_enum_payload_schema(operand, allow_generic_types=supports_generic_types, allow_closures=supports_closures) if opcode is Opcode.ENUM_NEW_PAYLOAD
                         else _valid_enum_test(operand) if opcode is Opcode.ENUM_IS
-                        else _valid_enum_payload_access(operand, allow_generic_types=supports_generic_types)
+                        else _valid_enum_payload_access(operand, allow_generic_types=supports_generic_types, allow_closures=supports_closures)
                     )
                     if not valid:
                         report(f"{opcode.value} has an invalid enum payload or pattern operand.", instruction)
@@ -705,12 +748,13 @@ class BytecodeVerifier:
                     required = len(target.capture_types) if target is not None else 0
                     delta = 1 - required
                 elif opcode is Opcode.CALL_INDIRECT:
-                    signature = instruction.operand
-                    close = signature.find(")")
-                    raw_parameters = signature[3:close]
-                    required = len(_split_signature_types(raw_parameters)) + 1
-                    returns_value = signature[close + 3:] != "void"
-                    delta = -required + (1 if returns_value else 0)
+                    parsed_signature = _parse_function_type_name(instruction.operand)
+                    if parsed_signature is None:
+                        report("CALL_INDIRECT has a malformed function signature.", instruction)
+                        continue
+                    parameter_types, return_type = parsed_signature
+                    required = len(parameter_types) + 1
+                    delta = -required + (1 if return_type != "void" else 0)
                 elif opcode is Opcode.CALL:
                     target = function_by_name.get(instruction.operand)
                     required = target.arity if target is not None else BUILTIN_ARITIES.get(instruction.operand, 0)

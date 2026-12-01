@@ -98,7 +98,7 @@ csv-reader = "~2.4.1"
 terminal-colors = ">=1.0.0 <2.0.0"
 ```
 
-Supported range syntax includes exact and partial versions, wildcards (`1.x`, `1.2.*`), caret (`^1.2.3`), tilde (`~1.2.3`), comparison operators (`>=`, `<=`, `>`, `<`, `=`), whitespace/comma conjunctions, and `||` alternatives. Standard SemVer prerelease ordering is used; prerelease candidates are considered only when a range explicitly mentions a prerelease.
+Supported range syntax includes exact and partial versions, wildcards (`1.x`, `1.2.*`), caret (`^1.2.3`), tilde (`~1.2.3`), comparison operators (`>=`, `<=`, `>`, `<`, `=`), whitespace/comma conjunctions, and `||` alternatives. Empty alternatives, missing comparator versions, and wildcard comparators with operators are rejected. Standard SemVer prerelease ordering is used; a prerelease candidate is eligible only when that specific OR alternative explicitly mentions a prerelease with the same major/minor/patch core. For example, `>=1.2.3-alpha <1.3.0` can select `1.2.3-beta`, but does not admit `1.3.0-alpha`.
 
 The resolver includes transitive dependencies, sorts candidates deterministically from newest compatible stable versions, and backtracks when a selected version causes a downstream conflict. If no graph satisfies all constraints, installation fails with a dependency conflict rather than silently picking incompatible versions. Registry dependencies and local path dependencies are supported. Path dependencies are intended for local development and workspaces; published packages cannot contain path dependencies because relative paths are not portable.
 
@@ -109,8 +109,9 @@ The resolver includes transitive dependencies, sorts candidates deterministicall
 - Lockfile schema version and SHA-256 of the exact `rifai.toml` bytes.
 - The selected version of every direct and transitive package.
 - Registry location, archive path, archive SHA-256, package dependency metadata, and installed-tree SHA-256.
+- A package source marker for every registry entry and a separate, source-digested table for local path dependencies.
 
-Commit both `rifai.toml` and `rifai.lock` to version control. Do not commit `rifai_packages/`: it is reproducibly materialized by `rifai pkg install --locked`. If the manifest differs from the lockfile, locked installation fails. If installed files were edited, `rifai pkg verify` reports the mismatch; reinstalling from the lock restores the verified contents.
+Commit both `rifai.toml` and `rifai.lock` to version control. Do not commit `rifai_packages/`: it is reproducibly materialized by `rifai pkg install --locked`. Before downloading anything, locked installation validates the lock schema, registry and manifest identity, every package record, all transitive dependency edges, and each locked version against the declared range. Missing transitive packages, duplicate entries, unreachable extra packages, and incompatible versions are rejected. `rifai pkg list` uses the same graph validation. `rifai pkg verify` also rejects extra or missing vendored package directories, symlinked package directories, identity changes, and modified package trees.
 
 Installation stages and verifies the complete dependency tree before replacing the existing vendor directory. Archive and download sizes, file counts, and unpacked size are bounded. Archives may contain regular files only; traversal paths, drive-qualified paths, links, and special files are rejected. Archive checksums are checked before extraction.
 
@@ -173,7 +174,7 @@ rifai pkg --registry ../registry add json-tools "^1.0.0"
 rifai pkg --registry ../registry install --locked
 ```
 
-Remote registries must use HTTPS. Reads use GET; publishing writes the archive first, then updates the index and catalog through PUT. A remote server must implement that small object-store contract. Supply an optional bearer credential through `RIFAI_REGISTRY_TOKEN`; do not place credentials in the URL or manifest. Package versions are immutable: publishing an existing name/version pair is rejected.
+Remote registries must use HTTPS. Reads use GET; publishing writes the archive first, then updates the index and catalog through PUT. A remote server must implement that small object-store contract. Supply an optional bearer credential through `RIFAI_REGISTRY_TOKEN`; do not place credentials in the URL or manifest. Registry clients and the external object-storage adapter do not follow HTTP redirects, so bearer credentials are never forwarded to a redirect target. Local registry writes enforce the same archive and published-version metadata immutability as the reference server. Package versions are immutable: publishing an existing name/version pair is rejected. The reference server checks each newly indexed archive's SHA-256, manifest name/version, dependencies, and description against the index metadata, and checks that catalog latest-version entries match the package indexes.
 
 `rifai pkg pack` includes the manifest, Rifa'i source files, and common README/license files. It omits Git metadata, virtual environments, build outputs, lockfiles, and installed dependencies. The archive is deterministic with normalized tar member metadata.
 

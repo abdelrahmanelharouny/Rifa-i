@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.41.0 — Phase 40
+
+- Validated lockfiles as complete dependency graphs before fetching archives; reject omitted, incompatible, duplicated, and unreachable dependencies.
+- Tightened SemVer range parsing and prerelease eligibility; reject empty disjunctions and malformed wildcard comparators.
+- Hardened registry clients and upstream storage against redirects, enforced local archive and version-metadata immutability, and validated catalog/index schemas.
+- Made the reference registry verify new package archives against manifest identity, dependency declarations, and descriptions before accepting an index update.
+- Added package ecosystem regression tests while retaining lockfile schema, bytecode v8, and the native ABI.
+
+
 ## 0.40.0 — Phase 39
 
 - Expanded the source-based standard library with generic Option, core, and collection combinators.

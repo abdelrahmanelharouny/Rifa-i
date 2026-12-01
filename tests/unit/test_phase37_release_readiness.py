@@ -18,7 +18,7 @@ def test_python_distribution_versions_and_scripts_are_consistent() -> None:
     project = tomllib.loads(_read("pyproject.toml"))["project"]
 
     assert project["name"] == "rifai"
-    assert project["version"] == rifai.__version__ == "0.40.0"
+    assert project["version"] == rifai.__version__ == "0.41.0"
     assert project["requires-python"] == ">=3.11"
     assert set(project["scripts"]) == {
         "rifai",
@@ -62,7 +62,7 @@ def test_current_documentation_matches_workspace_and_bytecode_features() -> None
     assert "portable bytecode v8" in package_docs
     assert "versions 1 through 8" in architecture
     assert "short-circuit evaluation" in architecture
-    assert "Phase 39" in architecture
+    assert "Phase 40" in architecture
 
 
 def test_release_workflow_uses_a_safe_opt_in_for_pypi() -> None:

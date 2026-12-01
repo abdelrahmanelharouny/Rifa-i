@@ -7,7 +7,7 @@ package and the VS Code extension.
 
 - The Python distribution version is defined by `project.version` in
   `pyproject.toml` and mirrored by `rifai.__version__`.
-- Git tags use the exact prefix form `vX.Y.Z`, for example `v0.40.0`.
+- Git tags use the exact prefix form `vX.Y.Z`, for example `v0.41.0`.
 - Bytecode compatibility is versioned separately. Phase 37 ships bytecode
   v8; do not change its format version merely because the Python package
   version changes.
@@ -46,7 +46,7 @@ isolated environment, checks these resources, and executes a small program.
 1. Merge the release-ready changes to `main` and verify the complete CI run.
 2. Confirm `pyproject.toml` and `src/rifai/__init__.py` contain the same
    version and that `CHANGELOG.md` describes the candidate.
-3. Create a Git tag matching that version (for example, `v0.40.0`) and publish
+3. Create a Git tag matching that version (for example, `v0.41.0`) and publish
    a GitHub Release for that tag.
 4. The `Release` workflow builds a wheel, source distribution, and VS Code
    VSIX, validates the Python distributions, and uploads them as workflow

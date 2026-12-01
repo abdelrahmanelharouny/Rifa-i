@@ -349,7 +349,19 @@ def render_profile_advice(report: Mapping[str, Any]) -> str:
         "",
         "Top source locations (execution frequency, not time):",
     ]
+    functions = report["top_functions"]
+    lines.extend(["", "Top functions:"])
+    if functions:
+        for item in functions:
+            lines.append(
+                f"  {item['function']}: {item['count']:,} "
+                f"({item['share_percent']:.1f}% of instructions; "
+                f"{item['user_function_calls']:,} user calls)"
+            )
+    else:
+        lines.append("  No function counters were recorded.")
     locations = report["top_source_locations"]
+    lines.extend(["", "Top source locations (execution frequency, not time):"])
     if locations:
         for item in locations:
             lines.append(
@@ -358,6 +370,16 @@ def render_profile_advice(report: Mapping[str, Any]) -> str:
             )
     else:
         lines.append("  No source-line counters were recorded.")
+    opcodes = report["top_opcodes"]
+    lines.extend(["", "Top opcodes:"])
+    if opcodes:
+        for item in opcodes:
+            lines.append(
+                f"  {item['opcode']}: {item['count']:,} "
+                f"({item['share_percent']:.1f}%)"
+            )
+    else:
+        lines.append("  No opcode counters were recorded.")
     lines.extend(["", "Optimization leads:"])
     for item in report["insights"]:
         lines.append(f"  [{item['priority'].upper()}] {item['title']}")
@@ -439,6 +461,11 @@ def compare_benchmark_documents(
         raise PerformanceDataError(
             "Baseline and candidate must use the same supported benchmark suite."
         )
+    if base_suite == "native-vm":
+        baseline_compiler = baseline.get("native_compiler")
+        candidate_compiler = candidate.get("native_compiler")
+        if baseline_compiler != candidate_compiler:
+            mismatches.append("native_compiler")
     if base_suite == "pipeline":
         base_metrics = _find_timing_metrics(baseline.get("workloads", {}), "workloads")
         candidate_metrics = _find_timing_metrics(candidate.get("workloads", {}), "workloads")
@@ -487,8 +514,18 @@ def compare_benchmark_documents(
             )
             old_mad = old.get("mad_ms")
             new_mad = new.get("mad_ms")
-            old_count = old.get("sample_count", base_env.get("repeat", 0))
-            new_count = new.get("sample_count", candidate_env.get("repeat", 0))
+            baseline_raw_environment = baseline.get("environment", {})
+            candidate_raw_environment = candidate.get("environment", {})
+            baseline_repeat = (
+                baseline_raw_environment.get("repeat", 0)
+                if isinstance(baseline_raw_environment, Mapping) else 0
+            )
+            candidate_repeat = (
+                candidate_raw_environment.get("repeat", 0)
+                if isinstance(candidate_raw_environment, Mapping) else 0
+            )
+            old_count = old.get("sample_count", baseline_repeat)
+            new_count = new.get("sample_count", candidate_repeat)
             enough_samples = (
                 type(old_count) is int and old_count >= 3
                 and type(new_count) is int and new_count >= 3

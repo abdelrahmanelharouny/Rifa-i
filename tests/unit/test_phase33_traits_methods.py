@@ -178,6 +178,18 @@ def test_invalid_trait_implementations_are_compile_time_diagnostics(source: str,
     assert any(message in item.message for item in compiled.diagnostics)
 
 
+def test_duplicate_trait_signatures_are_rejected_without_an_implementation():
+    source = """
+trait Repeated {
+    fn value(self: Self) -> int;
+    fn value(self: Self) -> int;
+}
+"""
+    result = Compiler().compile(source, source_name="phase33-duplicate-signature.rif")
+    assert not result.is_success
+    assert any("declares method 'value' more than once" in item.message for item in result.diagnostics)
+
+
 def test_trait_methods_require_self_receiver_and_reject_generic_method_definitions():
     invalid_receiver = """
 trait Bad { fn render(value: Self) -> string; }

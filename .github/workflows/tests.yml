@@ -337,7 +337,7 @@ jobs:
           from pathlib import Path
           from zipfile import ZipFile
 
-          packages = list(Path("editors/vscode").glob("*.vsix"))
+          packages = list(Path(".").glob("*.vsix"))
           assert len(packages) == 1, packages
           assert packages[0].stat().st_size > 0
           with ZipFile(packages[0]) as archive:
@@ -348,7 +348,7 @@ jobs:
               assert any(name.startswith("extension/node_modules/vscode-languageclient/") for name in names)
           print(f"Verified VSIX: {packages[0]}")
           PY
-        working-directory: .
+        working-directory: editors/vscode
 
   windows-native-runtime:
     name: Windows native runtime tests

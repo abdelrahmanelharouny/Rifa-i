@@ -214,7 +214,7 @@ class GenericSpecializer:
                 )
             for parameter in method.params[1:]:
                 type_name = parameter.type_annotation.name
-                if "Self" in type_name:
+                if re.search(r"(?<![A-Za-z0-9_])Self(?![A-Za-z0-9_])", type_name):
                     continue
                 if type_name == "void" or not self._is_known_concrete_type(type_name):
                     self._error(
@@ -222,7 +222,11 @@ class GenericSpecializer:
                         f"Trait method '{method.name}' has unknown or invalid parameter type '{type_name}'.",
                     )
             return_name = method.return_type.name
-            if return_name != "void" and "Self" not in return_name and not self._is_known_concrete_type(return_name):
+            if (
+                return_name != "void"
+                and not re.search(r"(?<![A-Za-z0-9_])Self(?![A-Za-z0-9_])", return_name)
+                and not self._is_known_concrete_type(return_name)
+            ):
                 self._error(
                     method.return_type.span,
                     f"Trait method '{method.name}' has unknown return type '{return_name}'.",
@@ -245,6 +249,17 @@ class GenericSpecializer:
                     f"Trait implementation target '{concrete_type}' is not a known concrete type.",
                 )
                 continue
+            target_base, target_arguments, _target_rank = self._parse_type_shape(concrete_type)
+            if target_arguments:
+                target_template = self._generic_structs.get(target_base) or self._generic_enums.get(target_base)
+                if target_template is not None:
+                    self._check_type_arguments(
+                        target_base,
+                        target_template.type_parameters,
+                        target_template.type_parameter_bounds,
+                        target_arguments,
+                        declaration.type_annotation.span,
+                    )
             implementation_key = (trait_name, concrete_type)
             if implementation_key in self._trait_implementations:
                 self._error(
@@ -969,11 +984,37 @@ class GenericSpecializer:
                     span=expr.span,
                 )
             if isinstance(receiver, VariableExpression) and receiver.name in self._generic_enums:
-                self._error(
+                template = self._generic_enums[receiver.name]
+                variant = next((item for item in template.variants if item.name == expr.name), None)
+                if variant is None:
+                    self._error(
+                        expr.span,
+                        f"Enum '{receiver.name}' has no variant '{expr.name}'.",
+                    )
+                    return expr
+                concrete = self._infer_generic_type_arguments(
+                    template.name,
+                    template.type_parameters,
+                    template.type_parameter_bounds,
+                    tuple(item.name for item in variant.payload_types),
+                    arguments,
+                    env,
+                    (),
                     expr.span,
-                    f"Generic enum variant '{receiver.name}.{expr.name}' requires explicit type arguments, e.g. {receiver.name}<int>.{expr.name}.",
                 )
-                return expr
+                if concrete is None:
+                    return expr
+                generated = self._instantiate_generic_nominal(receiver.name, concrete, expr.span)
+                if generated is None:
+                    return expr
+                return EnumConstructorExpression(
+                    enum_name=generated,
+                    enum_token=replace(receiver.token, lexeme=generated),
+                    variant_name=expr.name,
+                    variant_token=expr.name_token,
+                    arguments=arguments,
+                    span=expr.span,
+                )
 
             receiver_type = self._infer_expression_type(receiver, env)
             if receiver_type is None:

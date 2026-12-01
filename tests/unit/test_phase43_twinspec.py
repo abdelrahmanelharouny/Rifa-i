@@ -184,7 +184,7 @@ alphabet = 'ab"\\\\'
     cases = generate_inputs(suite.properties[0], seed=7)
     assert len(cases) == 25
     expression = render_expression(suite.properties[0], {"text": 'a"b\\c'})
-    assert expression == 'identity("a\\\\"b\\\\\\\\c") == "a\\\\"b\\\\\\\\c"'
+    assert expression == r'identity("a\"b\\c") == "a\"b\\c"'
 
 
 def test_cli_parser_exposes_twinspec_options() -> None:

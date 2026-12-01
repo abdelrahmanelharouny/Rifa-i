@@ -115,4 +115,14 @@ Phase 32 adds coverage for:
 
 ## Validation
 
-Automated CI validation is recorded here after the Phase 32 pull request completes. The phase is not considered delivered until Linux, Windows, native compilation, bytecode compatibility, and the post-merge main-branch workflow have been checked.
+Pull request [#33](https://github.com/abdelrahmanelharouny/Rifa-i/pull/33) CI passed on commit `b63d43e35582d548e0c25f50184a2c3f3f553110`.
+
+- Linux, Python 3.11: **514 passed** in 14.17 seconds.
+- Windows native runtime and Win32 file-capability suite: **29 passed** in 17.86 seconds.
+- Native C11 closure parity: all four parameterized cases passed in the Linux suite, including nested closures, shared array captures, and separate generic specializations.
+- Phase 32 CLI smoke: passed; output was `42`, `10`, `42`, and inspection reported bytecode format v8.
+- The complete workflow's developer-tooling, package/workspace build, debugger, optimizer, historical phase examples, native runtime, and benchmark smoke steps passed.
+
+Workflow run: [46664746913](https://github.com/abdelrahmanelharouny/Rifa-i/actions/runs/46664746913).
+
+Post-merge main-branch CI is the final release gate and is recorded after the merge.

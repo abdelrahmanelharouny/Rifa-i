@@ -556,7 +556,7 @@ def _run_profile_command(
         sys.stdout.write(rendered)
     else:
         try:
-        output_path.write_text(rendered, encoding="utf-8", newline="\n")
+            output_path.write_text(rendered, encoding="utf-8", newline="\n")
         except OSError as exc:
             print(f"[io] Could not write {output_path}: {exc}", file=sys.stderr)
             return 1

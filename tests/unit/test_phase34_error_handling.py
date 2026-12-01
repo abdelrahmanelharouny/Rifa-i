@@ -6,7 +6,9 @@ from pathlib import Path
 
 import pytest
 
-from rifai import Compiler, NativeCompiler, VirtualMachine
+from rifai import Compiler, Lexer, NativeCompiler, Parser, VirtualMachine
+from rifai.formatter import format_source
+from rifai.frontend import TryExpression
 
 
 SOURCE = """
@@ -46,6 +48,37 @@ def _compile(source: str, *, optimize: bool = False):
     assert result.is_success, result.diagnostics
     assert result.module is not None and result.ir_module is not None
     return result
+
+
+def test_question_mark_lexes_parses_and_is_exposed_in_the_ast():
+    source = """
+import "@std/result";
+fn convert(value: Result<int, string>) -> Result<string, string> {
+    let count: int = value?;
+    return Result<string, string>.Ok(to_string(count));
+}
+"""
+    lexical = Lexer(source).scan_tokens()
+    assert not lexical.has_errors, lexical.diagnostics
+    assert any(item.token_type.name == "QUESTION" and item.lexeme == "?" for item in lexical.tokens)
+    parsed = Parser(lexical.tokens).parse()
+    assert not parsed.has_errors, parsed.diagnostics
+    function = next(item for item in parsed.program.declarations if getattr(item, "name", None) == "convert")
+    declaration = function.body.statements[0]
+    assert isinstance(declaration.initializer, TryExpression)
+
+
+def test_question_mark_formatter_is_stable_and_does_not_insert_whitespace():
+    source = """
+import "@std/result";
+fn convert(value: Result<int, string>) -> Result<string, string> {
+let count:int=value?;
+return Result<string,string>.Ok(to_string(count));
+}
+"""
+    formatted = format_source(source)
+    assert "value?" in formatted
+    assert format_source(formatted) == formatted
 
 
 def test_question_mark_propagates_err_across_different_result_success_types():

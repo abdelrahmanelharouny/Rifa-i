@@ -655,7 +655,7 @@ def serve(input_stream: BinaryIO | None = None, output_stream: BinaryIO | None =
             break
         try:
             message = json.loads(body.decode("utf-8"))
-        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        except (UnicodeDecodeError, json.JSONDecodeError, RecursionError) as exc:
             write_message(target, {"jsonrpc": "2.0", "id": None,
                                    "error": {"code": -32700, "message": f"Parse error: {exc}"}})
             continue

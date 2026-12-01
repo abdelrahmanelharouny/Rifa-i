@@ -8,14 +8,34 @@ import os
 from pathlib import Path, PurePosixPath
 import re
 import threading
+import tempfile
 from typing import Any, Protocol
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote, unquote, urlsplit
-from urllib.request import Request, urlopen
+from urllib.request import Request, urlopen, HTTPRedirectHandler, build_opener
 
 MAX_BODY = 64 * 1024 * 1024
 _PACKAGE = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*\Z")
 _VERSION = re.compile(r"(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?\Z")
+
+from rifai.package_manager import (
+    PackageError,
+    _extract_archive,
+    _manifest_dependencies,
+    _validate_registry_catalog,
+    _validate_registry_index,
+    load_manifest,
+)
+
+class _NoRedirect(HTTPRedirectHandler):
+    """Reject redirects so upstream storage tokens stay on the configured origin."""
+    def redirect_request(self, request: Request, fp: Any, code: int, message: str, headers: Any, new_url: str):
+        return None
+
+
+def _open_storage_request(request: Request, *, timeout: float):
+    return build_opener(_NoRedirect()).open(request, timeout=timeout)
+
 
 class RegistryServerError(ValueError):
     """Invalid registry request or on-disk registry state."""
@@ -119,7 +139,10 @@ class HttpObjectStorageAdapter:
     def read(self, resource: str) -> bytes:
         request = Request(self._url(resource), headers=self._headers(), method="GET")
         try:
-            with urlopen(request, timeout=self.timeout) as response:
+            with _open_storage_request(request, timeout=self.timeout) as response:
+                declared = response.headers.get("Content-Length")
+                if declared and declared.isdigit() and int(declared) > MAX_BODY:
+                    raise RegistryServerError("Upstream object exceeds the maximum size.")
                 data = response.read(MAX_BODY + 1)
         except HTTPError as exc:
             if exc.code == 404:
@@ -166,7 +189,7 @@ class HttpObjectStorageAdapter:
         headers["Content-Type"] = "application/octet-stream"
         request = Request(url, data=data, headers=headers, method="PUT")
         try:
-            with urlopen(request, timeout=self.timeout) as response:
+            with _open_storage_request(request, timeout=self.timeout) as response:
                 if response.status < 200 or response.status >= 300:
                     raise RegistryServerError(f"Upstream object write failed with HTTP {response.status}.")
                 if response.read(4096):
@@ -248,23 +271,35 @@ class RegistryRequestHandler(BaseHTTPRequestHandler):
                 return
             resource, representation = resolved
             data = self.adapter.read(resource)
+            value: dict[str, Any] | None = None
+            if representation in {"json", "version"}:
+                value = json.loads(data.decode("utf-8"))
+                if resource == "catalog.json":
+                    _validate_registry_catalog(value)
+                elif resource.startswith("index/"):
+                    _validate_registry_index(Path(resource).stem, value)
             if representation == "version":
-                index = json.loads(data.decode("utf-8"))
+                assert value is not None
                 version = urlsplit(self.path).path.strip("/").split("/")[-1]
-                metadata = index.get("versions", {}).get(version)
+                metadata = value.get("versions", {}).get(version)
                 if metadata is None:
                     self._json(404, {"error": "Package version not found."})
                     return
-                self._json(200, {"name": index.get("name"), "version": version, **metadata})
+                result = dict(metadata)
+                result["name"] = value["name"]
+                result["version"] = version
+                self._json(200, result)
             else:
-                self._send(200, data, "application/json" if representation == "json" else "application/gzip")
+                content_type = "application/json" if representation == "json" else "application/gzip"
+                self._send(200, data, content_type)
         except FileNotFoundError:
             if urlsplit(self.path).path in {"/catalog.json", "/v1/catalog", "/v1/catalog.json"}:
                 self._json(200, {"schema": 1, "packages": []})
             else:
                 self._json(404, {"error": "Registry resource not found."})
-        except (RegistryServerError, UnicodeDecodeError, json.JSONDecodeError, OSError) as exc:
+        except (RegistryServerError, PackageError, UnicodeDecodeError, json.JSONDecodeError, OSError) as exc:
             self._json(400, {"error": str(exc)})
+
     def do_PUT(self) -> None:
         if not self._authorized(write=True):
             self._json(403, {"error": "A publish bearer token is required."})
@@ -279,51 +314,93 @@ class RegistryRequestHandler(BaseHTTPRequestHandler):
             if length is None or not length.isdigit():
                 self._json(411, {"error": "Content-Length is required."})
                 return
-            size = int(length)
-            if size > MAX_BODY:
+            try:
+                size = int(length)
+            except ValueError:
+                self._json(413, {"error": "Registry object length is invalid or too large."})
+                return
+            if size < 0 or size > MAX_BODY:
                 self._json(413, {"error": "Registry object exceeds the upload limit."})
                 return
             data = self.rfile.read(size)
             if len(data) != size:
                 self._json(400, {"error": "Incomplete request body."})
                 return
+
             if representation in {"json", "version"}:
                 value = json.loads(data.decode("utf-8"))
                 if not isinstance(value, dict):
                     raise RegistryServerError("Registry JSON must contain an object.")
                 if resource.startswith("index/"):
                     name = Path(resource).stem
-                    versions = value.get("versions")
-                    if value.get("schema") != 1 or value.get("name") != name or not isinstance(versions, dict):
-                        raise RegistryServerError("Package index has an invalid schema.")
+                    _validate_registry_index(name, value)
+                    versions = value["versions"]
+                    try:
+                        old_value = json.loads(self.adapter.read(resource).decode("utf-8"))
+                        old_versions = old_value.get("versions", {}) if isinstance(old_value, dict) else {}
+                    except FileNotFoundError:
+                        old_versions = {}
                     for version, metadata in versions.items():
-                        if not _VERSION.fullmatch(version) or not isinstance(metadata, dict):
-                            raise RegistryServerError("Package index contains invalid version metadata.")
                         archive_path = f"packages/{name}/{version}.tar.gz"
-                        if metadata.get("archive") != archive_path or not re.fullmatch(r"[0-9a-f]{64}", str(metadata.get("sha256", ""))):
-                            raise RegistryServerError(f"Invalid archive metadata for {name}@{version}.")
-                        if not isinstance(metadata.get("dependencies", {}), dict):
-                            raise RegistryServerError(f"Invalid dependencies for {name}@{version}.")
                         archive = self.adapter.read(archive_path)
                         if hashlib.sha256(archive).hexdigest() != metadata["sha256"]:
                             raise RegistryServerError(f"Archive checksum mismatch for {name}@{version}.")
+                        if version not in old_versions:
+                            with tempfile.TemporaryDirectory(prefix="rifai-registry-check-") as temporary:
+                                destination = Path(temporary) / "package"
+                                try:
+                                    _extract_archive(archive, destination)
+                                    package_manifest = load_manifest(destination)
+                                    actual_dependencies = _manifest_dependencies(destination)
+                                except PackageError as exc:
+                                    raise RegistryServerError(
+                                        f"Package archive {name}@{version} is invalid: {exc}"
+                                    ) from exc
+                                if package_manifest.name != name or package_manifest.version != version:
+                                    raise RegistryServerError(
+                                        f"Archive identity mismatch for {name}@{version}: "
+                                        f"found {package_manifest.name}@{package_manifest.version}."
+                                    )
+                                if actual_dependencies != metadata.get("dependencies", {}):
+                                    raise RegistryServerError(
+                                        f"Archive dependency metadata mismatch for {name}@{version}."
+                                    )
+                                if package_manifest.description != metadata.get("description", ""):
+                                    raise RegistryServerError(
+                                        f"Archive description metadata mismatch for {name}@{version}."
+                                    )
                 elif resource == "catalog.json":
-                    packages = value.get("packages")
-                    if value.get("schema") != 1 or not isinstance(packages, list):
-                        raise RegistryServerError("Registry catalog has an invalid schema.")
-                    if any(not isinstance(item, dict) or not _PACKAGE.fullmatch(str(item.get("name", ""))) for item in packages):
-                        raise RegistryServerError("Registry catalog contains an invalid package entry.")
+                    _validate_registry_catalog(value)
+                    seen: set[str] = set()
+                    for item in value["packages"]:
+                        name = item["name"]
+                        if name in seen:
+                            raise RegistryServerError(f"Registry catalog contains duplicate package {name!r}.")
+                        seen.add(name)
+                        try:
+                            index = json.loads(self.adapter.read(f"index/{name}.json").decode("utf-8"))
+                            _validate_registry_index(name, index)
+                        except FileNotFoundError as exc:
+                            raise RegistryServerError(
+                                f"Catalog package {name!r} has no published index."
+                            ) from exc
+                        if item.get("latest") != index.get("latest"):
+                            raise RegistryServerError(
+                                f"Catalog latest version for {name!r} does not match its package index."
+                            )
                 else:
                     raise RegistryServerError("Unsupported JSON resource.")
                 data = (json.dumps(value, ensure_ascii=False, indent=2, sort_keys=True) + "\n").encode("utf-8")
+
             self.adapter.write(resource, data)
             self._json(201, {"stored": resource})
         except FileExistsError as exc:
             self._json(409, {"error": str(exc)})
         except FileNotFoundError as exc:
             self._json(409, {"error": f"Required package archive is missing: {exc}"})
-        except (RegistryServerError, UnicodeDecodeError, json.JSONDecodeError, OSError) as exc:
+        except (RegistryServerError, PackageError, UnicodeDecodeError, json.JSONDecodeError, OSError, ValueError) as exc:
             self._json(400, {"error": str(exc)})
+
 
 class RegistryHTTPServer(ThreadingHTTPServer):
     daemon_threads = True

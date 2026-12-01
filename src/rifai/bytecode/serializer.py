@@ -212,17 +212,21 @@ def _valid_debug_type_name(
     *,
     allow_nominal: bool,
     allow_generic_types: bool = False,
+    allow_function_types: bool = False,
 ) -> bool:
     if value.endswith("[]"):
         element = value[:-2]
         if allow_generic_types:
             return _valid_debug_type_name(
-                element, allow_nominal=allow_nominal, allow_generic_types=True
+                element,
+                allow_nominal=allow_nominal,
+                allow_generic_types=True,
+                allow_function_types=allow_function_types,
             )
         return value in {"int[]", "float[]", "bool[]", "string[]"}
     if value in {"int", "float", "bool", "string"}:
         return True
-    if value.startswith("fn(") and allow_generic_types:
+    if value.startswith("fn(") and allow_function_types:
         depth = 0
         close = -1
         for index, character in enumerate(value[2:], start=2):
@@ -256,14 +260,16 @@ def _valid_debug_type_name(
             item != "void" and _valid_debug_type_name(
                 item,
                 allow_nominal=allow_nominal,
-                allow_generic_types=True,
+                allow_generic_types=allow_generic_types,
+                allow_function_types=True,
             )
             for item in params
         )
         valid_result = result_type == "void" or _valid_debug_type_name(
             result_type,
             allow_nominal=allow_nominal,
-            allow_generic_types=True,
+            allow_generic_types=allow_generic_types,
+            allow_function_types=True,
         )
         return valid_parameters and valid_result
     return (
@@ -279,6 +285,7 @@ def _debug_info_to_json(
     *,
     allow_nominal: bool = False,
     allow_generic_types: bool = False,
+    allow_function_types: bool = False,
 ) -> dict[str, object] | None:
     if info is None:
         return None
@@ -314,6 +321,7 @@ def _debug_info_to_json(
                     symbol.type_name,
                     allow_nominal=allow_nominal,
                     allow_generic_types=allow_generic_types,
+                    allow_function_types=allow_function_types,
                 )
             ):
                 raise BytecodeFormatError("Invalid or duplicate debug local-symbol entry.")
@@ -434,7 +442,8 @@ class BytecodeSerializer:
                 payload["debug_info"] = _debug_info_to_json(
                     module.debug_info,
                     allow_nominal=module.format_version >= NOMINAL_TYPES_FORMAT_VERSION,
-                    allow_generic_types=module.format_version >= CLOSURES_FORMAT_VERSION,
+                    allow_generic_types=module.format_version >= GENERIC_TYPES_FORMAT_VERSION,
+                    allow_function_types=module.format_version >= CLOSURES_FORMAT_VERSION,
                 )
             encoded = json.dumps(
                 payload,
@@ -516,7 +525,8 @@ class BytecodeSerializer:
         debug_info = _debug_info_from_json(
                 payload.get("debug_info"),
                 allow_nominal=version >= NOMINAL_TYPES_FORMAT_VERSION,
-                allow_generic_types=version >= CLOSURES_FORMAT_VERSION,
+                allow_generic_types=version >= GENERIC_TYPES_FORMAT_VERSION,
+            allow_function_types=version >= CLOSURES_FORMAT_VERSION,
             )
         return BytecodeModule(
             constants=constants,

@@ -20,6 +20,7 @@ from rifai.frontend.parser import Parser, ParseResult
 from rifai.frontend.semantic import SemanticAnalyzer
 from rifai.frontend.tokens import Token
 from rifai.vm.machine import VirtualMachine
+from rifai.vm.observability import RuntimeProfiler
 from rifai.vm.runtime import BytecodeValidationError, VMRuntimeError
 from rifai.native import NativeBackendError, NativeCompiler
 
@@ -272,6 +273,13 @@ def _load_bytecode(file_path: Path):
     return module
 
 
+def _print_runtime_error(exc: VMRuntimeError, source_name: str) -> None:
+    print(exc.diagnostic.format(source_name), file=sys.stderr)
+    stack_trace = exc.format_stack_trace()
+    if stack_trace:
+        print(stack_trace, file=sys.stderr)
+
+
 def _execute_module(module, source_path: Path) -> int:
     try:
         result = VirtualMachine(allow_file_io=True, file_root=source_path.resolve().parent).execute(module)
@@ -279,7 +287,7 @@ def _execute_module(module, source_path: Path) -> int:
         _print_diagnostics(exc.diagnostics, source_path)
         return 1
     except VMRuntimeError as exc:
-        print(exc.diagnostic.format(str(source_path)), file=sys.stderr)
+        _print_runtime_error(exc, str(source_path))
         return 1
     for line in result.output:
         print(line)
@@ -413,7 +421,7 @@ def _run_debug_command(
     try:
         outcome = debugger.run()
     except VMRuntimeError as exc:
-        print(exc.diagnostic.format(debug_source_name), file=sys.stderr)
+        _print_runtime_error(exc, debug_source_name)
         return 1
     if outcome.aborted:
         print("Debugging aborted.", file=sys.stderr)
@@ -444,6 +452,104 @@ def _run_inspect_command(file_path: Path, output_path: Path | None, *, optimize:
             return 1
     return 0 if snapshot["success"] else 1
 
+
+
+def _run_profile_command(
+    file_path: Path,
+    output_path: Path | None,
+    *,
+    output_format: str,
+    max_trace_events: int,
+    optimize: bool,
+) -> int:
+    """Execute one program and export a bounded aggregate profile/timeline."""
+    if file_path.suffix.lower() == ".rif":
+        module, _, _ = _compile_source_file(file_path, optimize=optimize)
+        if module is None:
+            return 1
+    elif file_path.suffix.lower() == ".rbc":
+        module = _load_bytecode(file_path)
+        if module is None:
+            return 1
+    else:
+        print(
+            f"[io] Expected a .rif source or .rbc bytecode file, got: {file_path}",
+            file=sys.stderr,
+        )
+        return 2
+
+    profiler = RuntimeProfiler(max_trace_events=max_trace_events)
+    execution = None
+    failure: dict[str, object] | None = None
+    status = "success"
+    try:
+        execution = VirtualMachine(
+            allow_file_io=True,
+            file_root=file_path.resolve().parent,
+        ).execute(module, profiler=profiler)
+    except VMRuntimeError as exc:
+        status = "error"
+        _print_runtime_error(exc, str(file_path))
+        diagnostic = exc.diagnostic
+        failure = {
+            "phase": diagnostic.phase.value,
+            "message": diagnostic.message,
+            "line": diagnostic.line,
+            "column": diagnostic.column,
+            "stack_trace": exc.format_stack_trace(),
+        }
+    except BytecodeValidationError as exc:
+        status = "error"
+        _print_diagnostics(exc.diagnostics, file_path)
+        failure = {
+            "phase": "bytecode",
+            "diagnostics": [
+                {
+                    "phase": item.phase.value,
+                    "message": item.message,
+                    "line": item.line,
+                    "column": item.column,
+                }
+                for item in exc.diagnostics
+            ],
+        }
+
+    profile = (
+        execution.runtime_profile if execution is not None
+        else profiler.profile
+    )
+    if profile is None:
+        print("[vm] Profiling did not produce a runtime snapshot.", file=sys.stderr)
+        return 1
+
+    if output_format == "chrome-trace":
+        document = profile.to_chrome_trace_dict()
+        document["metadata"]["status"] = status
+        document["metadata"]["program_output"] = (
+            list(execution.output) if execution is not None else []
+        )
+        if failure is not None:
+            document["metadata"]["diagnostic"] = failure
+    else:
+        document = {
+            "schema_version": 1,
+            "status": status,
+            "program_output": list(execution.output) if execution is not None else [],
+            "profile": profile.to_dict(),
+        }
+        if failure is not None:
+            document["diagnostic"] = failure
+
+    rendered = json.dumps(document, ensure_ascii=False, indent=2) + "\\n"
+    if output_path is None:
+        sys.stdout.write(rendered)
+    else:
+        try:
+            output_path.write_text(rendered, encoding="utf-8", newline="\\n")
+        except OSError as exc:
+            print(f"[io] Could not write {output_path}: {exc}", file=sys.stderr)
+            return 1
+    return 0 if status == "success" else 1
 
 
 def _run_format_command(file_path: Path, *, check: bool = False, write: bool = False, output_path: Path | None = None) -> int:
@@ -580,6 +686,25 @@ def build_parser() -> argparse.ArgumentParser:
         "--no-optimize",
         action="store_true",
         help="Disable bytecode and IR optimization for .rif source files.",
+    )
+
+    profile_parser = subparsers.add_parser(
+        "profile",
+        help="Profile VM execution and export a bounded instruction trace.",
+    )
+    profile_parser.add_argument("file", type=Path, help="Path to a .rif source or .rbc bytecode file.")
+    profile_parser.add_argument("-o", "--output", type=Path, help="Write the profile document to this path.")
+    profile_parser.add_argument(
+        "--format", choices=("json", "chrome-trace"), default="json",
+        help="Output format: versioned JSON or Chrome Trace Event JSON (default: json).",
+    )
+    profile_parser.add_argument(
+        "--max-trace-events", type=int, default=10_000,
+        help="Maximum instruction events retained in the trace (0 disables trace events; default: 10000).",
+    )
+    profile_parser.add_argument(
+        "--no-optimize", action="store_true",
+        help="Disable compiler optimizations before profiling source files.",
     )
 
     disasm_parser = subparsers.add_parser(
@@ -762,6 +887,14 @@ def main(argv: Sequence[str] | None = None) -> int:
             max_alloc_bytes=args.max_alloc_bytes,
             gc_threshold=args.gc_threshold,
             gc_enabled=not args.no_gc,
+        )
+    if args.command == "profile":
+        return _run_profile_command(
+            args.file,
+            args.output,
+            output_format=args.format,
+            max_trace_events=args.max_trace_events,
+            optimize=not args.no_optimize,
         )
     if args.command == "run":
         return _run_command(args.file, optimize=not args.no_optimize)

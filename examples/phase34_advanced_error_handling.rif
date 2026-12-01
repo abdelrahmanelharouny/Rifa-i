@@ -1,0 +1,25 @@
+// Phase 34 — Advanced Typed Error Handling
+
+import "@std/result";
+
+fn read_count(value: int, available: bool) -> Result<int, string> {
+    if (available) {
+        return Result<int, string>.Ok(value);
+    }
+    return Result<int, string>.Err("offline");
+}
+
+fn render_count(result: Result<int, string>) -> Result<string, string> {
+    let count: int = result?;
+    return Result<string, string>.Ok("count=" + to_string(count));
+}
+
+fn describe(result: Result<string, string>) -> string {
+    return match (result) {
+        Result.Ok(value) => value,
+        Result.Err(error) => "error: " + error,
+    };
+}
+
+print(describe(render_count(read_count(42, true))));
+print(describe(render_count(read_count(42, false))));

@@ -232,6 +232,14 @@ jobs:
           python -c "from pathlib import Path; actual=Path('/tmp/rifai-phase34.txt').read_text(encoding='utf-8').strip().splitlines(); expected=['count=42', 'error: offline']; print('Phase 34 output:', actual); assert actual == expected"
           rifai inspect examples/phase34_advanced_error_handling.rif --output /tmp/rifai-phase34.json
           python -c "import json; p=json.load(open('/tmp/rifai-phase34.json', encoding='utf-8')); assert p['success'] and p['stages']['bytecode']['format_version'] == 8"
+      - name: Verify Phase 35 generalized iterators
+        run: |
+          rifai check examples/phase35_iterators.rif
+          rifai run examples/phase35_iterators.rif > /tmp/rifai-phase35.txt
+          python -c "from pathlib import Path; actual=Path('/tmp/rifai-phase35.txt').read_text(encoding='utf-8').strip().splitlines(); expected=['10', 'A', 'é', '🙂', '2', '4', '7', '8', '9']; print('Phase 35 output:', actual); assert actual == expected"
+          rifai inspect examples/phase35_iterators.rif --output /tmp/rifai-phase35.json
+          python -c "import json; p=json.load(open('/tmp/rifai-phase35.json', encoding='utf-8')); assert p['success'] and p['stages']['bytecode']['format_version'] == 8"
+
 
       - name: Verify Phase 26 native memory and runtime limits
         run: |

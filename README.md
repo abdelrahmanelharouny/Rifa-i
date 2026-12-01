@@ -39,6 +39,7 @@ Rifa'i (.rif) is a custom statically typed programming language with a Python-ho
 - **Phase 32 — First-Class Functions & Lexical Closures (Complete):** Adds structural `fn(...) -> ...` types, named function values, typed lambda expressions, by-value lexical captures, nested-capture forwarding, indirect calls, bytecode v8, VM/GC support, and typed C11 native closure adapters. See [the Phase 32 report](docs/phase32-report.md).
 - **Phase 33 — Advanced Traits & Method Dispatch (Complete):** Adds required/default trait methods, checked impl blocks, Self substitution, receiver method syntax, concrete and generic static dispatch, qualified imported trait bounds, and VM/native parity without changing bytecode v8. See [the Phase 33 report](docs/phase33-report.md).
 - **Phase 34 — Advanced Error Handling (Complete):** Adds typed postfix `?` propagation for `Result<T, E>`, error-type compatibility checks, and `map`, `map_err`, `and_then`, `or_else`, and `unwrap_or_else` combinators with VM/native parity. See [the Phase 34 report](docs/phase34-report.md).
+- **Phase 35 — Generalized Iterator Protocol (Complete):** Adds trait-based `for-in` iteration for user-defined values with associated `Item` types, compile-time method dispatch, plus `@std/iter` range and Unicode string iterators. Arrays remain source-compatible. See [the Phase 35 report](docs/phase35-report.md).
 
 ## Quick Start
 
@@ -161,7 +162,7 @@ Phase 31 adds `rifai pkg build` to compile a package's manifest entry into `buil
 
 Packages are immutable SemVer releases in a local or HTTPS registry. The package manager verifies archive SHA-256 before extraction and records a tree digest in the lockfile. Package code is imported using `import "@package-name" as alias;`; source modules may also import a package submodule or a standard-library module under `@std`.
 
-The standard library is organized as Rifa'i source: `@std/core`, `@std/math`, `@std/strings`, `@std/collections`, `@std/convert`, and `@std/io`. These modules pass through the ordinary parser, type checker, compiler, and runtime. See [docs/package-manager.md](docs/package-manager.md) for manifest and lockfile formats, CLI examples, registry protocol, security boundaries, and the Python API.
+The standard library is organized as Rifa'i source: `@std/core`, `@std/math`, `@std/strings`, `@std/collections`, `@std/convert`, `@std/io`, and `@std/iter`. These modules pass through the ordinary parser, type checker, compiler, and runtime. See [docs/package-manager.md](docs/package-manager.md) for manifest and lockfile formats, CLI examples, registry protocol, security boundaries, and the Python API.
 
 ## Phase 5: Optimization
 

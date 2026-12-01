@@ -217,6 +217,14 @@ jobs:
           rifai inspect examples/phase32_closures.rif --output /tmp/rifai-phase32.json
           python -c "import json; p=json.load(open('/tmp/rifai-phase32.json', encoding='utf-8')); assert p['success'] and p['stages']['bytecode']['format_version'] == 8"
 
+      - name: Verify Phase 33 advanced traits and static method dispatch
+        run: |
+          rifai check examples/phase33_advanced_traits.rif
+          rifai run examples/phase33_advanced_traits.rif > /tmp/rifai-phase33.txt
+          python -c "from pathlib import Path; actual=Path('/tmp/rifai-phase33.txt').read_text(encoding='utf-8').strip().splitlines(); expected=['42', 'Rendered: 42']; print('Phase 33 output:', actual); assert actual == expected"
+          rifai inspect examples/phase33_advanced_traits.rif --output /tmp/rifai-phase33.json
+          python -c "import json; p=json.load(open('/tmp/rifai-phase33.json', encoding='utf-8')); assert p['success'] and p['stages']['bytecode']['format_version'] == 8"
+
       - name: Verify Phase 26 native memory and runtime limits
         run: |
           rifai --version

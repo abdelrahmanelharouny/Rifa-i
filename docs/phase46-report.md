@@ -40,7 +40,22 @@ language contract or making machine-dependent speed claims.
 
 ## Validation
 
-Final CI results will be recorded here after the updated workflow passes.
+All implementation and packaging jobs passed in
+[GitHub Actions run 640](https://github.com/abdelrahmanelharouny/Rifa-i/actions/runs/46763431566),
+on implementation commit `a6fca848c983ee8a1217d88238c8e16960d3b60e`:
+
+- **CPython 3.11:** 651 tests passed.
+- **CPython 3.12:** 651 tests passed.
+- **CPython 3.13:** 651 tests passed.
+- **CPython 3.14:** 651 tests passed.
+- **Windows native runtime:** 108 tests passed.
+- **VS Code extension:** VSIX packaging completed successfully.
+- **Python distributions:** built `rifai-0.47.0` wheel and source distribution; both passed Twine checks.
+- **Isolated wheel smoke:** installed `rifai-0.47.0` outside the source tree; the `rifai analyze-profile --help` and `rifai compare-benchmarks --help` entrypoints succeeded. The installed wheel generated a profile from a sample program and then successfully analyzed that profile into JSON. The original sample program printed `42`.
+- **Performance intelligence smoke:** the CI run executed profile → analyze-profile, generated a pipeline benchmark baseline, generated a candidate benchmark using that baseline, and validated environment compatibility, comparison metrics, and MAD fields.
+
+These results are from GitHub Actions. They are informational correctness and
+packaging checks; no machine-dependent timing threshold is enforced.
 
 ## Completion criteria
 
@@ -51,4 +66,4 @@ Final CI results will be recorded here after the updated workflow passes.
 - [x] CLI commands support text and machine-readable JSON output.
 - [x] CI covers analysis, comparison, and built-wheel CLI entrypoints.
 - [x] Feature freeze and bytecode v8 are preserved.
-- [ ] Final required CI jobs pass and are recorded.
+- [x] Final required CI jobs pass and are recorded.

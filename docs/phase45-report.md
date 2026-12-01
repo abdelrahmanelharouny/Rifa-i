@@ -42,8 +42,21 @@ source-aware call stacks when runtime instructions fail.
 
 ## Validation
 
-Final CI results and merge commit are recorded here after all supported
-platform jobs complete.
+All required jobs passed on the final implementation in
+[GitHub Actions run 623](https://github.com/abdelrahmanelharouny/Rifa-i/actions/runs/46757992519),
+head commit `b84657b0f74329ce34bc94a4f82c681aae9d6157`:
+
+- **CPython 3.11:** 634 tests passed.
+- **CPython 3.12:** 634 tests passed.
+- **CPython 3.13:** 634 tests passed.
+- **CPython 3.14:** 634 tests passed.
+- **Windows native runtime:** 91 tests passed.
+- **VS Code extension:** VSIX packaging completed successfully.
+- **Python distributions:** built `rifai-0.46.0` wheel and source distribution; both passed Twine distribution checks.
+- **Isolated wheel smoke test:** installed `rifai-0.46.0` outside the source tree; `rifai --version`, `rifai-twinspec --help`, and `rifai profile --help` succeeded. The installed `rifai profile` command generated a JSON report from a sample program, and the smoke test validated its successful status and non-zero instruction count. The same sample program printed `42`.
+
+These results are from GitHub Actions. No claim is made that tests were
+executed on the developer's local machine.
 
 ## Completion criteria
 
@@ -55,4 +68,4 @@ platform jobs complete.
 - [x] Partial profiles preserved for instruction-level runtime failures.
 - [x] CLI profiling for source and bytecode programs.
 - [x] Feature freeze, bytecode v8, and native ABI preserved.
-- [ ] Final required CI jobs pass and are recorded.
+- [x] Final required CI jobs pass and are recorded.

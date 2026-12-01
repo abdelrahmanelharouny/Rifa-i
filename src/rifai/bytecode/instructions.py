@@ -7,7 +7,7 @@ from enum import Enum
 
 
 class Opcode(str, Enum):
-    """Version 7 bytecode instructions supported by the Rifa'i VM."""
+    """Version 8 bytecode instructions supported by the Rifa'i VM."""
 
     CONSTANT = "CONSTANT"
     POP = "POP"
@@ -122,7 +122,7 @@ def stack_requirement(opcode: Opcode) -> int:
     if opcode in {
         Opcode.POP, Opcode.STORE_LOCAL, Opcode.STORE_GLOBAL, Opcode.PRINT,
         Opcode.JUMP_IF_FALSE, Opcode.NEGATE, Opcode.NOT, Opcode.FIELD_GET,
-        Opcode.ENUM_IS, Opcode.ENUM_GET, Opcode.MAKE_CLOSURE,
+        Opcode.ENUM_IS, Opcode.ENUM_GET,
     }:
         return 1
     if opcode in {

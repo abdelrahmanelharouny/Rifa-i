@@ -409,10 +409,30 @@ def compare_benchmark_documents(
         key for key in base_env
         if base_env[key] != candidate_env[key]
     ]
-    base_metrics = _find_timing_metrics(baseline.get("workloads", {}), "workloads")
-    candidate_metrics = _find_timing_metrics(candidate.get("workloads", {}), "workloads")
-    base_metrics.update(_find_timing_metrics(baseline.get("scalar_push_hot_path", {}), "scalar_push_hot_path"))
-    candidate_metrics.update(_find_timing_metrics(candidate.get("scalar_push_hot_path", {}), "scalar_push_hot_path"))
+    base_suite = baseline.get(
+        "benchmark_suite",
+        "pipeline" if isinstance(baseline.get("workloads"), Mapping) else
+        "native-vm" if "reference_vm" in baseline else "unknown",
+    )
+    candidate_suite = candidate.get(
+        "benchmark_suite",
+        "pipeline" if isinstance(candidate.get("workloads"), Mapping) else
+        "native-vm" if "reference_vm" in candidate else "unknown",
+    )
+    if base_suite != candidate_suite or base_suite not in ("pipeline", "native-vm"):
+        raise PerformanceDataError(
+            "Baseline and candidate must use the same supported benchmark suite."
+        )
+    if base_suite == "pipeline":
+        base_metrics = _find_timing_metrics(baseline.get("workloads", {}), "workloads")
+        candidate_metrics = _find_timing_metrics(candidate.get("workloads", {}), "workloads")
+        base_metrics.update(_find_timing_metrics(baseline.get("scalar_push_hot_path", {}), "scalar_push_hot_path"))
+        candidate_metrics.update(_find_timing_metrics(candidate.get("scalar_push_hot_path", {}), "scalar_push_hot_path"))
+    else:
+        base_metrics = _find_timing_metrics(baseline.get("reference_vm", {}), "reference_vm")
+        candidate_metrics = _find_timing_metrics(candidate.get("reference_vm", {}), "reference_vm")
+        base_metrics.update(_find_timing_metrics(baseline.get("native_process", {}), "native_process"))
+        candidate_metrics.update(_find_timing_metrics(candidate.get("native_process", {}), "native_process"))
 
     comparisons: list[dict[str, Any]] = []
     for path in sorted(set(base_metrics) & set(candidate_metrics)):

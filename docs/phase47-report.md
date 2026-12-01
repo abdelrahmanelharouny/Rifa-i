@@ -40,6 +40,26 @@ and explicit evidence. The release workflow now refuses to build public
 release artifacts until these gates are attested and the package license is
 present.
 
+## Licensing follow-up — 2026-12-02
+
+The release-blocking Python package license decision was completed after
+Phase 47. The maintainer selected the MIT License and the repository now:
+
+- Includes the complete root-level `LICENSE` text with the maintainer's
+  copyright notice.
+- Declares `license = "MIT"` and `license-files = ["LICENSE"]` using PEP 639.
+- Requires setuptools 77.0.3 or newer, which supports the PEP 639 metadata
+  used by this project.
+- Verifies in CI that the built wheel and source distribution both contain
+  `License-Expression: MIT` and the full MIT license text.
+- Uses the production-acceptance audit to require both an SPDX declaration
+  and a matching root-level license file.
+
+This resolves the Python package license gate. It does not independently
+establish that every contribution or third-party asset is owned by the
+maintainer or compatible with MIT; those rights and notice checks remain part
+of the maintainer's pre-publication review.
+
 ## Validation evidence
 
 The final implementation validation passed in
@@ -56,11 +76,12 @@ on commit `d2af482c80cbe54dd0270af7af9bd6326b59842e`:
 - **Isolated wheel smoke:** the built wheel installed outside the source checkout and its CLI/resources smoke checks passed.
 - **Production acceptance audit:** the non-strict report completed successfully in the Python CI matrix and surfaced unresolved owner gates without hiding them.
 
-The published-release strict preflight was not executed as a successful release:
-the repository currently has no selected Python package license and the owner
-attestations are not configured. This is intentional fail-closed behavior, not
-a skipped production requirement. The strict gate's tag, license, attestation,
-and all-PASS decision logic is covered by the Phase 47 regression tests.
+At the Phase 47 validation commit, the published-release strict preflight was
+not executed as a successful release because the Python package license had
+not yet been selected and owner attestations were not configured. The licensing
+follow-up above resolves the license decision; the external owner attestations
+remain pending. This is intentional fail-closed behavior, not a skipped
+production requirement.
 
 ## Completion criteria
 
@@ -73,13 +94,14 @@ and all-PASS decision logic is covered by the Phase 47 regression tests.
 - [x] Regression tests cover the acceptance-gate decision logic.
 - [x] Language feature freeze, bytecode v8, native ABI, and package protocol remain unchanged.
 - [x] Final Phase 47 CI run is green and recorded in this report.
-- [ ] Owner-controlled release gates are completed before a public stable release.
+- [x] Post-Phase 47 follow-up selects and declares the Python package MIT license.
+- [ ] Remaining external and maintainer-controlled release gates are completed before a public stable release.
 
 ## Remaining owner-controlled release gates
 
 | Gate | Current status | Action required |
 |---|---|---|
-| Python package license | BLOCKED | Owner selects the license, adds its full text, and declares it in package metadata. |
+| Python package license | PASS | MIT is selected, declared with PEP 639 metadata, and included in wheel/sdist; maintainer rights/notice review remains required before publication. |
 | PyPI project ownership | PENDING | Verify the package name is controlled by the intended publisher. |
 | PyPI Trusted Publisher | PENDING | Configure and verify the repository/workflow/environment binding. |
 | VS Code Marketplace | PENDING | Verify publisher account and distribution credentials. |

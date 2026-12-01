@@ -276,11 +276,10 @@ def test_native_result_propagation_matches_vm(tmp_path: Path):
     assert expected == ("ok:count=41", "err:invalid input")
 
     executable = tmp_path / "phase34-result-native"
-    built = NativeCompiler().compile(
+    built = NativeCompiler(gc_threshold=1).compile(
         compiled.ir_module,
         executable,
         optimization=0,
-        gc_threshold=1,
     )
     result = subprocess.run(
         [str(built.executable_path)],

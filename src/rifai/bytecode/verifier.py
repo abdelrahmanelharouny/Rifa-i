@@ -175,13 +175,18 @@ def _valid_struct_schema(value: str, *, allow_generic_types: bool = False, allow
     if not _is_nominal_type_name(type_name) or not fields:
         return False
     seen: set[str] = set()
-    for field in fields.split(","):
+    for field in _split_signature_types(fields):
         if ":" not in field:
             return False
         name, field_type = field.split(":", 1)
         if not _is_identifier(name) or name in seen:
             return False
-        if not _valid_versioned_type_name(field_type, supports_nominal=True, supports_generic=allow_generic_types, supports_closures=allow_closures):
+        if not _valid_versioned_type_name(
+            field_type,
+            supports_nominal=True,
+            supports_generic=allow_generic_types,
+            supports_closures=allow_closures,
+        ):
             return False
         seen.add(name)
     return bool(seen)
@@ -208,9 +213,14 @@ def _valid_enum_payload_schema(value: str, *, allow_generic_types: bool = False,
     enum_name, variant, payload_text = value.split("|", 2)
     if not _is_nominal_type_name(enum_name) or not _is_identifier(variant):
         return False
-    payload_types = payload_text.split(",") if payload_text else []
+    payload_types = _split_signature_types(payload_text) if payload_text else ()
     return len(payload_types) <= 256 and all(
-        _valid_versioned_type_name(item, supports_nominal=True, supports_generic=allow_generic_types, supports_closures=allow_closures)
+        _valid_versioned_type_name(
+            item,
+            supports_nominal=True,
+            supports_generic=allow_generic_types,
+            supports_closures=allow_closures,
+        )
         for item in payload_types
     )
 
@@ -442,7 +452,7 @@ class BytecodeVerifier:
                     isinstance(item, str) and (
                         _valid_function_type_name(item, allow_nominal=supports_nominal_types, allow_closures=supports_closures)
                         if item.startswith("fn(")
-                        else _valid_versioned_type_name(item, supports_nominal_types, supports_generic_types)
+                        else _valid_versioned_type_name(item, supports_nominal_types, supports_generic_types, supports_closures)
                     )
                     for item in function.parameter_types
                 )
@@ -454,7 +464,7 @@ class BytecodeVerifier:
                     isinstance(item, str) and (
                         _valid_function_type_name(item, allow_nominal=True, allow_closures=True)
                         if item.startswith("fn(")
-                        else _valid_versioned_type_name(item, supports_nominal_types, supports_generic_types)
+                        else _valid_versioned_type_name(item, supports_nominal_types, supports_generic_types, supports_closures)
                     )
                     for item in function.capture_types
                 )
@@ -471,7 +481,7 @@ class BytecodeVerifier:
                         _valid_function_type_name(function.return_type, allow_nominal=supports_nominal_types, allow_closures=supports_closures)
                         if function.return_type.startswith("fn(")
                         else _valid_versioned_type_name(
-                            function.return_type, supports_nominal_types, supports_generic_types
+                            function.return_type, supports_nominal_types, supports_generic_types, supports_closures
                         )
                     )
                 )

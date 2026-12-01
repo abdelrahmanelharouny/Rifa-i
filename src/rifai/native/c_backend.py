@@ -871,9 +871,10 @@ class NativeCompiler:
     ) -> list[str]:
         explicit = tuple(function.parameter_types)
         captures = tuple(function.capture_types)
-        all_types = (*explicit, *captures)
         lines = [
             f"static rif_value {adapter_name}(size_t argument_count, const rif_value *arguments, size_t capture_count, const rif_value *captures) {{",
+            "    (void)arguments;",
+            "    (void)captures;",
             f"    if (argument_count != {len(explicit)} || capture_count != {len(captures)}) rif_fail(\"closure adapter arity mismatch\");",
         ]
         call_arguments = [

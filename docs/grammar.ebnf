@@ -1,5 +1,5 @@
 (* ============================================================================
- * Rifa'i Programming Language — Formal EBNF Grammar (Version 7.0 / Phase 32)
+ * Rifa'i Programming Language — Formal EBNF Grammar (Version 7.1 / Phase 33)
  * ============================================================================
  *
  * Phase 15 adds relative imports, nominal structs/enums, inferred locals, and
@@ -12,6 +12,8 @@
  * modifiers for module-level declarations.
  * Phase 30 adds marker traits, explicit trait implementations, and array for-in.
  * Phase 32 adds structural function types, typed lambda expressions, and closures.
+ * Phase 33 adds method-bearing traits, default methods, explicit method impls,
+ * receiver method calls, and compile-time static dispatch through generic bounds.
  *
  * Generic bounds use the built-in capabilities Numeric, Integral, Addable,
  * Comparable, Ordered, Equatable, Display, Printable, ArrayElement, and Copy.
@@ -48,8 +50,11 @@ enum_decl            ::= "enum" IDENTIFIER generic_params? "{"
 
 enum_variant         ::= IDENTIFIER ( "(" type_list? ")" )? ;
 
-trait_decl           ::= "trait" IDENTIFIER "{" "}" ;
-trait_impl           ::= "impl" IDENTIFIER "for" type_spec ";" ;
+trait_decl           ::= "trait" IDENTIFIER "{" trait_method* "}" ;
+trait_method         ::= "fn" IDENTIFIER "(" param_list? ")" "->" return_type
+                         ( block | ";" ) ;
+trait_impl           ::= "impl" qualified_identifier "for" type_spec
+                         ( ";" | "{" fn_decl* "}" ) ;
 type_list            ::= type_spec ( "," type_spec )* ;
 
 fn_decl              ::= "fn" IDENTIFIER generic_params? "(" param_list? ")"

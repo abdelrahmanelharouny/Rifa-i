@@ -29,7 +29,7 @@ import tomllib
 from typing import Any
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urljoin, urlparse, unquote
-from urllib.request import Request, urlopen, url2pathname
+from urllib.request import Request, urlopen, url2pathname, HTTPRedirectHandler, build_opener
 
 
 MANIFEST_NAME = "rifai.toml"
@@ -132,60 +132,67 @@ def _partial_version(value: str) -> tuple[int, int, int, int]:
 
 
 def version_satisfies(version: SemanticVersion | str, constraint: str) -> bool:
-    """Evaluate a useful SemVer range subset without third-party dependencies.
-
-    Supports exact and partial versions, wildcards, ^, ~, comparison operators,
-    comma/space conjunctions, and || alternatives.
-    """
+    """Evaluate supported SemVer ranges, including prerelease admission rules."""
     candidate = SemanticVersion.parse(version) if isinstance(version, str) else version
     if not isinstance(constraint, str) or not constraint.strip():
         raise PackageError("A dependency version constraint must be a non-empty string.")
-    alternatives = [part.strip() for part in constraint.split("||")]
+    alternatives = constraint.split("||")
+    if any(not item.strip() for item in alternatives):
+        raise PackageError(f"Invalid empty alternative in version constraint: {constraint!r}")
     for alternative in alternatives:
-        tokens = [item for item in re.split(r"[\s,]+", alternative) if item]
-        if not tokens or tokens == ["*"] or tokens == ["latest"]:
-            return True
-        matches = True
-        for token in tokens:
-            operator = ""
+        tokens = [item for item in re.split(r"[\s,]+", alternative.strip()) if item]
+        if not tokens:
+            raise PackageError(f"Invalid empty version constraint: {constraint!r}")
+        explicit_cores: set[tuple[int, int, int]] = set()
+        for raw in tokens:
+            token = raw
+            for prefix in (">=", "<=", ">", "<", "=", "^", "~"):
+                if token.startswith(prefix):
+                    token = token[len(prefix):]
+                    break
+            match = _VERSION.fullmatch(token)
+            if match is not None and match.group(4):
+                explicit_cores.add((int(match.group(1)), int(match.group(2)), int(match.group(3))))
+        if candidate.prerelease and (candidate.major, candidate.minor, candidate.patch) not in explicit_cores:
+            continue
+
+        matched = True
+        for raw in tokens:
+            operator, token = "", raw
             for prefix in (">=", "<=", ">", "<", "=", "^", "~"):
                 if token.startswith(prefix):
                     operator, token = prefix, token[len(prefix):]
                     break
-            if token in {"*", "x", "X"}:
+            if not token:
+                raise PackageError(f"Missing version after operator in {raw!r}.")
+            if token in {"*", "x", "X", "latest"}:
+                if operator:
+                    raise PackageError(f"Wildcard version cannot use operator {operator!r}: {raw!r}")
                 continue
             parts = token.split(".")
             wildcard = next((i for i, part in enumerate(parts) if part.lower() in {"*", "x"}), len(parts))
             if wildcard < len(parts):
-                if any(part.lower() not in {"*", "x"} for part in parts[wildcard:]):
-                    raise PackageError(f"Invalid wildcard version constraint: {token!r}")
+                if operator or any(part.lower() not in {"*", "x"} for part in parts[wildcard:]):
+                    raise PackageError(f"Invalid wildcard version constraint: {raw!r}")
                 prefix = ".".join(parts[:wildcard])
                 if not prefix:
                     continue
                 major, minor, patch, count = _partial_version(prefix)
                 lower = SemanticVersion(major, minor, patch)
-                if candidate < lower:
-                    matches = False
-                    break
-                if count == 1:
-                    upper = SemanticVersion(major + 1, 0, 0)
-                elif count == 2:
-                    upper = SemanticVersion(major, minor + 1, 0)
-                else:
-                    upper = SemanticVersion(major, minor, patch + 1)
-                if not candidate < upper:
-                    matches = False
-                    break
-                continue
-
-            full_version = _VERSION.fullmatch(token)
-            if full_version is not None:
-                target = SemanticVersion.parse(token)
-                major, minor, patch, count = target.major, target.minor, target.patch, 3
+                upper = (
+                    SemanticVersion(major + 1, 0, 0) if count == 1
+                    else SemanticVersion(major, minor + 1, 0) if count == 2
+                    else SemanticVersion(major, minor, patch + 1)
+                )
+                ok = candidate >= lower and candidate < upper
             else:
-                major, minor, patch, count = _partial_version(token)
-                target = SemanticVersion(major, minor, patch)
-            if count:
+                full = _VERSION.fullmatch(token)
+                if full is not None:
+                    target = SemanticVersion.parse(token)
+                    major, minor, patch, count = target.major, target.minor, target.patch, 3
+                else:
+                    major, minor, patch, count = _partial_version(token)
+                    target = SemanticVersion(major, minor, patch)
                 if operator == "^":
                     upper = (
                         SemanticVersion(major + 1, 0, 0) if major > 0
@@ -198,10 +205,8 @@ def version_satisfies(version: SemanticVersion | str, constraint: str) -> bool:
                     ok = candidate >= target and candidate < upper
                 elif operator in {">=", "<=", ">", "<", "="}:
                     ok = {
-                        ">=": candidate >= target,
-                        "<=": candidate <= target,
-                        ">": candidate > target,
-                        "<": candidate < target,
+                        ">=": candidate >= target, "<=": candidate <= target,
+                        ">": candidate > target, "<": candidate < target,
                         "=": candidate == target,
                     }[operator]
                 elif count < 3:
@@ -209,23 +214,10 @@ def version_satisfies(version: SemanticVersion | str, constraint: str) -> bool:
                     ok = candidate >= target and candidate < upper
                 else:
                     ok = candidate == target
-            else:
-                # Full SemVer including prerelease.
-                target = SemanticVersion.parse(token)
-                ok = {
-                    ">=": candidate >= target,
-                    "<=": candidate <= target,
-                    ">": candidate > target,
-                    "<": candidate < target,
-                    "=": candidate == target,
-                    "^": candidate >= target and candidate < SemanticVersion(target.major + 1, 0, 0),
-                    "~": candidate >= target and candidate < SemanticVersion(target.major, target.minor + 1, 0),
-                    "": candidate == target,
-                }[operator]
             if not ok:
-                matches = False
+                matched = False
                 break
-        if matches:
+        if matched:
             return True
     return False
 
@@ -420,6 +412,83 @@ def _registry_value(manifest: ProjectManifest | None, override: str | None) -> s
     return path.resolve().as_uri().rstrip("/") + "/"
 
 
+class _NoRedirect(HTTPRedirectHandler):
+    """Reject redirects so bearer credentials remain on the configured registry origin."""
+    def redirect_request(self, request: Request, fp: Any, code: int, message: str, headers: Any, new_url: str):
+        return None
+
+
+def _open_registry_request(request: Request, *, timeout: float):
+    return build_opener(_NoRedirect()).open(request, timeout=timeout)
+
+
+def _validate_range(value: Any, *, context: str) -> str:
+    if not isinstance(value, str) or not value.strip():
+        raise PackageError(f"{context} must be a non-empty SemVer range.")
+    version_satisfies("0.0.0", value)
+    return value
+
+
+def _validate_registry_index(name: str, value: Any) -> dict[str, Any]:
+    if (
+        not isinstance(value, dict)
+        or type(value.get("schema")) is not int
+        or value.get("schema") != 1
+        or value.get("name") != name
+        or not isinstance(value.get("versions"), dict)
+    ):
+        raise PackageError(f"Registry index for {name!r} has an invalid schema.")
+    versions = value["versions"]
+    for version, metadata in versions.items():
+        if not isinstance(version, str) or str(SemanticVersion.parse(version)) != version:
+            raise PackageError(f"Registry index for {name!r} contains a non-canonical version.")
+        if not isinstance(metadata, dict):
+            raise PackageError(f"Registry index for {name!r} contains invalid version metadata.")
+        if metadata.get("archive") != f"packages/{name}/{version}.tar.gz":
+            raise PackageError(f"Registry version {name}@{version} has an unsafe archive path.")
+        if not isinstance(metadata.get("sha256"), str) or not re.fullmatch(r"[0-9a-f]{64}", metadata["sha256"]):
+            raise PackageError(f"Registry version {name}@{version} has an invalid SHA-256.")
+        deps = metadata.get("dependencies", {})
+        if not isinstance(deps, dict):
+            raise PackageError(f"Registry version {name}@{version} has invalid dependencies.")
+        for dependency, constraint in deps.items():
+            validate_package_name(dependency)
+            _validate_range(constraint, context=f"Dependency {dependency!r} in {name}@{version}")
+        if not isinstance(metadata.get("description", ""), str):
+            raise PackageError(f"Registry version {name}@{version} has an invalid description.")
+    latest = value.get("latest")
+    if latest is not None:
+        if not isinstance(latest, str) or latest not in versions:
+            raise PackageError(f"Registry index for {name!r} has an invalid latest version.")
+        top = SemanticVersion.parse(latest)
+        if any(top < SemanticVersion.parse(item) for item in versions):
+            raise PackageError(f"Registry index for {name!r} has a stale latest version.")
+    return value
+
+
+def _validate_registry_catalog(value: Any) -> dict[str, Any]:
+    if (
+        not isinstance(value, dict)
+        or type(value.get("schema")) is not int
+        or value.get("schema") != 1
+        or not isinstance(value.get("packages"), list)
+    ):
+        raise PackageError("Registry catalog has an invalid schema.")
+    names: set[str] = set()
+    for item in value["packages"]:
+        if not isinstance(item, dict):
+            raise PackageError("Registry catalog contains an invalid package entry.")
+        name = validate_package_name(item.get("name", ""))
+        if name in names:
+            raise PackageError(f"Registry catalog contains duplicate package {name!r}.")
+        names.add(name)
+        if not isinstance(item.get("description", ""), str):
+            raise PackageError(f"Registry catalog entry {name!r} has an invalid description.")
+        if item.get("latest") is not None:
+            SemanticVersion.parse(item["latest"])
+    return value
+
+
 class Registry:
     def __init__(self, base: str):
         self.base = base.rstrip("/") + "/"
@@ -449,10 +518,15 @@ class Registry:
         if self.token:
             request.add_header("Authorization", f"Bearer {self.token}")
         try:
-            with urlopen(request, timeout=20) as response:
+            with _open_registry_request(request, timeout=20) as response:
+                declared = response.headers.get("Content-Length")
+                if declared and declared.isdigit() and int(declared) > _MAX_ARCHIVE_BYTES:
+                    raise PackageError(f"Registry resource exceeds {_MAX_ARCHIVE_BYTES} bytes.")
                 data = response.read(_MAX_ARCHIVE_BYTES + 1)
+        except PackageError:
+            raise
         except (HTTPError, URLError, TimeoutError, OSError) as exc:
-            raise PackageError(f"Registry request failed for {relative}: {exc}") from exc
+            raise PackageError(f"Registry request failed for {relative}: {exc}. Redirects are not followed.") from exc
         if len(data) > _MAX_ARCHIVE_BYTES:
             raise PackageError(f"Registry resource exceeds {_MAX_ARCHIVE_BYTES} bytes.")
         return data
@@ -460,25 +534,49 @@ class Registry:
     def write_bytes(self, relative: str, data: bytes) -> None:
         if len(data) > _MAX_ARCHIVE_BYTES:
             raise PackageError(f"Refusing to publish a resource larger than {_MAX_ARCHIVE_BYTES} bytes.")
+        if relative.startswith("index/") and relative.endswith(".json"):
+            try:
+                _validate_registry_index(PurePosixPath(relative).stem, json.loads(data.decode("utf-8")))
+            except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+                raise PackageError(f"Cannot publish invalid registry index {relative}.") from exc
+        elif relative == "catalog.json":
+            try:
+                _validate_registry_catalog(json.loads(data.decode("utf-8")))
+            except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+                raise PackageError("Cannot publish an invalid registry catalog.") from exc
         if self.local_root is not None:
             target = (self.local_root / Path(*PurePosixPath(relative).parts)).resolve()
             try:
                 target.relative_to(self.local_root)
             except ValueError as exc:
                 raise PackageError("Registry path escapes its root.") from exc
+            if relative.startswith("packages/") and target.exists():
+                if target.read_bytes() == data:
+                    return
+                raise PackageError(f"Published package archive is immutable: {relative}")
+            if relative.startswith("index/") and target.exists():
+                try:
+                    old = _validate_registry_index(PurePosixPath(relative).stem, json.loads(target.read_text(encoding="utf-8")))
+                    new = _validate_registry_index(PurePosixPath(relative).stem, json.loads(data.decode("utf-8")))
+                except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+                    raise PackageError(f"Cannot update invalid registry index {relative}.") from exc
+                old_versions, new_versions = old["versions"], new["versions"]
+                if any(new_versions.get(version) != metadata for version, metadata in old_versions.items()):
+                    raise PackageError(f"Published version metadata is immutable: {relative}")
+                if not set(old_versions).issubset(new_versions):
+                    raise PackageError("Registry index updates cannot remove published versions.")
             _atomic_write(target, data)
             return
-        headers = {"Content-Type": "application/octet-stream", "User-Agent": "rifai-package-manager/0.32.0"}
+        headers = {"Content-Type": "application/octet-stream", "User-Agent": "rifai-package-manager/0.41.0"}
         if self.token:
             headers["Authorization"] = f"Bearer {self.token}"
         request = Request(self._url(relative), data=data, headers=headers, method="PUT")
         try:
-            with urlopen(request, timeout=30) as response:
+            with _open_registry_request(request, timeout=30) as response:
                 response.read(4096)
         except (HTTPError, URLError, TimeoutError, OSError) as exc:
             raise PackageError(
-                f"Registry rejected publishing {relative}: {exc}. "
-                "The HTTPS registry must support authenticated PUT requests."
+                f"Registry rejected publishing {relative}: {exc}. Redirects are not followed."
             ) from exc
 
     def read_json(self, relative: str) -> dict[str, Any]:
@@ -491,29 +589,7 @@ class Registry:
         return value
 
     def read_index(self, name: str) -> dict[str, Any]:
-        value = self.read_json(f"index/{name}.json")
-        if value.get("schema") != 1 or value.get("name") != name or not isinstance(value.get("versions"), dict):
-            raise PackageError(f"Registry index for {name!r} has an invalid schema.")
-        for version, metadata in value["versions"].items():
-            SemanticVersion.parse(version)
-            if not isinstance(metadata, dict):
-                raise PackageError(f"Registry index for {name!r} contains invalid version metadata.")
-            if not isinstance(metadata.get("archive"), str) or not isinstance(metadata.get("sha256"), str):
-                raise PackageError(f"Registry version {name}@{version} is missing archive or sha256 metadata.")
-            if not re.fullmatch(r"[0-9a-f]{64}", metadata["sha256"]):
-                raise PackageError(f"Registry version {name}@{version} has an invalid SHA-256.")
-            archive_path = PurePosixPath(metadata["archive"])
-            expected_archive = ("packages", name, f"{version}.tar.gz")
-            if (
-                "\\" in metadata["archive"]
-                or archive_path.is_absolute()
-                or ".." in archive_path.parts
-                or archive_path.parts != expected_archive
-            ):
-                raise PackageError(f"Registry version {name}@{version} has an unsafe or unexpected archive path.")
-            if not isinstance(metadata.get("dependencies", {}), dict):
-                raise PackageError(f"Registry version {name}@{version} has invalid dependencies.")
-        return value
+        return _validate_registry_index(name, self.read_json(f"index/{name}.json"))
 
     def archive_bytes(self, archive: str) -> bytes:
         # Archive paths are always registry-relative. Never follow an arbitrary
@@ -747,17 +823,25 @@ class PackageManager:
             raise PackageError("Lockfile path_dependencies must be an array.")
         expected, _ = self._collect_path_dependencies()
         normalized: list[dict[str, Any]] = []
+        seen: set[str] = set()
         required = {"name", "version", "source", "path", "tree_sha256", "dependencies"}
         for item in entries:
             if not isinstance(item, dict) or item.get("source") != "path" or not required.issubset(item):
                 raise PackageError("Lockfile contains an incomplete local dependency entry.")
-            validate_package_name(item["name"])
+            name = validate_package_name(item["name"])
+            if name in seen:
+                raise PackageError(f"Lockfile contains duplicate local dependency {name!r}.")
+            seen.add(name)
             SemanticVersion.parse(item["version"])
             if not isinstance(item["path"], str) or not item["path"].strip():
-                raise PackageError(f"Invalid locked path for local dependency {item['name']!r}.")
+                raise PackageError(f"Invalid locked path for local dependency {name!r}.")
             relative = Path(item["path"])
-            if relative.is_absolute() or re.match(r"^[A-Za-z]:", str(item["path"])) or "\\" in item["path"]:
-                raise PackageError(f"Unsafe locked path for local dependency {item['name']!r}.")
+            if relative.is_absolute() or re.match(r"^[A-Za-z]:", item["path"]) or "\\" in item["path"]:
+                raise PackageError(f"Unsafe locked path for local dependency {name!r}.")
+            if not isinstance(item["tree_sha256"], str) or not re.fullmatch(r"[0-9a-f]{64}", item["tree_sha256"]):
+                raise PackageError(f"Invalid source digest for local dependency {name!r}.")
+            if not isinstance(item["dependencies"], dict):
+                raise PackageError(f"Invalid dependency table for local dependency {name!r}.")
             normalized.append({key: item[key] for key in required})
         normalized.sort(key=lambda item: item["name"])
         current = [expected[name] for name in sorted(expected)]
@@ -795,6 +879,13 @@ class PackageManager:
             requirements: dict[str, list[str]],
         ) -> tuple[dict[str, str], dict[str, dict[str, Any]]] | None:
             nonlocal resolution_attempts
+            requirements = {key: list(value) for key, value in requirements.items()}
+            for local_name, local_package in local_dependencies.items():
+                local_constraints = requirements.pop(local_name, [])
+                if local_constraints and not all(
+                    version_satisfies(local_package["version"], spec) for spec in local_constraints
+                ):
+                    return None
             resolution_attempts += 1
             if resolution_attempts > max_resolution_attempts:
                 raise PackageError(
@@ -917,40 +1008,111 @@ class PackageManager:
             (json.dumps(lock, ensure_ascii=False, indent=2, sort_keys=True) + "\n").encode("utf-8"),
         )
 
-    def _install_locked(self, lock: dict[str, Any]) -> list[dict[str, Any]]:
+    def _validate_lock_entries(
+        self, lock: dict[str, Any]
+    ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+        """Validate lockfile structure and prove its dependency graph is closed."""
+        if type(lock.get("lock_version")) is not int or lock.get("lock_version") != LOCK_VERSION:
+            raise PackageError("Lockfile has an unsupported schema; run 'rifai pkg update'.")
         if lock.get("manifest_sha256") != _sha256(self.manifest.path.read_bytes()):
             raise PackageError("Manifest changed since the lockfile was created; run 'rifai pkg update'.")
-        packages = lock["packages"]
-        if not all(isinstance(item, dict) for item in packages):
-            raise PackageError("Lockfile contains invalid package entries.")
-        names = [item.get("name") for item in packages]
-        if len(names) != len(set(names)):
-            raise PackageError("Lockfile contains duplicate package entries.")
+        if lock.get("registry") != self.registry_url:
+            raise PackageError("Lockfile registry differs from the configured registry; run 'rifai pkg update'.")
+        raw_packages = lock.get("packages")
+        if not isinstance(raw_packages, list):
+            raise PackageError("Lockfile packages must be an array.")
+        packages: list[dict[str, Any]] = []
+        registry_by_name: dict[str, dict[str, Any]] = {}
+        required = {"name", "version", "source", "archive", "sha256", "dependencies", "registry", "tree_sha256"}
+        for item in raw_packages:
+            if not isinstance(item, dict) or not required.issubset(item):
+                raise PackageError("Lockfile contains an incomplete registry package entry.")
+            name = validate_package_name(item["name"])
+            version = SemanticVersion.parse(item["version"])
+            if str(version) != item["version"]:
+                raise PackageError(f"Lockfile contains a non-canonical version for {name!r}.")
+            if name in registry_by_name:
+                raise PackageError(f"Lockfile contains duplicate package entry {name!r}.")
+            if item["source"] != "registry" or item["registry"] != self.registry_url:
+                raise PackageError(f"Locked package {name!r} has an unsupported source or registry.")
+            if item["archive"] != f"packages/{name}/{version}.tar.gz":
+                raise PackageError(f"Locked archive path for {name!r} is invalid.")
+            for key in ("sha256", "tree_sha256"):
+                if not isinstance(item[key], str) or not re.fullmatch(r"[0-9a-f]{64}", item[key]):
+                    raise PackageError(f"Lockfile {key} for {name!r} is invalid.")
+            if not isinstance(item["dependencies"], dict):
+                raise PackageError(f"Lockfile dependency table for {name!r} is invalid.")
+            for dependency, constraint in item["dependencies"].items():
+                validate_package_name(dependency)
+                _validate_range(constraint, context=f"Locked dependency {dependency!r} of {name}@{version}")
+            if not isinstance(item.get("description", ""), str):
+                raise PackageError(f"Lockfile description for {name!r} is invalid.")
+            normalized = dict(item)
+            normalized["name"], normalized["version"] = name, str(version)
+            registry_by_name[name] = normalized
+            packages.append(normalized)
+
         path_dependencies = self._validate_path_lock_entries(lock.get("path_dependencies", []))
+        path_by_name = {item["name"]: item for item in path_dependencies}
+        collisions = sorted(set(registry_by_name).intersection(path_by_name))
+        if collisions:
+            raise PackageError("A dependency cannot be locked from both a registry and a local path: " + ", ".join(collisions))
+
+        reachable: set[str] = set()
+        pending = list(self.manifest.dependencies.items())
+        while pending:
+            name, declaration = pending.pop()
+            name = validate_package_name(name)
+            package = registry_by_name.get(name) or path_by_name.get(name)
+            if package is None:
+                raise PackageError(f"Lockfile dependency graph is incomplete: {name!r} is required but not locked.")
+            if isinstance(declaration, str):
+                _validate_range(declaration, context=f"Dependency {name!r}")
+                locked_version = SemanticVersion.parse(package["version"])
+                if not version_satisfies(locked_version, declaration):
+                    raise PackageError(f"Locked version {name}@{locked_version} does not satisfy {declaration!r}.")
+            elif isinstance(declaration, dict) and set(declaration) == {"path"}:
+                if name not in path_by_name:
+                    raise PackageError(f"Dependency {name!r} is declared as a path but is not path-locked.")
+            else:
+                raise PackageError(f"Unsupported dependency declaration for {name!r} in the lock graph.")
+            if name in reachable:
+                continue
+            reachable.add(name)
+            dependencies = package.get("dependencies", {})
+            if not isinstance(dependencies, dict):
+                raise PackageError(f"Lockfile dependency table for {name!r} is invalid.")
+            for child, child_declaration in dependencies.items():
+                child = validate_package_name(child)
+                if isinstance(child_declaration, str):
+                    _validate_range(child_declaration, context=f"Dependency {child!r} of {name!r}")
+                elif not (
+                    name in path_by_name and isinstance(child_declaration, dict)
+                    and set(child_declaration) == {"path"}
+                ):
+                    raise PackageError(f"Published dependency {name!r} contains unsupported path declaration for {child!r}.")
+                pending.append((child, child_declaration))
+
+        expected_names = set(registry_by_name) | set(path_by_name)
+        if reachable != expected_names:
+            unused = ", ".join(sorted(expected_names - reachable))
+            raise PackageError(f"Lockfile contains packages outside the declared dependency graph: {unused}.")
+        return sorted(packages, key=lambda item: item["name"]), path_dependencies
+
+    def _install_locked(self, lock: dict[str, Any]) -> list[dict[str, Any]]:
+        packages, path_dependencies = self._validate_lock_entries(lock)
         stage = Path(tempfile.mkdtemp(prefix=".rifai-packages-", dir=self.root))
         try:
             verified: list[dict[str, Any]] = []
-            for item in sorted(packages, key=lambda value: value.get("name", "")):
-                name = validate_package_name(item.get("name", ""))
-                SemanticVersion.parse(item.get("version", ""))
-                if item.get("source") != "registry":
-                    raise PackageError(f"Unsupported locked source for package {name!r}.")
-                required = {"archive", "sha256", "dependencies", "registry"}
-                if not required.issubset(item):
-                    raise PackageError(f"Lockfile entry for {name!r} is incomplete.")
-                if item["registry"] != self.registry_url:
-                    raise PackageError(f"Locked package {name!r} points to a different registry.")
+            for item in packages:
                 current = {
-                    "name": name,
-                    "version": item["version"],
-                    "archive": item["archive"],
-                    "sha256": item["sha256"],
-                    "dependencies": item["dependencies"],
-                    "registry": item["registry"],
+                    "name": item["name"], "version": item["version"],
+                    "archive": item["archive"], "sha256": item["sha256"],
+                    "dependencies": item["dependencies"], "registry": item["registry"],
                 }
                 self._stage_registry_package(current, stage)
-                if item.get("tree_sha256") and current["tree_sha256"] != item["tree_sha256"]:
-                    raise PackageError(f"Installed package content changed for {name}@{item['version']}.")
+                if current["tree_sha256"] != item["tree_sha256"]:
+                    raise PackageError(f"Installed package content changed for {item['name']}@{item['version']}.")
                 verified.append({**item, "tree_sha256": current["tree_sha256"]})
             self._commit_install(stage, verified, path_dependencies)
             return sorted([*verified, *path_dependencies], key=lambda item: item["name"])
@@ -1075,32 +1237,38 @@ class PackageManager:
 
     def verify(self) -> list[dict[str, Any]]:
         lock = _load_lock(self.lock_path)
-        if lock.get("manifest_sha256") != _sha256(self.manifest.path.read_bytes()):
-            raise PackageError("Manifest/lockfile mismatch. Run 'rifai pkg update'.")
-        path_dependencies = self._validate_path_lock_entries(lock.get("path_dependencies", []))
-        packages = lock["packages"]
+        packages, path_dependencies = self._validate_lock_entries(lock)
+        expected_names = {item["name"] for item in packages}
+        if self.vendor.is_symlink():
+            raise PackageError("The vendored package directory must not be a symbolic link.")
+        if self.vendor.exists():
+            children = list(self.vendor.iterdir())
+            linked = [item.name for item in children if item.is_symlink()]
+            if linked:
+                raise PackageError("Vendored packages must not be symbolic links: " + ", ".join(sorted(linked)))
+            actual_names = {item.name for item in children if item.is_dir()}
+            unexpected, missing = sorted(actual_names - expected_names), sorted(expected_names - actual_names)
+            if unexpected:
+                raise PackageError("Unexpected vendored package directories: " + ", ".join(unexpected))
+            if missing:
+                raise PackageError("Missing installed package directories: " + ", ".join(missing))
+        elif expected_names:
+            raise PackageError("Installed package directory is missing; run 'rifai pkg install --locked'.")
         for item in packages:
-            name = validate_package_name(item.get("name", ""))
-            version = SemanticVersion.parse(item.get("version", ""))
+            name, version = item["name"], SemanticVersion.parse(item["version"])
             directory = self.vendor / name
-            if not directory.is_dir():
-                raise PackageError(f"Package {name}@{version} is not installed.")
             installed = load_manifest(directory)
             if installed.name != name or installed.version != str(version):
                 raise PackageError(f"Installed package identity mismatch for {name}@{version}.")
-            actual = _tree_digest(directory)
-            if actual != item.get("tree_sha256"):
+            if _tree_digest(directory) != item["tree_sha256"]:
                 raise PackageError(f"Installed package files were modified: {name}@{version}.")
         return sorted([*packages, *path_dependencies], key=lambda item: item["name"])
 
     def list_packages(self) -> list[dict[str, Any]]:
         if not self.lock_path.is_file():
             return []
-        lock = _load_lock(self.lock_path)
-        if lock.get("manifest_sha256") != _sha256(self.manifest.path.read_bytes()):
-            raise PackageError("Manifest changed; run 'rifai pkg install' to refresh dependencies.")
-        path_dependencies = self._validate_path_lock_entries(lock.get("path_dependencies", []))
-        return sorted([*lock["packages"], *path_dependencies], key=lambda item: item["name"])
+        packages, path_dependencies = self._validate_lock_entries(_load_lock(self.lock_path))
+        return sorted([*packages, *path_dependencies], key=lambda item: item["name"])
 
     def pack(self, output: str | Path | None = None) -> Path:
         data = _create_archive(self.root)
@@ -1154,15 +1322,11 @@ class PackageManager:
         return {"name": name, "version": version, "sha256": archive_hash, "archive": relative_archive}
 
     def search(self, query: str) -> list[dict[str, Any]]:
-        catalog = self.registry.read_json("catalog.json")
-        packages = catalog.get("packages")
-        if not isinstance(packages, list):
-            raise PackageError("Registry catalog has an invalid schema.")
+        catalog = _validate_registry_catalog(self.registry.read_json("catalog.json"))
         needle = query.casefold().strip()
         return [
-            item for item in packages
-            if isinstance(item, dict)
-            and needle in (str(item.get("name", "")) + " " + str(item.get("description", ""))).casefold()
+            item for item in catalog["packages"]
+            if needle in (item["name"] + " " + item.get("description", "")).casefold()
         ][:50]
 
     def info(self, name: str) -> dict[str, Any]:

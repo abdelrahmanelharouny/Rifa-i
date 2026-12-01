@@ -20,7 +20,7 @@ import platform
 import sys
 import time
 from pathlib import Path
-from typing import Callable
+from typing import Any, Callable
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
@@ -103,7 +103,7 @@ def build_workloads(iterations: int) -> tuple[Workload, ...]:
     )
 
 
-def measure(call: Callable[[], object], repeat: int, warmup: int) -> dict[str, float]:
+def measure(call: Callable[[], object], repeat: int, warmup: int) -> dict[str, Any]:
     """Measure wall-clock milliseconds and return robust summary statistics."""
     for _ in range(warmup):
         call()

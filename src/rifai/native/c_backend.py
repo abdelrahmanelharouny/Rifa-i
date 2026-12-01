@@ -189,7 +189,7 @@ def _split_top_level(value: str) -> tuple[str, ...]:
         return ()
     parts: list[str] = []
     start = 0
-    angle = square = 0
+    angle = square = paren = 0
     for index, character in enumerate(value):
         if character == "<":
             angle += 1
@@ -199,7 +199,11 @@ def _split_top_level(value: str) -> tuple[str, ...]:
             square += 1
         elif character == "]":
             square = max(0, square - 1)
-        elif character == "," and angle == 0 and square == 0:
+        elif character == "(":
+            paren += 1
+        elif character == ")":
+            paren = max(0, paren - 1)
+        elif character == "," and angle == 0 and square == 0 and paren == 0:
             parts.append(value[start:index])
             start = index + 1
     parts.append(value[start:])

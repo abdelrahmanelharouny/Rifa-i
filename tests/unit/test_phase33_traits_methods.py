@@ -221,6 +221,8 @@ trait Second { fn value(self: Self) -> int; }
 struct Item { n: int, }
 impl First for Item { fn value(self: Item) -> int { return self.n; } }
 impl Second for Item { fn value(self: Item) -> int { return self.n + 1; } }
+let item = Item(41);
+print(item.value());
 """
     result = Compiler().compile(source, source_name="phase33-ambiguous.rif")
     assert not result.is_success
@@ -234,6 +236,7 @@ enum Option<T> { Some(T), None }
 let failed = Status.Failed("offline");
 let status: Status = Status.Ready;
 let some: Option<int> = Option<int>.Some(42);
+let inferred: Option<int> = Option.Some(42);
 print(match (failed) {
     Status.Failed(message) => message,
     Status.Ready => "ready",
@@ -246,9 +249,13 @@ print(match (some) {
     Option.Some(value) => to_string(value),
     Option.None => "none",
 });
+print(match (inferred) {
+    Option.Some(value) => to_string(value),
+    Option.None => "none",
+});
 """
     compiled = _compile(source)
-    assert VirtualMachine().execute(compiled.module).output == ("offline", "ready", "42")
+    assert VirtualMachine().execute(compiled.module).output == ("offline", "ready", "42", "42")
 
 
 def test_method_calls_work_through_imported_traits_and_aliases(tmp_path: Path):

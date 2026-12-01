@@ -108,7 +108,6 @@ class GenericSpecializer:
             if (
                 trait_name in self._functions
                 or trait_name in self._nominal_names
-                or trait_name in self._KNOWN_CONSTRAINTS
                 or trait_name.startswith(_TRAIT_PREFIX)
                 or type_from_name(trait_name) is not None
             ):

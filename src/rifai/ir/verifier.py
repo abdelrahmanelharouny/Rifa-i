@@ -510,7 +510,7 @@ class IRVerifier:
         elif opcode is Opcode.ENUM_NEW_PAYLOAD:
             parts = operation.operand.split("|", 2) if isinstance(operation.operand, str) else ()
             check_output(parts[0] if parts else None)
-            payload_types = parts[2].split(",") if len(parts) == 3 and parts[2] else []
+            payload_types = _split_signature_types(parts[2]) if len(parts) == 3 and parts[2] else ()
             if len(payload_types) != len(input_types):
                 report(f"ENUM_NEW_PAYLOAD in block {block_id} has payload arity mismatch.")
             else:

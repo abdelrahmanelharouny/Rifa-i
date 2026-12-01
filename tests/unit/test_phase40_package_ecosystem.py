@@ -160,7 +160,7 @@ def test_local_registry_rejects_mutating_published_archive_and_index_metadata(tm
         "1.0.0",
         "pub fn answer() -> int { return 42; }\n",
     )
-    registry = Registry(str(registry_path))
+    registry = PackageManager(publisher, registry=str(registry_path)).registry
     archive_path = "packages/immutable-lib/1.0.0.tar.gz"
     original_archive = registry.read_bytes(archive_path)
     with pytest.raises(PackageError, match="immutable"):

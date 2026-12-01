@@ -229,14 +229,14 @@ class GenericSpecializer:
             )
             return replace(value, name=specialized)
         if isinstance(value, tuple):
-            return tuple(self._replace_self_types(item, concrete_type) for item in value)
+            return tuple(self._replace_self_types(item, concrete_type, associated_types) for item in value)
         if isinstance(value, list):
-            return [self._replace_self_types(item, concrete_type) for item in value]
+            return [self._replace_self_types(item, concrete_type, associated_types) for item in value]
         if is_dataclass(value) and not isinstance(value, Token):
             return replace(
                 value,
                 **{
-                    item.name: self._replace_self_types(getattr(value, item.name), concrete_type)
+                    item.name: self._replace_self_types(getattr(value, item.name), concrete_type, associated_types)
                     for item in fields(value)
                 },
             )

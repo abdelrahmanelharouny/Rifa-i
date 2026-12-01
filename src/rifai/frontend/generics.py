@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from copy import deepcopy
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, fields, is_dataclass, replace
 from hashlib import sha256
 import re
 
@@ -14,8 +14,8 @@ from rifai.frontend.ast_nodes import (
     Expression, ExpressionStatement, ForStatement, FunctionCallExpression,
     FunctionDeclaration, LambdaExpression, GroupingExpression, IfStatement, IndexAssignmentStatement,
     IndexExpression, LiteralExpression, MatchExpression, MemberAssignmentStatement,
-    MemberExpression, PrintStatement, Program, ReturnStatement, SourceSpan,
-    Statement, StructDeclaration, TypeAnnotation, TypeApplicationExpression, UnaryExpression,
+    MemberExpression, MethodCallExpression, PrintStatement, Program, ReturnStatement, SourceSpan,
+    Statement, StructDeclaration, TraitMethodSignature, TypeAnnotation, TypeApplicationExpression, UnaryExpression,
     VariableDeclaration, VariableExpression, WhileStatement, TraitDeclaration,
     TraitImplementation,
 )
@@ -24,6 +24,7 @@ from rifai.frontend.types import type_from_name
 from rifai.stdlib import BUILTIN_FUNCTIONS
 
 _INTERNAL_PREFIX = "__rifai_generic_"
+_TRAIT_PREFIX = "__rifai_trait_"
 
 
 @dataclass(frozen=True, slots=True)
@@ -68,6 +69,9 @@ class GenericSpecializer:
         self._custom_traits: set[str] = set()
         self._trait_implementations: set[tuple[str, str]] = set()
         self._trait_declarations: dict[str, TraitDeclaration] = {}
+        self._method_dispatch: dict[tuple[str, str], str | None] = {}
+        self._method_return_types: dict[tuple[str, str], str] = {}
+        self._trait_method_functions: list[FunctionDeclaration] = []
 
     def specialize(self, program: Program) -> GenericSpecializationResult:
         self.__init__()
@@ -101,25 +105,16 @@ class GenericSpecializer:
 
         self._reserved_names = set(self._functions) | self._nominal_names | self._custom_traits
         for trait_name, trait_declaration in self._trait_declarations.items():
-            if trait_name in self._functions or trait_name in self._nominal_names or type_from_name(trait_name) is not None:
+            if (
+                trait_name in self._functions
+                or trait_name in self._nominal_names
+                or trait_name.startswith(_TRAIT_PREFIX)
+                or type_from_name(trait_name) is not None
+            ):
                 self._error(SourceSpan.from_token(trait_declaration.name_token),
-                            f"Trait name '{trait_name}' conflicts with an existing declaration.")
-        for declaration in program.declarations:
-            if isinstance(declaration, TraitImplementation):
-                trait_name = declaration.trait_name
-                concrete_type = declaration.type_annotation.name
-                if trait_name not in self._custom_traits:
-                    self._error(declaration.span, f"Unknown trait '{trait_name}' in implementation.")
-                    continue
-                if not self._is_known_concrete_type(concrete_type) or concrete_type == "void":
-                    self._error(declaration.type_annotation.span,
-                                f"Trait implementation target '{concrete_type}' is not a known concrete type.")
-                    continue
-                key = (trait_name, concrete_type)
-                if key in self._trait_implementations:
-                    self._error(declaration.span,
-                                f"Duplicate implementation of trait '{trait_name}' for '{concrete_type}'.")
-                self._trait_implementations.add(key)
+                            f"Trait name '{trait_name}' conflicts with a reserved declaration or built-in constraint.")
+            self._validate_trait_declaration(trait_declaration)
+        self._register_trait_implementations(program)
 
         for declaration in program.declarations:
             if isinstance(declaration, FunctionDeclaration) and declaration.type_parameters:
@@ -151,6 +146,8 @@ class GenericSpecializer:
             else:
                 rewritten.append(self._rewrite_statement(declaration, globals_, {}))
 
+        rewritten.extend(self._rewrite_function(method) for method in self._trait_method_functions)
+
         if self._diagnostics:
             return GenericSpecializationResult(program, tuple(self._diagnostics))
         expanded = replace(
@@ -162,6 +159,219 @@ class GenericSpecializer:
             ]),
         )
         return GenericSpecializationResult(expanded, ())
+
+    def _canonical_type_name(self, type_name: str) -> str:
+        base, arguments, rank = self._parse_type_shape(type_name)
+        if rank:
+            element_name = base + (("<" + ",".join(arguments) + ">") if arguments else "")
+            return self._canonical_type_name(element_name) + "[]" * rank
+        descriptor = self._type_descriptors.get(type_name)
+        if descriptor is None:
+            return type_name
+        owner, concrete_arguments, _kind = descriptor
+        return owner + "<" + ",".join(concrete_arguments) + ">"
+
+    def _replace_self_types(self, value: object, concrete_type: str) -> object:
+        """Replace the trait-only Self type recursively without changing names or spans."""
+        if isinstance(value, TypeAnnotation):
+            # Substitute Self lexically here; concrete generic types and their
+            # bounds are specialized later, after the full trait registry exists.
+            specialized = re.sub(
+                r"(?<![A-Za-z0-9_])Self(?![A-Za-z0-9_])",
+                lambda _match: concrete_type,
+                value.name,
+            )
+            return replace(value, name=specialized)
+        if isinstance(value, tuple):
+            return tuple(self._replace_self_types(item, concrete_type) for item in value)
+        if isinstance(value, list):
+            return [self._replace_self_types(item, concrete_type) for item in value]
+        if is_dataclass(value) and not isinstance(value, Token):
+            return replace(
+                value,
+                **{
+                    item.name: self._replace_self_types(getattr(value, item.name), concrete_type)
+                    for item in fields(value)
+                },
+            )
+        return value
+
+    def _validate_trait_declaration(self, trait: TraitDeclaration) -> None:
+        """Validate trait contracts even when no concrete type implements them."""
+        seen: set[str] = set()
+        for method in trait.methods:
+            if method.name in seen:
+                self._error(
+                    method.span,
+                    f"Trait '{trait.name}' declares method '{method.name}' more than once.",
+                )
+            seen.add(method.name)
+            if (
+                not method.params
+                or method.params[0].name != "self"
+                or method.params[0].type_annotation.name != "Self"
+            ):
+                self._error(
+                    method.span,
+                    f"Trait method '{method.name}' must declare its first parameter as 'self: Self'.",
+                )
+            for parameter in method.params[1:]:
+                type_name = parameter.type_annotation.name
+                if re.search(r"(?<![A-Za-z0-9_])Self(?![A-Za-z0-9_])", type_name):
+                    continue
+                if type_name == "void" or not self._is_known_concrete_type(type_name):
+                    self._error(
+                        parameter.type_annotation.span,
+                        f"Trait method '{method.name}' has unknown or invalid parameter type '{type_name}'.",
+                    )
+            return_name = method.return_type.name
+            if (
+                return_name != "void"
+                and not re.search(r"(?<![A-Za-z0-9_])Self(?![A-Za-z0-9_])", return_name)
+                and not self._is_known_concrete_type(return_name)
+            ):
+                self._error(
+                    method.return_type.span,
+                    f"Trait method '{method.name}' has unknown return type '{return_name}'.",
+                )
+
+    def _register_trait_implementations(self, program: Program) -> None:
+        """Validate impl blocks and lower each trait method to a typed static function."""
+        for declaration in program.declarations:
+            if not isinstance(declaration, TraitImplementation):
+                continue
+            trait_name = declaration.trait_name
+            concrete_type = declaration.type_annotation.name
+            trait = self._trait_declarations.get(trait_name)
+            if trait is None:
+                self._error(declaration.span, f"Unknown trait '{trait_name}' in implementation.")
+                continue
+            if not self._is_known_concrete_type(concrete_type) or concrete_type == "void":
+                self._error(
+                    declaration.type_annotation.span,
+                    f"Trait implementation target '{concrete_type}' is not a known concrete type.",
+                )
+                continue
+            implementation_key = (trait_name, concrete_type)
+            if implementation_key in self._trait_implementations:
+                self._error(
+                    declaration.span,
+                    f"Duplicate implementation of trait '{trait_name}' for '{concrete_type}'.",
+                )
+                continue
+            self._trait_implementations.add(implementation_key)
+
+            signatures: dict[str, TraitMethodSignature] = {
+                signature.name: signature for signature in trait.methods
+            }
+
+            implementations: dict[str, FunctionDeclaration] = {}
+            for method in declaration.methods:
+                if method.name in implementations:
+                    self._error(method.span, f"Trait implementation defines method '{method.name}' more than once.")
+                    continue
+                implementations[method.name] = method
+                if method.name not in signatures:
+                    self._error(method.span, f"Trait '{trait_name}' does not declare method '{method.name}'.")
+                if method.type_parameters:
+                    self._error(method.span, "Generic trait implementation methods are not supported in this version.")
+
+            for method_name, signature in signatures.items():
+                implementation = implementations.get(method_name)
+                if implementation is None and signature.body is None:
+                    self._error(
+                        declaration.span,
+                        f"Trait '{trait_name}' requires method '{method_name}' for type '{concrete_type}'.",
+                    )
+                    continue
+
+                if implementation is not None:
+                    method = self._replace_self_types(implementation, concrete_type)
+                    assert isinstance(method, FunctionDeclaration)
+                    expected_params = tuple(
+                        self._replace_self_types(item.type_annotation, concrete_type).name
+                        for item in signature.params
+                    )
+                    actual_params = tuple(item.type_annotation.name for item in method.params)
+                    if len(actual_params) != len(expected_params) or actual_params != expected_params:
+                        self._error(
+                            method.span,
+                            f"Method '{method_name}' for '{concrete_type}' must use parameter types ({', '.join(expected_params)}), got ({', '.join(actual_params)}).",
+                        )
+                    if not method.params or method.params[0].name != "self" or method.params[0].type_annotation.name != concrete_type:
+                        self._error(
+                            method.span,
+                            f"Implementation method '{method_name}' must declare its first parameter as 'self: {concrete_type}'.",
+                        )
+                    expected_return = self._replace_self_types(signature.return_type, concrete_type).name
+                    if method.return_type.name != expected_return:
+                        self._error(
+                            method.return_type.span,
+                            f"Method '{method_name}' for '{concrete_type}' must return '{expected_return}', got '{method.return_type.name}'.",
+                        )
+                    body = method.body
+                    params = method.params
+                    return_type = method.return_type
+                    span = method.span
+                else:
+                    assert signature.body is not None
+                    params = tuple(
+                        self._replace_self_types(item, concrete_type)
+                        for item in signature.params
+                    )
+                    return_type = self._replace_self_types(signature.return_type, concrete_type)
+                    body = self._replace_self_types(deepcopy(signature.body), concrete_type)
+                    span = signature.span
+
+                digest = sha256(
+                    (trait_name + "\\0" + concrete_type + "\\0" + method_name).encode("utf-8")
+                ).hexdigest()[:12]
+                generated_name = f"{_TRAIT_PREFIX}{digest}_{method_name}"
+                if generated_name in self._functions or generated_name in self._reserved_names:
+                    self._error(span, f"Generated trait method name '{generated_name}' conflicts with a declaration.")
+                    continue
+                generated = FunctionDeclaration(
+                    name=generated_name,
+                    name_token=replace(signature.name_token, lexeme=generated_name),
+                    params=tuple(params),
+                    return_type=return_type,
+                    body=body,
+                    span=span,
+                )
+                self._trait_method_functions.append(generated)
+                self._functions[generated_name] = generated
+                self._function_returns[generated_name] = return_type.name
+
+                canonical_type = self._canonical_type_name(concrete_type)
+                dispatch_key = (canonical_type, method_name)
+                if dispatch_key in self._method_dispatch:
+                    # Keep the receiver type legal; report ambiguity only if a
+                    # source expression actually attempts this unqualified call.
+                    self._method_dispatch[dispatch_key] = None
+                    self._method_return_types.pop(dispatch_key, None)
+                else:
+                    self._method_dispatch[dispatch_key] = generated_name
+                    self._method_return_types[dispatch_key] = return_type.name
+
+        # Validate generic target bounds after every impl has been registered so
+        # forward trait implementations are independent of declaration order.
+        for declaration in program.declarations:
+            if not isinstance(declaration, TraitImplementation):
+                continue
+            target_base, target_arguments, _target_rank = self._parse_type_shape(
+                declaration.type_annotation.name
+            )
+            if not target_arguments:
+                continue
+            target_template = self._generic_structs.get(target_base) or self._generic_enums.get(target_base)
+            if target_template is not None:
+                self._check_type_arguments(
+                    target_base,
+                    target_template.type_parameters,
+                    target_template.type_parameter_bounds,
+                    target_arguments,
+                    declaration.type_annotation.span,
+                )
 
     def _error(self, span: SourceSpan, message: str) -> None:
         self._diagnostics.append(Diagnostic(
@@ -291,14 +501,11 @@ class GenericSpecializer:
     def _satisfies_constraint(self, type_name: str, constraint: str) -> bool:
         """Evaluate a built-in static capability against one concrete type."""
         if constraint in self._custom_traits:
-            if (constraint, type_name) in self._trait_implementations:
-                return True
-            descriptor = self._type_descriptors.get(type_name)
-            if descriptor is not None:
-                owner, arguments, _kind = descriptor
-                original_name = owner + "<" + ",".join(arguments) + ">"
-                return (constraint, original_name) in self._trait_implementations
-            return False
+            canonical_type = self._canonical_type_name(type_name)
+            return (
+                (constraint, type_name) in self._trait_implementations
+                or (constraint, canonical_type) in self._trait_implementations
+            )
         base, arguments, rank = self._parse_type_shape(type_name)
         if rank:
             if constraint in {"Display", "Printable", "ArrayElement"}:
@@ -768,6 +975,88 @@ class GenericSpecializer:
         env: dict[str, str],
         substitutions: dict[str, str],
     ) -> Expression:
+        if isinstance(expr, MethodCallExpression):
+            receiver = self._rewrite_expression(expr.receiver, env, substitutions)
+            arguments = tuple(
+                self._rewrite_expression(item, env, substitutions)
+                for item in expr.arguments
+            )
+
+            # Preserve enum construction syntax, including the existing
+            # non-generic Enum.Variant(args) form and generic Enum<T>.Variant.
+            if isinstance(receiver, TypeApplicationExpression):
+                receiver = self._rewrite_expression(receiver, env, substitutions)
+            if isinstance(receiver, VariableExpression) and receiver.name in self._enums:
+                return EnumConstructorExpression(
+                    enum_name=receiver.name,
+                    enum_token=receiver.token,
+                    variant_name=expr.name,
+                    variant_token=expr.name_token,
+                    arguments=arguments,
+                    span=expr.span,
+                )
+            if isinstance(receiver, VariableExpression) and receiver.name in self._generic_enums:
+                template = self._generic_enums[receiver.name]
+                variant = next((item for item in template.variants if item.name == expr.name), None)
+                if variant is None:
+                    self._error(
+                        expr.span,
+                        f"Enum '{receiver.name}' has no variant '{expr.name}'.",
+                    )
+                    return expr
+                concrete = self._infer_generic_type_arguments(
+                    template.name,
+                    template.type_parameters,
+                    template.type_parameter_bounds,
+                    tuple(item.name for item in variant.payload_types),
+                    arguments,
+                    env,
+                    (),
+                    expr.span,
+                )
+                if concrete is None:
+                    return expr
+                generated = self._instantiate_generic_nominal(receiver.name, concrete, expr.span)
+                if generated is None:
+                    return expr
+                return EnumConstructorExpression(
+                    enum_name=generated,
+                    enum_token=replace(receiver.token, lexeme=generated),
+                    variant_name=expr.name,
+                    variant_token=expr.name_token,
+                    arguments=arguments,
+                    span=expr.span,
+                )
+
+            receiver_type = self._infer_expression_type(receiver, env)
+            if receiver_type is None:
+                self._error(
+                    expr.span,
+                    f"Cannot resolve receiver type for method '{expr.name}'.",
+                )
+                return expr
+            canonical_type = self._canonical_type_name(receiver_type)
+            dispatch_key = (canonical_type, expr.name)
+            if dispatch_key not in self._method_dispatch:
+                self._error(
+                    expr.span,
+                    f"Type '{canonical_type}' has no available trait method '{expr.name}'.",
+                )
+                return expr
+            target = self._method_dispatch[dispatch_key]
+            if target is None:
+                self._error(
+                    expr.span,
+                    f"Ambiguous method '{expr.name}' for type '{canonical_type}'; multiple implemented traits provide this name.",
+                )
+                return expr
+            return FunctionCallExpression(
+                callee=target,
+                callee_token=replace(expr.name_token, lexeme=target),
+                arguments=(receiver, *arguments),
+                span=expr.span,
+            )
+
         if isinstance(expr, FunctionCallExpression):
             args = tuple(self._rewrite_expression(a, env, substitutions) for a in expr.arguments)
             rewritten = replace(expr, arguments=args) if args != expr.arguments else expr
@@ -1084,6 +1373,14 @@ class GenericSpecializer:
             return left
         if isinstance(expr, MatchExpression):
             return self._infer_expression_type(expr.arms[0].body, env) if expr.arms else None
+        if isinstance(expr, MethodCallExpression):
+            if isinstance(expr.receiver, VariableExpression) and expr.receiver.name in self._enums:
+                return expr.receiver.name
+            receiver_type = self._infer_expression_type(expr.receiver, env)
+            if receiver_type is None:
+                return None
+            canonical_type = self._canonical_type_name(receiver_type)
+            return self._method_return_types.get((canonical_type, expr.name))
         if isinstance(expr, FunctionCallExpression):
             if expr.callee in self._specialized_returns: return self._specialized_returns[expr.callee]
             if expr.callee in self._structs: return expr.callee

@@ -35,7 +35,7 @@ _WORD_TYPES = {
     TokenType.FN, TokenType.LET, TokenType.RETURN, TokenType.IF, TokenType.ELSE,
     TokenType.WHILE, TokenType.FOR, TokenType.BREAK, TokenType.CONTINUE,
     TokenType.PRINT, TokenType.IMPORT, TokenType.STRUCT, TokenType.ENUM,
-    TokenType.MATCH, TokenType.TRUE, TokenType.FALSE, TokenType.TYPE_INT,
+    TokenType.TRAIT, TokenType.IMPL, TokenType.MATCH, TokenType.TRUE, TokenType.FALSE, TokenType.TYPE_INT,
     TokenType.TYPE_FLOAT, TokenType.TYPE_BOOL, TokenType.TYPE_STRING,
     TokenType.TYPE_VOID, TokenType.AND, TokenType.OR, TokenType.NOT,
 }

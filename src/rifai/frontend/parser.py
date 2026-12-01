@@ -16,6 +16,8 @@ from rifai.frontend.ast_nodes import (
     ExpressionStatement,
     FunctionCallExpression,
     FunctionDeclaration,
+    MethodCallExpression,
+    TraitMethodSignature,
     LambdaExpression,
     TypeApplicationExpression,
     GroupingExpression,
@@ -109,6 +111,15 @@ class Parser:
             self._tokens = tuple(tokens)
         self._index = 0
         self._diagnostics: list[Diagnostic] = []
+        # Enum declarations are collected from the complete token stream so
+        # constructors stay distinguishable from receiver methods even when
+        # an enum is declared later in the source file.
+        self._enum_names = {
+            self._tokens[index + 1].lexeme
+            for index, token in enumerate(self._tokens[:-1])
+            if token.token_type is TokenType.ENUM
+            and self._tokens[index + 1].token_type is TokenType.IDENTIFIER
+        }
 
     def parse(self) -> ParseResult:
         """Parse the token stream into a Program AST and accumulated diagnostics."""
@@ -226,29 +237,81 @@ class Parser:
         keyword = self._consume(TokenType.TRAIT, "Expected 'trait'.")
         name = self._consume(TokenType.IDENTIFIER, "Expected trait name.")
         self._consume(TokenType.LEFT_BRACE, "Expected '{' after trait name.")
-        if not self._check(TokenType.RIGHT_BRACE):
-            raise self._error(
-                self._peek(),
-                "Phase 30 traits are capability markers; method signatures are not allowed in this declaration.",
-            )
+        methods: list[TraitMethodSignature] = []
+        while not self._check(TokenType.RIGHT_BRACE) and not self._is_at_end():
+            method = self._consume(TokenType.FN, "Expected a trait method declaration.")
+            method_name = self._consume(TokenType.IDENTIFIER, "Expected trait method name.")
+            if self._check(TokenType.LESS):
+                raise self._error(self._peek(), "Generic trait methods are not supported in this version.")
+            self._consume(TokenType.LEFT_PAREN, "Expected '(' after trait method name.")
+            params: list[Parameter] = []
+            if not self._check(TokenType.RIGHT_PAREN):
+                while True:
+                    param_name = self._consume(TokenType.IDENTIFIER, "Expected trait method parameter name.")
+                    self._consume(TokenType.COLON, "Expected ':' after trait method parameter name.")
+                    param_type = self._parse_type_annotation("Expected trait method parameter type.")
+                    params.append(Parameter(
+                        name=param_name.lexeme,
+                        name_token=param_name,
+                        type_annotation=param_type,
+                        span=SourceSpan.between(param_name, param_type.span),
+                    ))
+                    if self._match(TokenType.COMMA) is None:
+                        break
+            self._consume(TokenType.RIGHT_PAREN, "Expected ')' after trait method parameters.")
+            self._consume(TokenType.ARROW, "Expected '->' before trait method return type.")
+            return_type = self._parse_type_annotation("Expected trait method return type.")
+            body = self._parse_block() if self._check(TokenType.LEFT_BRACE) else None
+            end: Token | SourceSpan
+            if body is None:
+                end = self._consume(TokenType.SEMICOLON, "Expected ';' after trait method signature.")
+            else:
+                end = body.span
+            methods.append(TraitMethodSignature(
+                name=method_name.lexeme,
+                name_token=method_name,
+                params=tuple(params),
+                return_type=return_type,
+                span=SourceSpan.between(method, end),
+                body=body,
+            ))
         close = self._consume(TokenType.RIGHT_BRACE, "Expected '}' after trait declaration.")
         return TraitDeclaration(
             name=name.lexeme,
             name_token=name,
             span=SourceSpan.between(keyword, close),
+            methods=tuple(methods),
         )
 
     def _parse_trait_implementation(self) -> TraitImplementation:
         keyword = self._consume(TokenType.IMPL, "Expected 'impl'.")
         trait = self._consume(TokenType.IDENTIFIER, "Expected trait name after 'impl'.")
+        trait_name = trait.lexeme
+        while self._match(TokenType.DOUBLE_COLON) is not None:
+            part = self._consume(TokenType.IDENTIFIER, "Expected trait name after '::'.")
+            trait_name += "::" + part.lexeme
         self._consume(TokenType.FOR, "Expected 'for' in trait implementation.")
         concrete_type = self._parse_type_annotation("Expected a concrete type after 'for'.")
-        semi = self._consume(TokenType.SEMICOLON, "Expected ';' after trait implementation.")
+        if semi := self._match(TokenType.SEMICOLON):
+            return TraitImplementation(
+                trait_name=trait_name,
+                trait_token=trait,
+                type_annotation=concrete_type,
+                span=SourceSpan.between(keyword, semi),
+            )
+        self._consume(TokenType.LEFT_BRACE, "Expected ';' or '{' after trait implementation target.")
+        methods: list[FunctionDeclaration] = []
+        while not self._check(TokenType.RIGHT_BRACE) and not self._is_at_end():
+            if not self._check(TokenType.FN):
+                raise self._error(self._peek(), "Expected a method function inside trait implementation.")
+            methods.append(self._parse_function_declaration())
+        close = self._consume(TokenType.RIGHT_BRACE, "Expected '}' after trait implementation.")
         return TraitImplementation(
-            trait_name=trait.lexeme,
+            trait_name=trait_name,
             trait_token=trait,
             type_annotation=concrete_type,
-            span=SourceSpan.between(keyword, semi),
+            span=SourceSpan.between(keyword, close),
+            methods=tuple(methods),
         )
 
     def _parse_import_declaration(self) -> ImportDeclaration:
@@ -388,9 +451,17 @@ class Parser:
             names.append(name)
             parameter_bounds: list[str] = []
             if self._match(TokenType.COLON) is not None:
-                parameter_bounds.append(self._consume(TokenType.IDENTIFIER, "Expected type constraint name.").lexeme)
+                def parse_constraint(message: str) -> str:
+                    first = self._consume(TokenType.IDENTIFIER, message)
+                    name = first.lexeme
+                    while self._match(TokenType.DOUBLE_COLON) is not None:
+                        part = self._consume(TokenType.IDENTIFIER, "Expected constraint name after '::'.")
+                        name += "::" + part.lexeme
+                    return name
+                parameter_bounds.append(parse_constraint("Expected type constraint name."))
                 while self._match(TokenType.PLUS) is not None:
-                    parameter_bounds.append(self._consume(TokenType.IDENTIFIER, "Expected type constraint after '+'.").lexeme)
+                    parameter_bounds.append(parse_constraint("Expected type constraint after '+'."))
+
             bounds.append(tuple(parameter_bounds))
             if self._match(TokenType.COMMA) is None:
                 break
@@ -1059,29 +1130,41 @@ class Parser:
                         arguments=arguments,
                         span=SourceSpan.between(expression.span, close),
                     )
-                elif isinstance(expression, MemberExpression) and (
-                    isinstance(expression.object, VariableExpression)
-                    or isinstance(expression.object, TypeApplicationExpression)
-                ):
-                    enum_object = expression.object
-                    expression = EnumConstructorExpression(
-                        enum_name=enum_object.name,
-                        enum_token=(
-                            enum_object.name_token
-                            if isinstance(enum_object, TypeApplicationExpression)
-                            else enum_object.token
-                        ),
-                        variant_name=expression.name,
-                        variant_token=expression.name_token,
-                        arguments=arguments,
-                        span=SourceSpan.between(expression.span, close),
-                        type_arguments=(
-                            enum_object.type_arguments
-                            if isinstance(enum_object, TypeApplicationExpression) else ()
-                        ),
-                    )
+                elif isinstance(expression, MemberExpression):
+                    if isinstance(expression.object, TypeApplicationExpression):
+                        enum_object = expression.object
+                        expression = EnumConstructorExpression(
+                            enum_name=enum_object.name,
+                            enum_token=enum_object.name_token,
+                            variant_name=expression.name,
+                            variant_token=expression.name_token,
+                            arguments=arguments,
+                            span=SourceSpan.between(expression.span, close),
+                            type_arguments=enum_object.type_arguments,
+                        )
+                    elif (
+                        isinstance(expression.object, VariableExpression)
+                        and expression.object.name in self._enum_names
+                    ):
+                        enum_object = expression.object
+                        expression = EnumConstructorExpression(
+                            enum_name=enum_object.name,
+                            enum_token=enum_object.token,
+                            variant_name=expression.name,
+                            variant_token=expression.name_token,
+                            arguments=arguments,
+                            span=SourceSpan.between(expression.span, close),
+                        )
+                    else:
+                        expression = MethodCallExpression(
+                            receiver=expression.object,
+                            name=expression.name,
+                            name_token=expression.name_token,
+                            arguments=arguments,
+                            span=SourceSpan.between(expression.span, close),
+                        )
                 else:
-                    raise self._error(self._previous(), "Only functions and enum variants can be called.")
+                    raise self._error(self._previous(), "Only functions, methods, and enum variants can be called.")
                 continue
             if self._match(TokenType.LEFT_BRACKET) is not None:
                 index = self._parse_expression()

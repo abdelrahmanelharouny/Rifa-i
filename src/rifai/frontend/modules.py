@@ -20,6 +20,8 @@ from rifai.frontend.ast_nodes import (
     Program,
     SourceSpan,
     StructDeclaration,
+    TraitDeclaration,
+    TraitImplementation,
     TypeAnnotation,
     TypeApplicationExpression,
     VariableDeclaration,
@@ -67,7 +69,7 @@ class ModuleResolver:
 
     @staticmethod
     def _decl_name(declaration: object) -> str | None:
-        if isinstance(declaration, (FunctionDeclaration, StructDeclaration, EnumDeclaration, VariableDeclaration)):
+        if isinstance(declaration, (FunctionDeclaration, StructDeclaration, EnumDeclaration, VariableDeclaration, TraitDeclaration)):
             return declaration.name
         return None
 
@@ -246,6 +248,48 @@ class ModuleResolver:
     ) -> object:
         if isinstance(value, TypeAnnotation):
             return replace(value, name=_TYPE_PART.sub(lambda match: resolve_name(match.group(0)), value.name))
+        if isinstance(value, TraitDeclaration):
+            return replace(
+                value,
+                name=resolve_name(value.name),
+                methods=tuple(self._rewrite(item, resolve_name) for item in value.methods),
+            )
+        if isinstance(value, TraitImplementation):
+            return replace(
+                value,
+                trait_name=resolve_name(value.trait_name),
+                type_annotation=self._rewrite(value.type_annotation, resolve_name),
+                methods=tuple(self._rewrite(item, resolve_name) for item in value.methods),
+            )
+        if isinstance(value, StructDeclaration):
+            return replace(
+                value,
+                fields=tuple(self._rewrite(item, resolve_name) for item in value.fields),
+                type_parameter_bounds=tuple(
+                    tuple(resolve_name(bound) for bound in group)
+                    for group in value.type_parameter_bounds
+                ),
+            )
+        if isinstance(value, EnumDeclaration):
+            return replace(
+                value,
+                variants=tuple(self._rewrite(item, resolve_name) for item in value.variants),
+                type_parameter_bounds=tuple(
+                    tuple(resolve_name(bound) for bound in group)
+                    for group in value.type_parameter_bounds
+                ),
+            )
+        if isinstance(value, FunctionDeclaration):
+            return replace(
+                value,
+                params=tuple(self._rewrite(item, resolve_name) for item in value.params),
+                return_type=self._rewrite(value.return_type, resolve_name),
+                body=self._rewrite(value.body, resolve_name),
+                type_parameter_bounds=tuple(
+                    tuple(resolve_name(bound) for bound in group)
+                    for group in value.type_parameter_bounds
+                ),
+            )
         if isinstance(value, FunctionCallExpression):
             return replace(
                 value,

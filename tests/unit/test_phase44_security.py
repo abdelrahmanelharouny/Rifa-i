@@ -10,6 +10,7 @@ from rifai.bytecode.serializer import BytecodeFormatError
 from rifai.frontend.lexer import Lexer
 from rifai.frontend.parser import Parser
 from rifai.lsp import read_message, serve
+from rifai.json_limits import enforce_json_nesting_limit
 from rifai.vm.dap import DAPProtocolError, RifaIDebugAdapter
 from rifai.vm.machine import MAX_RUNTIME_VALUE_NESTING
 
@@ -121,6 +122,13 @@ def test_dap_rejects_excessively_nested_json_before_decoding() -> None:
         assert "nesting exceeds the limit" in str(exc)
     else:
         raise AssertionError("Deeply nested DAP JSON unexpectedly decoded.")
+
+def test_json_depth_guard_ignores_brackets_and_escaped_quotes_inside_strings() -> None:
+    payload = json.dumps(
+        {"text": 'brackets []{} plus quotes " and backslashes \\' * 20}
+    )
+    enforce_json_nesting_limit(payload)
+
 
 def test_deterministic_source_fuzz_corpus_never_escapes_parser_diagnostics() -> None:
     generator = random.Random(0x44_2026)

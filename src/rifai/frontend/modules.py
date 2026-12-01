@@ -260,6 +260,10 @@ class ModuleResolver:
                 trait_name=resolve_name(value.trait_name),
                 type_annotation=self._rewrite(value.type_annotation, resolve_name),
                 methods=tuple(self._rewrite(item, resolve_name) for item in value.methods),
+                associated_types=tuple(
+                    (name, self._rewrite(annotation, resolve_name))
+                    for name, annotation in value.associated_types
+                ),
             )
         if isinstance(value, StructDeclaration):
             return replace(

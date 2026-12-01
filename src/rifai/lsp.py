@@ -20,6 +20,7 @@ from rifai.frontend.semantic import SemanticAnalyzer
 from rifai.frontend.generics import GenericSpecializer
 from rifai.frontend.modules import ModuleResolver
 from rifai.compiler import Compiler
+from rifai.json_limits import JSONNestingError, enforce_json_nesting_limit
 from rifai.frontend.ast_nodes import ImportDeclaration
 from rifai.frontend.symbol_table import FunctionSymbol, VariableSymbol
 from rifai.frontend.tokens import Token, TokenType
@@ -654,8 +655,10 @@ def serve(input_stream: BinaryIO | None = None, output_stream: BinaryIO | None =
         if body is None:
             break
         try:
-            message = json.loads(body.decode("utf-8"))
-        except (UnicodeDecodeError, json.JSONDecodeError, RecursionError) as exc:
+            decoded = body.decode("utf-8")
+            enforce_json_nesting_limit(decoded)
+            message = json.loads(decoded)
+        except (UnicodeDecodeError, json.JSONDecodeError, JSONNestingError, RecursionError) as exc:
             write_message(target, {"jsonrpc": "2.0", "id": None,
                                    "error": {"code": -32700, "message": f"Parse error: {exc}"}})
             continue

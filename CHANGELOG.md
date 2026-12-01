@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.44.0 — Phase 43
+
+- Added Rifa'i TwinSpec, a tooling-only property-testing and differential-verification runner for the reference VM and Native C11 backend.
+- Added deterministic int, float, bool, and string generators with reproducible seeds and per-property case counts.
+- Added automatic failure isolation/shrinking and persisted minimized Rifa'i reproducers plus machine-readable JSON reports.
+- Added the `rifai twinspec` CLI command and `rifai-twinspec` console entrypoint.
+- Preserved the Phase 42 language feature freeze: no source syntax, bytecode v8, runtime semantics, native ABI, package protocol, or mandatory runtime dependencies changed.
+
 ## 0.43.0 — Phase 42
 
 - Completed a production audit of the language, bytecode, VM/native targets, package ecosystem, and distribution workflow.

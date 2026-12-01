@@ -80,7 +80,13 @@ isolated environment, checks these resources, and executes a small program.
    artifacts.
 
 The workflow rejects a release tag that does not match the Python package
-version. It does not create or publish a GitHub release on its own.
+version. Before building any release artifacts, it runs the strict
+production-acceptance audit and refuses to proceed while the license or any
+owner-controlled release attestation is missing. It does not create or publish
+a GitHub release on its own.
+
+See [the production acceptance guide](production-acceptance.md) for the
+repository audit, required owner attestations, and clean-machine checklist.
 
 ## Optional PyPI publishing
 
@@ -141,3 +147,21 @@ requires an authorized publisher account and secret token.
 - [ ] PyPI trusted publishing is configured before enabling the opt-in
       publishing variable.
 - [ ] VSIX is installed and smoke-tested before Marketplace distribution.
+
+
+## Strict production preflight attestations
+
+Before publishing a GitHub Release, verify the external prerequisites in
+`docs/production-acceptance.md`. Record each completed verification as a
+repository Actions variable with the literal value `true`:
+
+- `RIFAI_PYPI_OWNERSHIP_VERIFIED`
+- `RIFAI_PYPI_TRUSTED_PUBLISHER_VERIFIED`
+- `RIFAI_VSCODE_MARKETPLACE_VERIFIED`
+- `RIFAI_MAIN_PROTECTION_ENABLED`
+- `RIFAI_LOCAL_ACCEPTANCE_COMPLETE`
+
+The release workflow passes these values to the strict audit. Missing or
+non-true values stop artifact generation. These variables are owner
+attestations and are not substitutes for checking the actual account,
+environment, branch rules, or local test evidence.

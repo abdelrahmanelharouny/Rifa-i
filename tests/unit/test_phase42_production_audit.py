@@ -16,7 +16,7 @@ def _read(relative_path: str) -> str:
 def test_phase42_package_metadata_and_runtime_version_match() -> None:
     project = tomllib.loads(_read("pyproject.toml"))["project"]
     assert project["name"] == "rifai"
-    assert project["version"] == rifai.__version__ == "0.47.0"
+    assert project["version"] == rifai.__version__ == "0.48.0"
     assert project["requires-python"] == ">=3.11"
     assert project["dependencies"] == []
 

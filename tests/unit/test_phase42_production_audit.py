@@ -49,4 +49,7 @@ def test_feature_freeze_and_publication_gates_are_documented() -> None:
     assert "frozen for the 1.0 candidate" in report
     assert "no Python package license" in report
     assert "1.0 candidate feature freeze" in release
+    assert "Bytecode v9" in release
+    assert "v1–v9" in release
+    assert "closed effect rows" in release
     assert "PYPI_PUBLISH_ENABLED=true" in release

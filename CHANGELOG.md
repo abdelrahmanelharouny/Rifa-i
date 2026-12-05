@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.54.0 — Phase 53
+
+- Added bounded recursive TwinSpec generators and multi-field numeric reference models.
+- Added self-contained replay ZIPs for minimized TwinSpec failures.
+- Replaced generic collection insertion sort with stable O(n log n) bottom-up merge sort.
+- Added opt-in Native function/source-line profiling with allocation, GC, and call-depth evidence.
+- Added deterministic isolated mutation fuzz campaigns and reproducible collection benchmarks.
+- Enabled repository Assurance for VM and Native and validated reports against the published JSON Schema.
+- Preserved old Assurance v1 report compatibility and included resolved Native compiler identity in new fingerprints.
+- Preserved frozen syntax, type-system rules, bytecode v8, Native ABI v1, and package protocol v1.
+
 ## 0.53.0 — Phase 52
 
 - Added timestamped Assurance provenance with a stable configuration fingerprint, manifest SHA-256, report identifier, execution duration, Git revision, and allowlisted GitHub Actions context.

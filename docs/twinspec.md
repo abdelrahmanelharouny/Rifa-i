@@ -304,11 +304,14 @@ with the changed prefix. Minimized stateful artifacts include both the initial
 and minimized sequences, the failed step indices, and an executable Rifa'i
 reproducer.
 
-A minimized .rif file is directly runnable when the property uses inline
-source or has no relative module dependencies. When `source_file` imports
-other local modules, keep the reproducer within the same project/module layout
-or replay it using the original project sources; the JSON report records the
-source suite and inputs needed to reconstruct the test.
+A minimized `.rif` file remains available as a lightweight reproducer. Each
+failure also attempts to create a `*-replay.zip` bundle containing the suite,
+the minimized source, and the project's relative `.rif`/`.toml` source and
+manifest files. Extract the archive without changing its `project/` layout,
+then run the command recorded in `REPLAY.txt`. Bundles are bounded to a
+32 MiB source snapshot and at most 4096 project source/configuration files;
+external binaries, Python environments, and registry packages are not
+vendored.
 
 ## Execution model and limitations
 
@@ -316,8 +319,16 @@ source suite and inputs needed to reconstruct the test.
   execute sequentially in one fresh VM execution and one fresh native process.
 - A stateful property runs each generated sequence in a separate fresh process;
   its steps share mutable globals and heap state within that sequence.
-- The numeric model validates scalar state transitions. It is not a general
-  interpreter for arbitrary user-defined model code.
+- The reference model supports the original scalar `state_initial` /
+  `state_transition` form and bounded structured models with 1–32 numeric
+  fields. A structured initial state is a TOML inline table; its transition
+  table defines one safe arithmetic expression per field, using pre-state
+  names such as `state_balance` and numeric generated inputs. The expressions
+  are parsed and evaluated through a restricted AST; `eval`, calls, attribute
+  access, indexing, and arbitrary host execution are not supported.
+- Generator trees can nest arrays, structs, and enum payloads. Definitions
+  are bounded to depth 8 and 256 generator nodes per property. Existing
+  `element_kind` array syntax remains valid.
 - File I/O is disabled for both targets by TwinSpec.
 - The VM uses its existing logical bytecode-step limit; the Native target uses
   its existing IR-operation budget. Their counters are not interchangeable.
@@ -341,3 +352,47 @@ source suite and inputs needed to reconstruct the test.
 TwinSpec is an independent verification layer over the Phase 42 frozen
 language contract. Adding or changing language syntax, bytecode, or runtime
 semantics is outside its scope.
+
+
+## Phase 53: nested composite generators and structured reference models
+
+Array generators can use an inline `element` generator instead of the legacy
+primitive `element_kind`:
+
+```toml
+[[properties.generator]]
+name = "nodes"
+kind = "array"
+min_items = 1
+max_items = 4
+element = { kind = "struct", type = "Node", fields = [
+  { name = "labels", kind = "array", min_items = 0, max_items = 3,
+    element = { kind = "string", min_length = 1, max_length = 8 } },
+  { name = "point", kind = "struct", type = "Point", fields = [
+    { name = "x", kind = "int", min = -20, max = 20 }
+  ] }
+] }
+```
+
+Struct fields and enum payloads use the same recursive generator definitions.
+Generation, rendering, and shrinking preserve nested arrays and nominal
+constructors. The parser enforces depth and node budgets before generating any
+values.
+
+For multiple related model fields, define matching tables:
+
+```toml
+state_initial = { balance = 100, revision = 0 }
+state_transition = { balance = "state_balance - amount", revision = "state_revision + 1" }
+```
+
+A property can reference `{state_balance}` and `{model_balance}` in safe
+contracts and use the resulting model values in its boolean assertion. All
+fields transition atomically from the same pre-state snapshot; one transition
+cannot accidentally read another field's just-updated value.
+
+Failure ZIPs preserve the relative locations of project `.rif` and `.toml`
+files where a project root can be identified. Shrinking remains deterministic
+and budget-limited: the result is a practical minimized reproducer, not a
+mathematical guarantee of a globally smallest counterexample. The generated
+bundle is a replay aid, not a replacement for external toolchains or packages.

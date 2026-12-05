@@ -11,7 +11,6 @@
     "project",
     "environment",
     "configuration",
-    "metadata",
     "summary",
     "checks"
   ],
@@ -262,6 +261,32 @@
                 "environment",
                 "auto-detect"
               ]
+            },
+            "native_compiler_identity": {
+              "type": [
+                "object",
+                "null"
+              ],
+              "required": [
+                "executable",
+                "resolved_path",
+                "version"
+              ],
+              "properties": {
+                "executable": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "resolved_path": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "version": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "additionalProperties": false
             }
           },
           "additionalProperties": true

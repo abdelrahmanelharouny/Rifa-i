@@ -19,6 +19,7 @@ import subprocess
 import sys
 import tempfile
 import tomllib
+import zipfile
 from collections.abc import Callable, Sequence
 from decimal import Decimal
 from functools import lru_cache
@@ -88,8 +89,8 @@ class PropertySpec:
     mode: str = "property"
     min_steps: int = 1
     max_steps: int = 16
-    state_initial: int | float | None = None
-    state_transition: str = ""
+    state_initial: int | float | dict[str, int | float] | None = None
+    state_transition: str | dict[str, str] = ""
     contracts: tuple[ContractSpec, ...] = ()
 
 
@@ -173,7 +174,28 @@ def _valid_type_expression(value: Any) -> bool:
     return angle_depth == 0 and square_depth == 0
 
 
-def _parse_generator(data: Any, property_name: str) -> GeneratorSpec:
+MAX_GENERATOR_DEPTH = 8
+MAX_GENERATOR_NODES = 256
+
+
+def _parse_generator(
+    data: Any,
+    property_name: str,
+    *,
+    _depth: int = 0,
+    _node_budget: list[int] | None = None,
+) -> GeneratorSpec:
+    if _depth > MAX_GENERATOR_DEPTH:
+        raise TwinSpecError(
+            f"Generator nesting exceeds the maximum depth of {MAX_GENERATOR_DEPTH}."
+        )
+    if _node_budget is None:
+        _node_budget = [0]
+    _node_budget[0] += 1
+    if _node_budget[0] > MAX_GENERATOR_NODES:
+        raise TwinSpecError(
+            f"A property may define at most {MAX_GENERATOR_NODES} generator nodes."
+        )
     if not isinstance(data, dict):
         raise TwinSpecError(f"Every generator in property {property_name!r} must be a TOML table.")
     name = data.get("name")
@@ -182,22 +204,45 @@ def _parse_generator(data: Any, property_name: str) -> GeneratorSpec:
         raise TwinSpecError(f"Generator names in {property_name!r} must be Rifa'i identifiers.")
 
     if kind == "array":
-        allowed = {"name", "kind", "element_kind", "min", "max", "min_items", "max_items", "element_min_length", "element_max_length", "alphabet"}
+        allowed = {
+            "name", "kind", "element", "element_kind", "min", "max",
+            "min_items", "max_items", "element_min_length",
+            "element_max_length", "alphabet",
+        }
         unknown = sorted(set(data) - allowed)
         if unknown:
             raise TwinSpecError(f"Unknown array generator option(s): {', '.join(unknown)}.")
-        element_kind = data.get("element_kind", "int")
-        if not isinstance(element_kind, str) or element_kind not in {"int", "float", "bool", "string"}:
-            raise TwinSpecError(f"Array generator {name!r} needs a primitive element_kind.")
-        element_data = {"name": "item", "kind": element_kind}
-        for option in ("min", "max", "alphabet"):
-            if option in data:
-                element_data[option] = data[option]
-        if "element_min_length" in data:
-            element_data["min_length"] = data["element_min_length"]
-        if "element_max_length" in data:
-            element_data["max_length"] = data["element_max_length"]
-        element = _parse_generator(element_data, property_name)
+        if "element" in data:
+            legacy_options = {
+                "element_kind", "min", "max", "element_min_length",
+                "element_max_length", "alphabet",
+            }
+            if legacy_options.intersection(data):
+                raise TwinSpecError(
+                    f"Array generator {name!r} cannot mix 'element' with legacy element options."
+                )
+            element_data = data["element"]
+            if not isinstance(element_data, dict):
+                raise TwinSpecError(f"Array generator {name!r} element must be an inline table.")
+            element_data = dict(element_data)
+            element_data.setdefault("name", "item")
+        else:
+            element_kind = data.get("element_kind", "int")
+            if not isinstance(element_kind, str) or element_kind not in {"int", "float", "bool", "string"}:
+                raise TwinSpecError(
+                    f"Array generator {name!r} needs a primitive element_kind or an inline element generator."
+                )
+            element_data = {"name": "item", "kind": element_kind}
+            for option in ("min", "max", "alphabet"):
+                if option in data:
+                    element_data[option] = data[option]
+            if "element_min_length" in data:
+                element_data["min_length"] = data["element_min_length"]
+            if "element_max_length" in data:
+                element_data["max_length"] = data["element_max_length"]
+        element = _parse_generator(
+            element_data, property_name, _depth=_depth + 1, _node_budget=_node_budget
+        )
         min_length = data.get("min_items", 0)
         max_length = data.get("max_items", 8)
         if type(min_length) is not int or type(max_length) is not int:
@@ -230,10 +275,11 @@ def _parse_generator(data: Any, property_name: str) -> GeneratorSpec:
             if field_name in names:
                 raise TwinSpecError(f"Struct generator {name!r} has duplicate field {field_name!r}.")
             names.add(field_name)
-            field_kind = field_data.get("kind")
-            if not isinstance(field_kind, str) or field_kind not in {"int", "float", "bool", "string"}:
-                raise TwinSpecError(f"Struct field {field_name!r} must use a primitive kind.")
-            fields.append(_parse_generator(field_data, property_name))
+            if not isinstance(field_data.get("kind"), str):
+                raise TwinSpecError(f"Struct field {field_name!r} needs a generator kind.")
+            fields.append(_parse_generator(
+                field_data, property_name, _depth=_depth + 1, _node_budget=_node_budget
+            ))
         return GeneratorSpec(name, "struct", fields=tuple(fields), type_name=type_name)
 
     if kind == "enum":
@@ -263,11 +309,17 @@ def _parse_generator(data: Any, property_name: str) -> GeneratorSpec:
                 raise TwinSpecError(f"Enum variant {variant_name!r} fields must be an array.")
             parsed_fields: list[GeneratorSpec] = []
             for field_index, field_data in enumerate(raw_fields, start=1):
-                field_kind = field_data.get("kind") if isinstance(field_data, dict) else None
-                if not isinstance(field_kind, str) or field_kind not in {"int", "float", "bool", "string"}:
-                    raise TwinSpecError(f"Enum variant {variant_name!r} field #{field_index} must use a primitive kind.")
+                if not isinstance(field_data, dict) or not isinstance(field_data.get("kind"), str):
+                    raise TwinSpecError(
+                        f"Enum variant {variant_name!r} field #{field_index} needs a generator kind."
+                    )
+                payload_generator = dict(field_data)
+                payload_generator.setdefault("name", f"arg{field_index}")
                 parsed_fields.append(_parse_generator(
-                    {"name": f"arg{field_index}", **field_data}, property_name
+                    payload_generator,
+                    property_name,
+                    _depth=_depth + 1,
+                    _node_budget=_node_budget,
                 ))
             variants.append(VariantSpec(variant_name, tuple(parsed_fields)))
         return GeneratorSpec(name, "enum", variants=tuple(variants), type_name=type_name)
@@ -398,13 +450,45 @@ def load_suite(path: str | Path, *, cases_override: int | None = None) -> SuiteS
             raise TwinSpecError(f"Property {name!r} step bounds must satisfy 1 <= min_steps <= max_steps <= 256.")
         state_initial = raw.get("state_initial")
         state_transition = raw.get("state_transition", "")
+        structured_state = isinstance(state_initial, dict)
+        state_fields: set[str] = set()
         if mode == "stateful":
-            if type(state_initial) not in {int, float} or isinstance(state_initial, bool):
-                raise TwinSpecError(f"Stateful property {name!r} needs a numeric state_initial.")
-            if isinstance(state_initial, float) and not math.isfinite(state_initial):
-                raise TwinSpecError(f"Stateful property {name!r} state_initial must be finite.")
-            if not isinstance(state_transition, str) or not state_transition.strip():
-                raise TwinSpecError(f"Stateful property {name!r} needs a safe state_transition expression.")
+            if structured_state:
+                if not state_initial or len(state_initial) > 32:
+                    raise TwinSpecError(
+                        f"Stateful property {name!r} structured state needs 1 to 32 fields."
+                    )
+                for field_name, field_value in state_initial.items():
+                    if not isinstance(field_name, str) or not _IDENTIFIER.fullmatch(field_name):
+                        raise TwinSpecError(
+                            f"Stateful property {name!r} has an invalid state field name."
+                        )
+                    if type(field_value) not in {int, float} or (
+                        isinstance(field_value, float) and not math.isfinite(field_value)
+                    ):
+                        raise TwinSpecError(
+                            f"State field {field_name!r} must start with a finite number."
+                        )
+                state_fields = set(state_initial)
+                if not isinstance(state_transition, dict) or set(state_transition) != state_fields:
+                    raise TwinSpecError(
+                        f"Structured state_transition must define exactly these fields: "
+                        + ", ".join(sorted(state_fields)) + "."
+                    )
+                for field_name, transition in state_transition.items():
+                    if not isinstance(transition, str) or not transition.strip():
+                        raise TwinSpecError(
+                            f"State transition for {field_name!r} must be a non-empty expression."
+                        )
+            else:
+                if type(state_initial) not in {int, float} or isinstance(state_initial, bool):
+                    raise TwinSpecError(
+                        f"Stateful property {name!r} needs a numeric or structured state_initial."
+                    )
+                if isinstance(state_initial, float) and not math.isfinite(state_initial):
+                    raise TwinSpecError(f"Stateful property {name!r} state_initial must be finite.")
+                if not isinstance(state_transition, str) or not state_transition.strip():
+                    raise TwinSpecError(f"Stateful property {name!r} needs a safe state_transition expression.")
         elif "state_initial" in raw or "state_transition" in raw:
             raise TwinSpecError(f"Property {name!r} state model fields are only valid when mode='stateful'.")
 
@@ -413,7 +497,11 @@ def load_suite(path: str | Path, *, cases_override: int | None = None) -> SuiteS
             raise TwinSpecError(
                 f"Property {name!r} must define at least one [[properties.generator]] table."
             )
-        generators = tuple(_parse_generator(item, name) for item in raw_generators)
+        generator_node_budget = [0]
+        generators = tuple(
+            _parse_generator(item, name, _node_budget=generator_node_budget)
+            for item in raw_generators
+        )
         generator_names = [item.name for item in generators]
         if len(generator_names) != len(set(generator_names)):
             raise TwinSpecError(f"Property {name!r} has duplicate generator names.")
@@ -451,7 +539,13 @@ def load_suite(path: str | Path, *, cases_override: int | None = None) -> SuiteS
             contract_placeholders = set(_PLACEHOLDER.findall(contract_expression))
             contract_available = set(generator_names)
             if mode == "stateful":
-                contract_available.update({"state", "model"})
+                if structured_state:
+                    contract_available.update(
+                        {f"state_{field}" for field in state_fields}
+                        | {f"model_{field}" for field in state_fields}
+                    )
+                else:
+                    contract_available.update({"state", "model"})
             missing_contract_values = sorted(contract_placeholders - contract_available)
             if missing_contract_values:
                 raise TwinSpecError(
@@ -459,13 +553,22 @@ def load_suite(path: str | Path, *, cases_override: int | None = None) -> SuiteS
                     + ", ".join(missing_contract_values) + "."
                 )
             if contract_kind == "precondition":
-                if "model" in contract_placeholders:
+                model_placeholders = (
+                    {f"model_{field}" for field in state_fields}
+                    if structured_state else {"model"}
+                )
+                if contract_placeholders.intersection(model_placeholders):
                     raise TwinSpecError(
-                        f"Precondition {contract_name!r} must use pre-operation {{state}}, not post-operation {{model}}."
+                        f"Precondition {contract_name!r} must use pre-operation state, not post-operation model values."
                     )
+                state_placeholders = (
+                    {f"state_{field}" for field in state_fields}
+                    if structured_state else {"state"}
+                )
                 non_scalar = sorted(
-                    item for item in contract_placeholders - {"state"}
-                    if next(generator for generator in generators if generator.name == item).kind
+                    item for item in contract_placeholders - state_placeholders
+                    if item in {generator.name for generator in generators}
+                    and next(generator for generator in generators if generator.name == item).kind
                     not in {"int", "float", "bool"}
                 )
                 if non_scalar:
@@ -477,26 +580,39 @@ def load_suite(path: str | Path, *, cases_override: int | None = None) -> SuiteS
             contracts.append(ContractSpec(contract_name, contract_kind, contract_expression))
 
         if mode == "stateful":
-            reserved_names = sorted(
-                set(generator_names)
-                & {"state", "model", "_twinspec_skipped", "_twinspec_preconditions"}
-            )
+            reserved = {"state", "model", "_twinspec_skipped", "_twinspec_preconditions"}
+            if structured_state:
+                reserved.update(
+                    {f"state_{field}" for field in state_fields}
+                    | {f"model_{field}" for field in state_fields}
+                )
+            reserved_names = sorted(set(generator_names) & reserved)
             if reserved_names:
                 raise TwinSpecError(
                     f"Stateful property {name!r} reserves generator name(s): "
                     + ", ".join(reserved_names) + "."
                 )
-            transition_names = _state_transition_names(state_transition)
-            unknown_transition_names = sorted(transition_names - {"state"} - set(generator_names))
+            if structured_state:
+                state_environment_names = {f"state_{field}" for field in state_fields}
+                transition_names: set[str] = set()
+                for transition in state_transition.values():
+                    transition_names.update(_state_transition_names(transition))
+            else:
+                state_environment_names = {"state"}
+                transition_names = _state_transition_names(state_transition)
+            unknown_transition_names = sorted(
+                transition_names - state_environment_names - set(generator_names)
+            )
             if unknown_transition_names:
                 raise TwinSpecError(
-                    f"State transition in {name!r} references unknown generator(s): "
+                    f"State transition in {name!r} references unknown value(s): "
                     + ", ".join(unknown_transition_names) + "."
                 )
+            generator_by_name = {item.name: item for item in generators}
             non_numeric_names = sorted(
-                item for item in transition_names - {"state"}
-                if next(generator for generator in generators if generator.name == item).kind
-                not in {"int", "float"}
+                item for item in transition_names
+                if item in generator_by_name
+                and generator_by_name[item].kind not in {"int", "float"}
             )
             if non_numeric_names:
                 raise TwinSpecError(
@@ -506,9 +622,19 @@ def load_suite(path: str | Path, *, cases_override: int | None = None) -> SuiteS
         placeholders = set(_PLACEHOLDER.findall(expression))
         available_names = set(generator_names)
         if mode == "stateful":
-            available_names.update({"state", "model"})
-            if "model" not in placeholders:
-                raise TwinSpecError(f"Stateful property {name!r} expression must assert against the generated {{model}} state.")
+            if structured_state:
+                model_names = {f"model_{field}" for field in state_fields}
+                available_names.update(
+                    {f"state_{field}" for field in state_fields} | model_names
+                )
+                if not placeholders.intersection(model_names):
+                    raise TwinSpecError(
+                        f"Stateful property {name!r} expression must assert against at least one generated model field."
+                    )
+            else:
+                available_names.update({"state", "model"})
+                if "model" not in placeholders:
+                    raise TwinSpecError(f"Stateful property {name!r} expression must assert against the generated {{model}} state.")
         missing = sorted(placeholders - available_names)
         unused = sorted(set(generator_names) - placeholders)
         if missing:
@@ -760,11 +886,23 @@ def _apply_state_model(
     property_spec: PropertySpec,
     sequence: Sequence[dict[str, Any]],
 ) -> tuple[dict[str, Any], ...]:
-    """Recompute pre-state, post-state, and guarded-command snapshots."""
+    """Recompute scalar or multi-field reference state for guarded command sequences."""
     if property_spec.state_initial is None or not property_spec.state_transition:
-        raise TwinSpecError(f"Stateful property {property_spec.name!r} has no numeric state model.")
-    tree = ast.parse(property_spec.state_transition, mode="eval")
-    state: int | float = property_spec.state_initial
+        raise TwinSpecError(f"Stateful property {property_spec.name!r} has no reference state model.")
+    structured = isinstance(property_spec.state_initial, dict)
+    state_environment_names = (
+        {f"state_{field}" for field in property_spec.state_initial}
+        if structured else set()
+    )
+    if structured:
+        state: dict[str, int | float] = dict(property_spec.state_initial)
+        transition_trees = {
+            field: ast.parse(expression, mode="eval")
+            for field, expression in property_spec.state_transition.items()
+        }
+    else:
+        state = property_spec.state_initial
+        transition_tree = ast.parse(property_spec.state_transition, mode="eval")
     preconditions = tuple(
         item for item in property_spec.contracts if item.kind == "precondition"
     )
@@ -773,15 +911,25 @@ def _apply_state_model(
         step = {
             name: value for name, value in raw_step.items()
             if name not in {"state", "model", "_twinspec_skipped", "_twinspec_preconditions"}
+            and (
+                not structured
+                or not name.startswith(("state_", "model_"))
+            )
         }
-        step["state"] = state
-        environment: dict[str, int | float] = {"state": state}
+        if structured:
+            step.update({f"state_{field}": value for field, value in state.items()})
+            environment: dict[str, int | float] = {
+                f"state_{field}": value for field, value in state.items()
+            }
+        else:
+            step["state"] = state
+            environment = {"state": state}
         for name, value in step.items():
-            if name == "state":
+            if structured and name in state_environment_names:
                 continue
             if type(value) not in {int, float}:
-                # Non-numeric values remain available to Rifa'i expressions,
-                # but cannot participate in the numeric reference model.
+                # Non-numeric generated inputs can be used by Rifa'i assertions,
+                # but never enter the arithmetic reference model.
                 continue
             environment[name] = value
 
@@ -790,25 +938,43 @@ def _apply_state_model(
             for contract in preconditions
         )
         skipped = not all(guard_results)
-        if skipped:
-            # A command outside its precondition is not part of the model trace:
-            # it is not executed and cannot mutate the reference state.
-            next_state = state
+        if structured:
+            next_state = dict(state)
+            if not skipped:
+                try:
+                    for field, tree in transition_trees.items():
+                        value = _evaluate_numeric_node(tree, environment)
+                        if type(value) is int and value.bit_length() > 1_000_000:
+                            raise TwinSpecError(
+                                f"state_transition field {field!r} exceeded the model integer bit limit."
+                            )
+                        if type(value) is float and not math.isfinite(value):
+                            raise TwinSpecError(
+                                f"state_transition field {field!r} produced a non-finite value."
+                            )
+                        next_state[field] = value
+                except KeyError as exc:
+                    raise TwinSpecError(
+                        f"state_transition references unavailable numeric value {exc.args[0]!r}."
+                    ) from exc
+            step.update({f"model_{field}": value for field, value in next_state.items()})
         else:
-            try:
-                next_state = _evaluate_numeric_node(tree, environment)
-            except KeyError as exc:
-                raise TwinSpecError(
-                    f"state_transition references unavailable numeric value {exc.args[0]!r}."
-                ) from exc
-            if type(next_state) is int and next_state.bit_length() > 1_000_000:
-                raise TwinSpecError("state_transition exceeded the model integer bit limit.")
-            if type(next_state) is float and not math.isfinite(next_state):
-                raise TwinSpecError("state_transition produced a non-finite model state.")
+            next_state = state
+            if not skipped:
+                try:
+                    next_state = _evaluate_numeric_node(transition_tree, environment)
+                except KeyError as exc:
+                    raise TwinSpecError(
+                        f"state_transition references unavailable numeric value {exc.args[0]!r}."
+                    ) from exc
+                if type(next_state) is int and next_state.bit_length() > 1_000_000:
+                    raise TwinSpecError("state_transition exceeded the model integer bit limit.")
+                if type(next_state) is float and not math.isfinite(next_state):
+                    raise TwinSpecError("state_transition produced a non-finite model state.")
+            step["model"] = next_state
 
         step["_twinspec_preconditions"] = guard_results
         step["_twinspec_skipped"] = skipped
-        step["model"] = next_state
         state = next_state
         result.append(step)
     return tuple(result)
@@ -1618,6 +1784,7 @@ def _write_failure_artifacts(
     source_path = directory / f"{stem}.rif"
     json_path = directory / f"{stem}.json"
     source_path.write_text(source, encoding="utf-8", newline="\n")
+    bundle_path = directory / f"{stem}-replay.zip"
     payload = {
         "format": "rifai.twinspec.failure.v1",
         "suite": suite.name,
@@ -1631,6 +1798,7 @@ def _write_failure_artifacts(
         "minimized_inputs": _inputs_to_json(minimized),
         "source_file": source_path.name,
         "reproduction": f"rifai run {source_path}",
+        "replay_bundle": bundle_path.name,
     }
     if property_spec.mode == "stateful":
         payload["initial_sequence"] = _inputs_to_json(initial)
@@ -1640,6 +1808,100 @@ def _write_failure_artifacts(
         encoding="utf-8",
         newline="\n",
     )
+
+    excluded = {
+        ".git", ".venv", "venv", "__pycache__", "node_modules",
+        "dist", "build", ".rifai", ".pytest_cache",
+    }
+    project_root = next(
+        (parent for parent in (suite.path.parent, *suite.path.parents)
+         if (parent / "pyproject.toml").is_file()),
+        suite.path.parent,
+    )
+    project_files: list[Path] = []
+    file_limit_exceeded = False
+    if (project_root / "pyproject.toml").is_file():
+        for candidate in project_root.rglob("*"):
+            if (
+                candidate.is_file()
+                and not candidate.is_symlink()
+                and candidate.suffix.lower() in {".rif", ".toml"}
+                and not excluded.intersection(candidate.relative_to(project_root).parts)
+            ):
+                project_files.append(candidate)
+                if len(project_files) > 4096:
+                    file_limit_exceeded = True
+                    break
+    if suite.path not in project_files:
+        project_files.append(suite.path)
+    try:
+        if file_limit_exceeded or len(project_files) > 4096:
+            payload.pop("replay_bundle", None)
+            payload["replay_bundle_error"] = (
+                "Project source snapshot exceeds the 4096-file replay bundle limit."
+            )
+            json_path.write_text(
+                json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
+                encoding="utf-8",
+                newline="\n",
+            )
+            return str(json_path), str(source_path)
+        source_origin = Path(property_spec.source_name).resolve()
+        if source_origin.is_relative_to(project_root):
+            source_relative = source_origin.relative_to(project_root)
+        else:
+            source_relative = Path("reproducer") / source_path.name
+        estimated_size = sum(item.stat().st_size for item in project_files if item.is_file())
+        if estimated_size <= 32 * 1024 * 1024:
+            with zipfile.ZipFile(bundle_path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+                for item in project_files:
+                    if item == suite.path or item == source_origin:
+                        continue
+                    archive.write(item, Path("project") / item.relative_to(project_root))
+                suite_archive_name = (
+                    Path("project") / suite.path.relative_to(project_root)
+                    if suite.path.is_relative_to(project_root)
+                    else Path("project") / "suite" / suite.path.name
+                )
+                archive.writestr(suite_archive_name.as_posix(), suite.path.read_bytes())
+                archive.writestr(
+                    (Path("project") / source_relative).as_posix(),
+                    source_path.read_bytes(),
+                )
+                archive.writestr(
+                    (Path("project") / ".rifai-replay" / json_path.name).as_posix(),
+                    json_path.read_bytes(),
+                )
+                archive.writestr(
+                    "REPLAY.txt",
+                    "Rifa'i TwinSpec deterministic failure replay bundle\n"
+                    "1. Extract this archive without changing the project/ directory layout.\n"
+                    "2. Enter the extracted project/ directory.\n"
+                    f"3. Run: rifai run {source_relative.as_posix()}\n"
+                    f"Suite: {suite.path.name}\n"
+                    f"Property: {property_spec.name}\n"
+                    f"Seed: {seed}\n"
+                    "The archive includes project .rif/.toml inputs and the minimized reproducer.\n",
+                )
+        else:
+            payload.pop("replay_bundle", None)
+            payload["replay_bundle_error"] = (
+                "Project source snapshot exceeds the 32 MiB replay bundle limit."
+            )
+            json_path.write_text(
+                json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
+                encoding="utf-8",
+                newline="\n",
+            )
+    except (OSError, ValueError, zipfile.BadZipFile) as exc:
+        bundle_path.unlink(missing_ok=True)
+        payload.pop("replay_bundle", None)
+        payload["replay_bundle_error"] = str(exc)
+        json_path.write_text(
+            json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
+            encoding="utf-8",
+            newline="\n",
+        )
     return str(json_path), str(source_path)
 
 

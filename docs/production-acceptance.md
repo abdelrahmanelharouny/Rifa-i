@@ -18,8 +18,10 @@ python scripts/production_acceptance.py --format json
 The audit checks repository-controlled facts: package/runtime version
 consistency, changelog coverage, the Python support floor, packaged standard
 library and native runtime assets, Python CI matrix, Windows native tests,
-wheel/sdist smoke coverage, VS Code package metadata, regression suites,
-the frozen 1.0 compatibility contract, and the safe release workflow.
+wheel/sdist smoke coverage, VS Code package metadata, Phase 51/53 regression
+suites, dual VM/Native Assurance, opt-in Native profiling, scheduled fuzz
+integration, collection benchmark evidence, the frozen 1.0 compatibility
+contract, and the safe release workflow.
 
 Use strict mode only when all owner-controlled gates have actually been
 completed:
@@ -77,6 +79,9 @@ the exact commit tested.
 - [ ] Verify `rifai --version`, `rifai-lsp --version`, and the help output for REPL, formatter, test runner, TwinSpec, profiling, and benchmark comparison commands.
 - [ ] Run the language test suite and representative examples.
 - [ ] Compile and run a program through the Python VM and Native C11 backend; compare expected output.
+- [ ] Run `rifai profile .\\examples\\hello.rif --backend native --output native-profile.json`; validate the `rifai.native.profile.v1` document and inspect function/source-line/resource counters.
+- [ ] Run `python scripts/fuzz_toolchain.py --cases 1000 --seed 5301`; retain the summary and review any crash/timeout artifacts.
+- [ ] Run `python benchmarks/phase53_collections.py --sizes 64,256,512 --repeat 3 -o collections-benchmarks.json`; verify raw samples and environment metadata without applying machine-specific thresholds.
 - [ ] Verify native file-I/O remains disabled by default and root-confined when explicitly enabled.
 - [ ] Build a package and workspace from a clean checkout; verify locked builds and registry behavior against a test registry.
 - [ ] Open a Rifa'i source file in VS Code; verify diagnostics, completion, formatting, navigation, and debugger launch/step/breakpoints.

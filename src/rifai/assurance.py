@@ -1035,9 +1035,12 @@ def validate_report_document(document: Any) -> tuple[str, ...]:
     if not isinstance(document, Mapping):
         return ("The report root must be a JSON object.",)
 
+    # Older reports produced before Phase 52 share the v1 identifier but do not
+    # contain provenance metadata. Keep them readable while validating the
+    # complete metadata contract whenever it is present.
     required = (
         "format", "tool", "tool_version", "project", "environment",
-        "configuration", "metadata", "summary", "checks",
+        "configuration", "summary", "checks",
     )
     for key in required:
         if key not in document:
@@ -1047,16 +1050,18 @@ def validate_report_document(document: Any) -> tuple[str, ...]:
     if document.get("format") != REPORT_FORMAT:
         errors.append(f"Unsupported report format: {document.get('format')!r}.")
 
-    for key in ("project", "environment", "configuration", "metadata", "summary"):
+    for key in ("project", "environment", "configuration", "summary"):
         if not isinstance(document.get(key), Mapping):
             errors.append(f"Field {key!r} must be a JSON object.")
+    metadata = document.get("metadata")
+    if metadata is not None and not isinstance(metadata, Mapping):
+        errors.append("Field 'metadata' must be a JSON object when present.")
     checks = document.get("checks")
     if not isinstance(checks, list):
         errors.append("Field 'checks' must be a JSON array.")
         return tuple(errors)
 
     summary = document["summary"]
-    metadata = document["metadata"]
     statuses = {"PASS", "FAIL", "BLOCKED", "SKIPPED"}
     actual = {status: 0 for status in statuses}
     for index, check in enumerate(checks):
@@ -1117,11 +1122,16 @@ def validate_report_document(document: Any) -> tuple[str, ...]:
             f"Summary status is inconsistent: expected {expected_status}, got {summary.get('status')!r}."
         )
     summary_duration = summary.get("duration_ms")
-    if type(summary_duration) is not int or summary_duration < 0:
-        errors.append("Summary duration_ms must be a non-negative integer.")
-    elif metadata.get("duration_ms") != summary_duration:
-        errors.append("Metadata and summary duration_ms values must match.")
+    if isinstance(metadata, Mapping):
+        if type(summary_duration) is not int or summary_duration < 0:
+            errors.append("Summary duration_ms must be a non-negative integer.")
+        elif metadata.get("duration_ms") != summary_duration:
+            errors.append("Metadata and summary duration_ms values must match.")
+    elif summary_duration is not None and (type(summary_duration) is not int or summary_duration < 0):
+        errors.append("Legacy summary duration_ms must be a non-negative integer when present.")
 
+    if metadata is None:
+        return tuple(errors)
     if not isinstance(metadata, Mapping):
         return tuple(errors)
     generated_at = metadata.get("generated_at")
@@ -1181,6 +1191,19 @@ def validate_report_document(document: Any) -> tuple[str, ...]:
         compiler_selection = effective_parameters.get("native_compiler_selection")
         if not isinstance(compiler_selection, str) or compiler_selection not in {"explicit", "environment", "auto-detect"}:
             errors.append("Metadata effective_parameters.native_compiler_selection is unsupported.")
+        compiler_identity = effective_parameters.get("native_compiler_identity")
+        if "native_compiler_identity" in effective_parameters and compiler_identity is not None and (
+            not isinstance(compiler_identity, Mapping)
+            or not isinstance(compiler_identity.get("executable"), str)
+            or not compiler_identity.get("executable")
+            or not isinstance(compiler_identity.get("resolved_path"), str)
+            or not compiler_identity.get("resolved_path")
+            or not isinstance(compiler_identity.get("version"), str)
+            or not compiler_identity.get("version")
+        ):
+            errors.append(
+                "Metadata effective_parameters.native_compiler_identity must be null or contain executable, resolved_path, and version."
+            )
 
     manifest_digest = metadata.get("manifest_sha256")
     if manifest_digest is not None and (
@@ -1423,8 +1446,24 @@ def run_assurance(
 
     generated_at = datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
     duration_ms = max(0, round((time.perf_counter() - run_started) * 1000))
+    selected_targets = target_override or config.targets
+    native_compiler_identity: dict[str, str] | None = None
+    if "native" in selected_targets:
+        try:
+            compiler_command = NativeCompiler._resolve_compiler(compiler)
+            compiler_executable = compiler_command[0]
+            resolved_executable = shutil.which(compiler_executable) or compiler_executable
+            native_compiler_identity = {
+                "executable": Path(compiler_executable).name,
+                "resolved_path": str(Path(resolved_executable).resolve()),
+                "version": NativeCompiler._compiler_version(compiler_command),
+            }
+        except (NativeBackendError, OSError, ValueError):
+            # Backend checks will report BLOCKED/FAIL; provenance must not
+            # conceal or replace their actionable findings.
+            native_compiler_identity = None
     effective_parameters = {
-        "targets": list(target_override or config.targets),
+        "targets": list(selected_targets),
         "seed": seed if seed is not None else config.seed,
         "cases": cases if cases is not None else config.cases,
         "minimize": minimize if minimize is not None else config.minimize,
@@ -1434,6 +1473,7 @@ def run_assurance(
         "native_compiler_selection": (
             "explicit" if compiler else "environment" if os.environ.get("CC") else "auto-detect"
         ),
+        "native_compiler_identity": native_compiler_identity,
     }
     document = _report_document(
         config,

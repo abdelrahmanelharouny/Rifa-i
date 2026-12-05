@@ -120,10 +120,23 @@ acceptance example.
 
 The current Set and Map implementations use linear equality scans;
 lookup, insertion, and removal are O(n), not hash-based. Queue dequeue is
-O(n) because it shifts the backing array. sort uses stable O(n²) insertion
-sort and is intended for small/medium arrays; this phase does not claim a
-hash-table or asymptotically optimized tree implementation. The containers
-are source-level generic wrappers, not new runtime collection objects.
+O(n) because it shifts the backing array. These choices preserve the current
+generic `Equatable + Display` contracts and public container layouts; no
+Hashable trait or new runtime collection object is implied.
+
+`sort<T: Ordered>` uses stable bottom-up merge sort: O(n log n) comparisons
+and O(n) auxiliary storage. Equal values are taken from the left run first,
+preserving input order. The public signature and supported Ordered domain are
+unchanged.
 
 The operations are shallow: copying arrays or returning container snapshots
 copies the outer array but does not deep-clone nested arrays or nominal values.
+
+
+## Phase 53 measurement
+
+Run `python benchmarks/phase53_collections.py --sizes 64,256,512 --repeat 3`
+to capture VM execution measurements for sort, Set lookup/build, Map
+lookup/build, and Queue drain. The JSON report stores raw samples and medians,
+alongside the Python/runtime environment. Results are informational: CI does
+not apply machine-specific timing thresholds.

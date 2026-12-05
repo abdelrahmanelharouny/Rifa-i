@@ -153,5 +153,87 @@ def test_report_schema_documents_the_versioned_contract() -> None:
 
     assert schema["$schema"].endswith("2020-12/schema")
     assert schema["properties"]["format"]["const"] == REPORT_FORMAT
-    assert "metadata" in schema["required"]
+    assert "metadata" not in schema["required"]
+    assert "metadata" in schema["properties"]
     assert "checks" in schema["required"]
+
+
+
+def test_phase52_v1_report_without_provenance_metadata_remains_readable(tmp_path: Path) -> None:
+    _write_project(tmp_path)
+    report = _run_report(tmp_path)
+    report.pop("metadata")
+    report["summary"].pop("duration_ms")
+    assert validate_report_document(report) == ()
+
+
+def test_emitted_report_conforms_to_the_published_json_schema(tmp_path: Path) -> None:
+    from jsonschema import Draft202012Validator
+
+    _write_project(tmp_path)
+    report = _run_report(tmp_path)
+    schema_path = ROOT / "docs" / "schemas" / "assurance-report.v1.schema.json"
+    schema = json.loads(schema_path.read_text(encoding="utf-8"))
+    Draft202012Validator.check_schema(schema)
+    Draft202012Validator(schema).validate(report)
+    assert "native_compiler_identity" in report["metadata"]["effective_parameters"]
+
+
+def test_report_validator_accepts_every_documented_check_status(tmp_path: Path) -> None:
+    _write_project(tmp_path)
+    original = _run_report(tmp_path)
+    cases = {
+        "PASS": {"status": "PASS", "pass": 1, "fail": 0, "blocked": 0, "skipped": 0},
+        "FAIL": {"status": "FAIL", "pass": 0, "fail": 1, "blocked": 0, "skipped": 0},
+        "BLOCKED": {"status": "BLOCKED", "pass": 0, "fail": 0, "blocked": 1, "skipped": 0},
+        "SKIPPED": {"status": "SKIPPED", "pass": 0, "fail": 0, "blocked": 0, "skipped": 1},
+    }
+    for status, counts in cases.items():
+        report = json.loads(json.dumps(original))
+        report["checks"][0]["status"] = status
+        report["summary"].update(counts)
+        assert validate_report_document(report) == (), status
+
+
+def test_configuration_fingerprint_includes_native_compiler_identity(
+    tmp_path: Path, monkeypatch
+) -> None:
+    import rifai.assurance as assurance
+
+    _write_project(tmp_path)
+    monkeypatch.setattr(assurance.NativeCompiler, "_resolve_compiler", staticmethod(lambda _: ["/opt/toolchain/gcc"]))
+    monkeypatch.setattr(assurance.NativeCompiler, "_compiler_version", staticmethod(lambda _: "gcc version 99"))
+    monkeypatch.setattr(
+        assurance,
+        "_check_result",
+        lambda root, config, spec, **kwargs: assurance.AssuranceCheckResult(
+            spec.name, spec.kind, "PASS", spec.path, 0, "fixture", {}, ()
+        ),
+    )
+    first_path = tmp_path / "native-report.json"
+    assert assurance.run_assurance(
+        tmp_path, targets="vm,native", compiler="gcc",
+        output_format="json", output_path=first_path,
+        output_fn=lambda _: None,
+    ) == 0
+    first = json.loads(first_path.read_text(encoding="utf-8"))
+    identity = first["metadata"]["effective_parameters"]["native_compiler_identity"]
+    assert identity["executable"] == "gcc"
+    assert identity["version"] == "gcc version 99"
+
+    monkeypatch.setattr(assurance.NativeCompiler, "_compiler_version", staticmethod(lambda _: "gcc version 100"))
+    second_path = tmp_path / "native-report-2.json"
+    assert assurance.run_assurance(
+        tmp_path, targets="vm,native", compiler="gcc",
+        output_format="json", output_path=second_path,
+        output_fn=lambda _: None,
+    ) == 0
+    second = json.loads(second_path.read_text(encoding="utf-8"))
+    assert second["metadata"]["configuration_sha256"] != first["metadata"]["configuration_sha256"]
+
+
+def test_phase52_metadata_reports_without_phase53_compiler_identity_remain_valid(tmp_path: Path) -> None:
+    _write_project(tmp_path)
+    report = _run_report(tmp_path)
+    report["metadata"]["effective_parameters"].pop("native_compiler_identity", None)
+    assert validate_report_document(report) == ()

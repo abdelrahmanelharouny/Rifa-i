@@ -459,10 +459,10 @@ jobs:
           python -m pip install -e ".[dev]"
 
       - name: Run native runtime parity, Win32 capability, and source-diagnostic tests
-        run: python -m pytest tests/unit/test_phase25_native_runtime.py tests/unit/test_phase26_native_limits.py tests/unit/test_phase38_runtime_parity.py tests/unit/test_phase39_standard_library.py tests/unit/test_phase40_package_ecosystem.py tests/unit/test_phase41_advanced_language.py tests/unit/test_phase43_twinspec.py tests/unit/test_phase44_security.py tests/unit/test_phase45_observability.py tests/unit/test_phase46_performance_intelligence.py tests/unit/test_phase51_generic_collections.py -q
+        run: python -m pytest tests/unit/test_phase25_native_runtime.py tests/unit/test_phase26_native_limits.py tests/unit/test_phase38_runtime_parity.py tests/unit/test_phase39_standard_library.py tests/unit/test_phase40_package_ecosystem.py tests/unit/test_phase41_advanced_language.py tests/unit/test_phase43_twinspec.py tests/unit/test_phase44_security.py tests/unit/test_phase45_observability.py tests/unit/test_phase46_performance_intelligence.py tests/unit/test_phase51_generic_collections.py tests/unit/test_phase53_consolidated.py -q
 
   assurance:
-    name: Phase 52 Assurance CI and project reports
+    name: Phase 53 VM and Native Assurance CI and project reports
     runs-on: ubuntu-latest
     steps:
       - name: Check out repository
@@ -477,7 +477,7 @@ jobs:
       - name: Install the Rifa'i package
         run: |
           python -m pip install --upgrade pip
-          python -m pip install .
+          python -m pip install ".[dev]"
 
       - name: Run the committed project assurance manifest
         run: |
@@ -494,11 +494,17 @@ jobs:
           python - <<'PY'
           import json
           from pathlib import Path
+          from jsonschema import Draft202012Validator
 
           report_path = Path(".rifai/assurance/project-report.json")
           markdown_path = Path(".rifai/assurance/project-report.md")
           report = json.loads(report_path.read_text(encoding="utf-8"))
           markdown = markdown_path.read_text(encoding="utf-8")
+          schema = json.loads(Path("docs/schemas/assurance-report.v1.schema.json").read_text(encoding="utf-8"))
+          Draft202012Validator.check_schema(schema)
+          Draft202012Validator(schema).validate(report)
+          assert report["metadata"]["effective_parameters"]["targets"] == ["vm", "native"]
+          assert report["metadata"]["effective_parameters"]["native_compiler_identity"] is not None
           assert report["format"] == "rifai.assurance.report.v1"
           assert report["summary"]["status"] == "PASS", report["summary"]
           assert report["summary"]["total"] == 5, report["summary"]
@@ -532,7 +538,21 @@ jobs:
           assert {item["kind"] for item in contract_property["contracts"]} == {"precondition", "postcondition", "invariant"}
           assert contract_property["skipped_steps"] > 0
           assert contract_twin["summary"]["contract_checks"] > 0
-          print("Phase 52 Assurance reports passed:", report["summary"])
+          print("Project Assurance reports passed:", report["summary"])
+          PY
+
+      - name: Benchmark generic collection operations
+        run: |
+          python benchmarks/phase53_collections.py \
+            --sizes 64,256,512 --repeat 2 \
+            --output .rifai/assurance/collections-benchmarks.json
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          report = json.loads(Path(".rifai/assurance/collections-benchmarks.json").read_text(encoding="utf-8"))
+          assert report["format"] == "rifai.collections.benchmark.v1"
+          assert {item["workload"] for item in report["measurements"]} == {"sort", "set", "map", "queue"}
+          assert len(report["measurements"]) == 12
           PY
 
       - name: Upload Assurance project reports and TwinSpec evidence

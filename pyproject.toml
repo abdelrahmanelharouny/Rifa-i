@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "rifai"
-version = "0.53.0"
+version = "0.54.0"
 description = "Rifa'i programming language compiler, bytecode VM, and native C11 backend"
 readme = "README.md"
 license = "MIT"
@@ -31,7 +31,7 @@ Documentation = "https://github.com/abdelrahmanelharouny/Rifa-i/tree/main/docs"
 Changelog = "https://github.com/abdelrahmanelharouny/Rifa-i/blob/main/CHANGELOG.md"
 
 [project.optional-dependencies]
-dev = ["pytest>=8.0"]
+dev = ["pytest>=8.0", "jsonschema>=4.20"]
 release = ["build>=1.2", "twine>=5.0"]
 
 [project.scripts]

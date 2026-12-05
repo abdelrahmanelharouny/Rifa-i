@@ -256,21 +256,50 @@ pub fn partition<T: Display>(values: T[], predicate: fn(T) -> bool) -> T[][] {
     return result;
 }
 
-// Stable ascending sort and bounds; Ordered is currently numeric (int/float).
+// Stable bottom-up merge sort: O(n log n) comparisons and O(n) auxiliary storage.
+// Equality selects the left run first, preserving the relative order of equal values.
 pub fn sort<T: Ordered>(values: T[]) -> T[] {
-    let sorted: T[] = []; let index: int = 0;
-    while (index < len(values)) {
-        let value: T = values[index];
-        let insertion: int = len(sorted);
-        push(sorted, value);
-        while (insertion > 0 and sorted[insertion - 1] > value) {
-            sorted[insertion] = sorted[insertion - 1];
-            insertion = insertion - 1;
+    let source: T[] = copy<T>(values);
+    let destination: T[] = copy<T>(values);
+    let width: int = 1;
+    while (width < len(source)) {
+        let start: int = 0;
+        while (start < len(source)) {
+            let middle: int = start + width;
+            if (middle > len(source)) { middle = len(source); }
+            let finish: int = middle + width;
+            if (finish > len(source)) { finish = len(source); }
+            let left: int = start;
+            let right: int = middle;
+            let output: int = start;
+            while (left < middle and right < finish) {
+                if (not (source[right] < source[left])) {
+                    destination[output] = source[left];
+                    left = left + 1;
+                } else {
+                    destination[output] = source[right];
+                    right = right + 1;
+                }
+                output = output + 1;
+            }
+            while (left < middle) {
+                destination[output] = source[left];
+                left = left + 1;
+                output = output + 1;
+            }
+            while (right < finish) {
+                destination[output] = source[right];
+                right = right + 1;
+                output = output + 1;
+            }
+            start = finish;
         }
-        sorted[insertion] = value;
-        index = index + 1;
+        let previous: T[] = source;
+        source = destination;
+        destination = previous;
+        width = width * 2;
     }
-    return sorted;
+    return source;
 }
 pub fn sort_int(values: int[]) -> int[] { return sort<int>(values); }
 pub fn min_value<T: Ordered + Display>(values: T[]) -> Option<T> {

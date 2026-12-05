@@ -302,6 +302,7 @@ class NativeCompiler:
         max_alloc_bytes: int = 256 * 1024 * 1024,
         gc_threshold: int = 512,
         gc_enabled: bool = True,
+        profile_runtime: bool = False,
     ) -> None:
         if type(compile_timeout) is not int or compile_timeout < 1:
             raise ValueError("compile_timeout must be a positive integer.")
@@ -309,6 +310,8 @@ class NativeCompiler:
             raise ValueError("allow_file_io must be a boolean.")
         if type(gc_enabled) is not bool:
             raise ValueError("gc_enabled must be a boolean.")
+        if type(profile_runtime) is not bool:
+            raise ValueError("profile_runtime must be a boolean.")
         limits = {
             "max_steps": max_steps,
             "max_stack_depth": max_stack_depth,
@@ -346,6 +349,7 @@ class NativeCompiler:
         self.max_alloc_bytes = max_alloc_bytes
         self.gc_threshold = gc_threshold
         self.gc_enabled = gc_enabled
+        self.profile_runtime = profile_runtime
         if self.file_root is not None and not self.file_root.is_dir():
             raise ValueError("file_root must be an existing directory.")
 
@@ -418,6 +422,7 @@ class NativeCompiler:
             f"#define RIF_NATIVE_MAX_ALLOC_BYTES ((size_t){self.max_alloc_bytes})",
             f"#define RIF_NATIVE_GC_THRESHOLD ((size_t){self.gc_threshold})",
             f"#define RIF_NATIVE_GC_ENABLED {1 if self.gc_enabled else 0}",
+            f"#define RIF_NATIVE_PROFILE {1 if self.profile_runtime else 0}",
             _C_RUNTIME,
         ]
         for name in sorted(globals_):
@@ -1234,11 +1239,15 @@ class NativeCompiler:
             f"    rif_enter_function(&rif_frame, {root_pointer}, {len(root_slots)}, "
             f"{'true' if is_main else 'false'});"
         )
+        if self.profile_runtime:
+            lines.append(f"    rif_profile_record({_c_string(function.name)}, 0);")
         if not is_main:
             for index, _ in enumerate((*function.parameter_types, *function.capture_types)):
                 lines.append(f"    l{index} = arg{index};")
         else:
             lines.append("    atexit(rif_cleanup);")
+            if self.profile_runtime:
+                lines.append("    atexit(rif_profile_write);")
         lines.append("    goto rif_block_0;")
 
         def emit_step(
@@ -1260,10 +1269,14 @@ class NativeCompiler:
             ordered = sorted(indexes)
             line = getattr(location, "line", 0) if location is not None else 0
             column = getattr(location, "column", 0) if location is not None else 0
+            profile_record = (
+                f"rif_profile_record({_c_string(function.name)}, {line}); "
+                if self.profile_runtime else ""
+            )
             if not ordered:
-                return f"rif_step(&rif_frame, NULL, 0, {line}, {column});"
+                return profile_record + f"rif_step(&rif_frame, NULL, 0, {line}, {column});"
             rendered = ", ".join(str(index) for index in ordered)
-            return (
+            return profile_record + (
                 f"rif_step(&rif_frame, (const size_t[]){{{rendered}}}, "
                 f"{len(ordered)}, {line}, {column});"
             )

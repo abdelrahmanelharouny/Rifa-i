@@ -1166,7 +1166,7 @@ def _minimum_value(generator: GeneratorSpec, rng: random.Random) -> Any:
     if generator.kind == "bool":
         return False
     if generator.kind == "string":
-        return ""
+        return generator.alphabet[0] * generator.min_length
     if generator.kind == "array":
         return [] if generator.min_length == 0 else [
             _minimum_value(generator.element, rng)

@@ -192,7 +192,7 @@ def test_report_renderers_include_check_and_reproducibility_metadata() -> None:
     assert "source smoke" in render_text(document)
     markdown = render_markdown(document)
     assert "Reproducibility" in markdown
-    assert "seed" in markdown
+    assert "Seed:" in markdown
 
 
 def test_cli_assure_writes_markdown_report(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:

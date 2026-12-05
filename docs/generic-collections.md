@@ -64,37 +64,37 @@ Mutation functions therefore update the container's backing collection.
 
 ### Stack
 
-stack_new<T>(), stack_push, stack_pop, stack_peek, stack_len,
+stack_new<T>(initial: T[]), stack_push, stack_pop, stack_peek, stack_len,
 stack_is_empty, and stack_to_array.
 
-The stack is last-in, first-out. stack_pop and stack_peek return Option<T>,
+The constructor copies its typed initial array. The stack is last-in, first-out. stack_pop and stack_peek return Option<T>,
 including None for an empty stack.
 
 ### Queue
 
-queue_new<T>(), queue_enqueue, queue_dequeue, queue_peek, queue_len,
+queue_new<T>(initial: T[]), queue_enqueue, queue_dequeue, queue_peek, queue_len,
 queue_is_empty, and queue_to_array.
 
-The queue is first-in, first-out. Empty dequeue/peek operations return
+The constructor copies its typed initial array. The queue is first-in, first-out. Empty dequeue/peek operations return
 Option.None. Dequeue currently shifts the backing array, so it is O(n);
 this keeps live queue storage compact without tombstones or a separate
 capacity/compaction mechanism.
 
 ### Set
 
-set_new<T>(), set_add, set_contains, set_remove, set_len, set_is_empty,
+set_new<T>(initial: T[]), set_add, set_contains, set_remove, set_len, set_is_empty,
 and set_to_array.
 
-Sets require T: Equatable + Display, suppress duplicates, and preserve
+The constructor copies its initial array and removes duplicates while preserving first occurrences. Sets require T: Equatable + Display and preserve
 first-insertion order. set_add returns true only when a new element is
 inserted; set_remove returns true only when an element existed.
 
 ### Map
 
-map_new<K, V>(), map_set, map_get, map_contains_key, map_remove, map_len,
+map_new<K, V>(initial_keys: K[], initial_values: V[]), map_set, map_get, map_contains_key, map_remove, map_len,
 map_is_empty, map_keys, and map_values.
 
-Keys require K: Equatable + Display; values require V: Display. The map
+The constructor accepts parallel initial key/value arrays, pairs only up to the shorter length, and keeps the first key position while the last duplicate value wins. Keys require K: Equatable + Display; values require V: Display. The map
 preserves key insertion order. Updating an existing key replaces its value
 without moving the key. map_set returns true for a new key and false for an
 update. Missing lookups return Option.None.
@@ -104,12 +104,12 @@ update. Missing lookups return Option.None.
     import "@std/collections" as collections;
     import "@std/option";
 
-    let stack = collections::stack_new<int>();
+    let stack = collections::stack_new<int>([]);
     collections::stack_push(stack, 10);
     collections::stack_push(stack, 20);
     print(unwrap_or<int>(collections::stack_pop(stack), -1));
 
-    let scores = collections::map_new<string, int>();
+    let scores = collections::map_new<string, int>([], []);
     collections::map_set(scores, "compiler", 42);
     print(unwrap_or<int>(collections::map_get(scores, "compiler"), 0));
 

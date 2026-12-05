@@ -8,6 +8,7 @@ changing language syntax, bytecode, or runtime semantics.
 from __future__ import annotations
 
 import argparse
+import ast
 from dataclasses import asdict, dataclass
 import hashlib
 import json
@@ -79,6 +80,8 @@ class PropertySpec:
     mode: str = "property"
     min_steps: int = 1
     max_steps: int = 16
+    state_initial: int | float | None = None
+    state_transition: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -161,7 +164,7 @@ def _parse_generator(data: Any, property_name: str) -> GeneratorSpec:
         raise TwinSpecError(f"Generator names in {property_name!r} must be Rifa'i identifiers.")
 
     if kind == "array":
-        allowed = {"name", "kind", "element_kind", "min", "max", "min_length", "max_length", "alphabet"}
+        allowed = {"name", "kind", "element_kind", "min", "max", "min_items", "max_items", "element_min_length", "element_max_length", "alphabet"}
         unknown = sorted(set(data) - allowed)
         if unknown:
             raise TwinSpecError(f"Unknown array generator option(s): {', '.join(unknown)}.")
@@ -169,12 +172,16 @@ def _parse_generator(data: Any, property_name: str) -> GeneratorSpec:
         if element_kind not in {"int", "float", "bool", "string"}:
             raise TwinSpecError(f"Array generator {name!r} needs a primitive element_kind.")
         element_data = {"name": "item", "kind": element_kind}
-        for option in ("min", "max", "min_length", "max_length", "alphabet"):
+        for option in ("min", "max", "alphabet"):
             if option in data:
                 element_data[option] = data[option]
+        if "element_min_length" in data:
+            element_data["min_length"] = data["element_min_length"]
+        if "element_max_length" in data:
+            element_data["max_length"] = data["element_max_length"]
         element = _parse_generator(element_data, property_name)
-        min_length = data.get("min_length", 0)
-        max_length = data.get("max_length", 8)
+        min_length = data.get("min_items", 0)
+        max_length = data.get("max_items", 8)
         if type(min_length) is not int or type(max_length) is not int:
             raise TwinSpecError(f"Array generator {name!r} length bounds must be integers.")
         if not 0 <= min_length <= max_length <= 256:
@@ -325,7 +332,7 @@ def load_suite(path: str | Path, *, cases_override: int | None = None) -> SuiteS
     for index, raw in enumerate(raw_properties, start=1):
         if not isinstance(raw, dict):
             raise TwinSpecError(f"Property #{index} must be a TOML table.")
-        allowed = {"name", "program", "source_file", "expression", "cases", "generator", "mode", "min_steps", "max_steps"}
+        allowed = {"name", "program", "source_file", "expression", "cases", "generator", "mode", "min_steps", "max_steps", "state_initial", "state_transition"}
         unknown = sorted(set(raw) - allowed)
         if unknown:
             raise TwinSpecError(
@@ -369,6 +376,17 @@ def load_suite(path: str | Path, *, cases_override: int | None = None) -> SuiteS
             raise TwinSpecError(f"Property {name!r} min_steps and max_steps must be integers.")
         if not 1 <= min_steps <= max_steps <= 256:
             raise TwinSpecError(f"Property {name!r} step bounds must satisfy 1 <= min_steps <= max_steps <= 256.")
+        state_initial = raw.get("state_initial")
+        state_transition = raw.get("state_transition", "")
+        if mode == "stateful":
+            if type(state_initial) not in {int, float} or isinstance(state_initial, bool):
+                raise TwinSpecError(f"Stateful property {name!r} needs a numeric state_initial.")
+            if isinstance(state_initial, float) and not math.isfinite(state_initial):
+                raise TwinSpecError(f"Stateful property {name!r} state_initial must be finite.")
+            if not isinstance(state_transition, str) or not state_transition.strip():
+                raise TwinSpecError(f"Stateful property {name!r} needs a safe state_transition expression.")
+        elif "state_initial" in raw or "state_transition" in raw:
+            raise TwinSpecError(f"Property {name!r} state model fields are only valid when mode='stateful'.")
 
         raw_generators = raw.get("generator")
         if not isinstance(raw_generators, list) or not raw_generators:
@@ -381,7 +399,12 @@ def load_suite(path: str | Path, *, cases_override: int | None = None) -> SuiteS
             raise TwinSpecError(f"Property {name!r} has duplicate generator names.")
 
         placeholders = set(_PLACEHOLDER.findall(expression))
-        missing = sorted(placeholders - set(generator_names))
+        available_names = set(generator_names)
+        if mode == "stateful":
+            available_names.add("model")
+            if "model" not in placeholders:
+                raise TwinSpecError(f"Stateful property {name!r} expression must assert against the generated {{model}} state.")
+        missing = sorted(placeholders - available_names)
         unused = sorted(set(generator_names) - placeholders)
         if missing:
             raise TwinSpecError(
@@ -405,6 +428,8 @@ def load_suite(path: str | Path, *, cases_override: int | None = None) -> SuiteS
             PropertySpec(
                 name, program, source_name, expression, count, generators,
                 mode=mode, min_steps=min_steps, max_steps=max_steps,
+                state_initial=state_initial,
+                state_transition=state_transition,
             )
         )
 

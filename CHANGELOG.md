@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.53.0 — Phase 52
+
+- Added timestamped Assurance provenance with a stable configuration fingerprint, manifest SHA-256, report identifier, execution duration, Git revision, and allowlisted GitHub Actions context.
+- Expanded Markdown reports with per-check evidence, structured finding details, CI metadata, revision information, and reproducibility hashes while retaining the `rifai.assurance.report.v1` identifier.
+- Added a standard-library-only report validator/Markdown exporter and a published JSON Schema for external report consumers.
+- Upgraded Assurance CI to validate report consistency, publish a Markdown job summary, and retain JSON, Markdown, TwinSpec, and failure artifacts.
+- Tooling-only: no language syntax, bytecode v8, compiler/runtime semantics, Native ABI, package protocol, or mandatory dependencies changed.
+
+
 ## 0.52.0 — Phase 51
 
 - Expanded `@std/collections` with generic safe lookup, equality-based search and de-duplication, insertion/removal, copying, bounded slicing, predicate slicing, flat-map, partition, zip/zip-with, enumerate, chunk, windows, and stable numeric sort/min/max operations.

@@ -9,17 +9,20 @@ from __future__ import annotations
 
 import argparse
 from dataclasses import asdict, dataclass, field
+from datetime import datetime, timezone
 import hashlib
 import json
 import os
 from pathlib import Path, PurePosixPath
 import platform
+import re
 import shlex
 import shutil
 import subprocess
 import sys
 import tempfile
 import time
+import uuid
 import tomllib
 from collections.abc import Callable, Mapping, Sequence
 from typing import Any
@@ -838,9 +841,122 @@ def _check_result(
     )
 
 
+def _safe_environment_text(name: str, *, limit: int = 160) -> str | None:
+    value = os.environ.get(name, "").strip()
+    if not value or any(ord(character) < 32 for character in value):
+        return None
+    return value[:limit]
+
+
+def _report_metadata(
+    config: AssuranceConfig,
+    *,
+    generated_at: str,
+    duration_ms: int,
+    effective_parameters: Mapping[str, Any],
+) -> dict[str, Any]:
+    manifest_sha256: str | None = None
+    if config.manifest_path is not None:
+        try:
+            manifest_sha256 = hashlib.sha256(config.manifest_path.read_bytes()).hexdigest()
+        except OSError:
+            manifest_sha256 = None
+
+    normalized_configuration = {
+        "name": config.name,
+        "seed": config.seed,
+        "targets": list(config.targets),
+        "cases": config.cases,
+        "minimize": config.minimize,
+        "minimize_budget": config.minimize_budget,
+        "checks": [
+            {
+                "name": item.name,
+                "kind": item.kind,
+                "path": item.path,
+                "targets": list(item.targets) if item.targets is not None else None,
+                "seed": item.seed,
+                "cases": item.cases,
+                "enabled": item.enabled,
+            }
+            for item in config.checks
+        ],
+    }
+    canonical = json.dumps(
+        {
+            "assurance": normalized_configuration,
+            "effective_parameters": dict(effective_parameters),
+        },
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+    ).encode("utf-8")
+    configuration_sha256 = hashlib.sha256(canonical).hexdigest()
+
+    commit = _safe_environment_text("GITHUB_SHA", limit=64)
+    if commit is not None and not re.fullmatch(r"[0-9a-fA-F]{7,64}", commit):
+        commit = None
+    git_repository = _safe_environment_text("GITHUB_REPOSITORY")
+    if git_repository is not None and not re.fullmatch(
+        r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", git_repository
+    ):
+        git_repository = None
+    git = {
+        key: value
+        for key, value in {
+            "commit": commit,
+            "ref": _safe_environment_text("GITHUB_REF_NAME"),
+            "repository": git_repository,
+        }.items()
+        if value is not None
+    }
+
+    ci: dict[str, Any] | None = None
+    run_id = _safe_environment_text("GITHUB_RUN_ID", limit=32)
+    run_attempt = _safe_environment_text("GITHUB_RUN_ATTEMPT", limit=16) or "1"
+    if os.environ.get("GITHUB_ACTIONS", "").strip().lower() == "true":
+        ci = {
+            "provider": "GitHub Actions",
+            "run_id": run_id if run_id and run_id.isdigit() else None,
+            "run_attempt": run_attempt if run_attempt.isdigit() else "1",
+            "workflow": _safe_environment_text("GITHUB_WORKFLOW"),
+            "job": _safe_environment_text("GITHUB_JOB"),
+            "repository": git_repository,
+        }
+        server_url = _safe_environment_text("GITHUB_SERVER_URL", limit=200) or "https://github.com"
+        if (
+            ci["run_id"] is not None
+            and git_repository is not None
+            and re.fullmatch(r"https?://[A-Za-z0-9.-]+(?::[0-9]{1,5})?", server_url)
+        ):
+            ci["run_url"] = (
+                f"{server_url.rstrip('/')}/{git_repository}/actions/runs/{ci['run_id']}"
+            )
+
+    report_id = (
+        f"github-actions:{run_id}:{run_attempt}"
+        if ci is not None and run_id and run_id.isdigit()
+        else uuid.uuid4().hex
+    )
+    return {
+        "generated_at": generated_at,
+        "duration_ms": max(0, int(duration_ms)),
+        "report_id": report_id,
+        "configuration_sha256": configuration_sha256,
+        "manifest_sha256": manifest_sha256,
+        "effective_parameters": dict(effective_parameters),
+        "git": git,
+        "ci": ci,
+    }
+
+
 def _report_document(
     config: AssuranceConfig,
     results: Sequence[AssuranceCheckResult],
+    *,
+    generated_at: str,
+    duration_ms: int,
+    effective_parameters: Mapping[str, Any],
 ) -> dict[str, Any]:
     counts = {
         status.lower(): sum(1 for item in results if item.status == status)
@@ -867,6 +983,12 @@ def _report_document(
             "minimize": config.minimize,
             "minimize_budget": config.minimize_budget,
         },
+        "metadata": _report_metadata(
+            config,
+            generated_at=generated_at,
+            duration_ms=duration_ms,
+            effective_parameters=effective_parameters,
+        ),
         "summary": {
             "status": (
                 "FAIL" if counts["fail"] > 0
@@ -876,6 +998,7 @@ def _report_document(
             ),
             "total": len(results),
             **counts,
+            "duration_ms": max(0, int(duration_ms)),
         },
         "checks": [
             {
@@ -887,66 +1010,318 @@ def _report_document(
     }
 
 
+def _markdown_escape(value: Any) -> str:
+    text = str(value).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+    special = "\\" + chr(96) + "*_{}[]()#+-.!|"
+    for character in special:
+        text = text.replace(character, "\\" + character)
+    return text.replace("\r", " ").replace("\n", " ")
+
+
+def _markdown_cell(value: Any) -> str:
+    return _markdown_escape(value)
+
+
+def _json_code_block(value: Any) -> list[str]:
+    rendered = json.dumps(value, ensure_ascii=False, indent=2, sort_keys=True)
+    longest = max((len(match.group(0)) for match in re.finditer(chr(96) + r"+", rendered)), default=0)
+    fence = chr(96) * max(3, longest + 1)
+    return [f"{fence}json", rendered, fence]
+
+
+def validate_report_document(document: Any) -> tuple[str, ...]:
+    """Validate the public report contract and its internally consistent totals."""
+    errors: list[str] = []
+    if not isinstance(document, Mapping):
+        return ("The report root must be a JSON object.",)
+
+    required = (
+        "format", "tool", "tool_version", "project", "environment",
+        "configuration", "metadata", "summary", "checks",
+    )
+    for key in required:
+        if key not in document:
+            errors.append(f"Missing top-level field: {key}.")
+    if errors:
+        return tuple(errors)
+    if document.get("format") != REPORT_FORMAT:
+        errors.append(f"Unsupported report format: {document.get('format')!r}.")
+
+    for key in ("project", "environment", "configuration", "metadata", "summary"):
+        if not isinstance(document.get(key), Mapping):
+            errors.append(f"Field {key!r} must be a JSON object.")
+    checks = document.get("checks")
+    if not isinstance(checks, list):
+        errors.append("Field 'checks' must be a JSON array.")
+        return tuple(errors)
+
+    summary = document["summary"]
+    metadata = document["metadata"]
+    statuses = {"PASS", "FAIL", "BLOCKED", "SKIPPED"}
+    actual = {status: 0 for status in statuses}
+    for index, check in enumerate(checks):
+        if not isinstance(check, Mapping):
+            errors.append(f"Check #{index + 1} must be a JSON object.")
+            continue
+        status = check.get("status")
+        if not isinstance(status, str) or status not in statuses:
+            errors.append(f"Check #{index + 1} has an unsupported status.")
+        else:
+            actual[status] += 1
+        for key in ("name", "kind", "path", "summary"):
+            if not isinstance(check.get(key), str):
+                errors.append(f"Check #{index + 1} field {key!r} must be a string.")
+        duration = check.get("duration_ms")
+        if type(duration) is not int or duration < 0:
+            errors.append(f"Check #{index + 1} has an invalid duration_ms.")
+        if not isinstance(check.get("evidence", {}), Mapping):
+            errors.append(f"Check #{index + 1} evidence must be a JSON object.")
+        findings = check.get("findings")
+        if not isinstance(findings, list):
+            errors.append(f"Check #{index + 1} findings must be a JSON array.")
+            continue
+        for finding_index, finding in enumerate(findings):
+            if not isinstance(finding, Mapping):
+                errors.append(
+                    f"Check #{index + 1} finding #{finding_index + 1} must be a JSON object."
+                )
+                continue
+            for key in ("code", "severity", "message"):
+                if not isinstance(finding.get(key), str) or not finding.get(key):
+                    errors.append(
+                        f"Check #{index + 1} finding #{finding_index + 1} has invalid {key!r}."
+                    )
+
+    if not isinstance(summary, Mapping):
+        return tuple(errors)
+    expected_counts = {
+        "total": len(checks),
+        "pass": actual["PASS"],
+        "fail": actual["FAIL"],
+        "blocked": actual["BLOCKED"],
+        "skipped": actual["SKIPPED"],
+    }
+    for key, expected in expected_counts.items():
+        if summary.get(key) != expected:
+            errors.append(
+                f"Summary count {key!r} is inconsistent: expected {expected}, got {summary.get(key)!r}."
+            )
+    expected_status = (
+        "FAIL" if actual["FAIL"] > 0
+        else "BLOCKED" if actual["BLOCKED"] > 0
+        else "SKIPPED" if checks and actual["SKIPPED"] == len(checks)
+        else "PASS"
+    )
+    if summary.get("status") != expected_status:
+        errors.append(
+            f"Summary status is inconsistent: expected {expected_status}, got {summary.get('status')!r}."
+        )
+    summary_duration = summary.get("duration_ms")
+    if type(summary_duration) is not int or summary_duration < 0:
+        errors.append("Summary duration_ms must be a non-negative integer.")
+    elif metadata.get("duration_ms") != summary_duration:
+        errors.append("Metadata and summary duration_ms values must match.")
+
+    if not isinstance(metadata, Mapping):
+        return tuple(errors)
+    generated_at = metadata.get("generated_at")
+    if not isinstance(generated_at, str):
+        errors.append("Metadata generated_at must be an ISO-8601 string.")
+    else:
+        try:
+            parsed = datetime.fromisoformat(generated_at.replace("Z", "+00:00"))
+            if parsed.tzinfo is None:
+                raise ValueError("timestamp has no timezone")
+        except ValueError:
+            errors.append("Metadata generated_at must include a valid timezone.")
+    if type(metadata.get("duration_ms")) is not int or metadata.get("duration_ms", -1) < 0:
+        errors.append("Metadata duration_ms must be a non-negative integer.")
+    if not isinstance(metadata.get("report_id"), str) or not metadata.get("report_id"):
+        errors.append("Metadata report_id must be a non-empty string.")
+    digest = metadata.get("configuration_sha256")
+    if not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest):
+        errors.append("Metadata configuration_sha256 must be a lowercase SHA-256 digest.")
+    effective_parameters = metadata.get("effective_parameters")
+    if not isinstance(effective_parameters, Mapping):
+        errors.append("Metadata effective_parameters must be a JSON object.")
+    else:
+        expected_parameters = {
+            "targets", "seed", "cases", "minimize", "compile_timeout_seconds",
+            "run_timeout_seconds", "max_steps", "native_compiler_selection",
+        }
+        missing_parameters = sorted(expected_parameters - set(effective_parameters))
+        if missing_parameters:
+            errors.append(
+                "Metadata effective_parameters is missing: " + ", ".join(missing_parameters) + "."
+            )
+        targets = effective_parameters.get("targets")
+        if (
+            not isinstance(targets, list)
+            or not targets
+            or any(not isinstance(target, str) or target not in SUPPORTED_TARGETS for target in targets)
+            or len(set(targets)) != len(targets)
+        ):
+            errors.append("Metadata effective_parameters.targets must contain unique vm/native targets.")
+        if type(effective_parameters.get("seed")) is not int or not 0 <= effective_parameters.get("seed", -1) <= 2**64 - 1:
+            errors.append("Metadata effective_parameters.seed must be a valid unsigned 64-bit integer.")
+        cases_value = effective_parameters.get("cases")
+        if cases_value is not None and (type(cases_value) is not int or cases_value < 1):
+            errors.append("Metadata effective_parameters.cases must be null or a positive integer.")
+        if type(effective_parameters.get("minimize")) is not bool:
+            errors.append("Metadata effective_parameters.minimize must be a boolean.")
+        compile_limit = effective_parameters.get("compile_timeout_seconds")
+        if type(compile_limit) is not int or compile_limit < 1:
+            errors.append("Metadata effective_parameters.compile_timeout_seconds must be positive.")
+        run_limit = effective_parameters.get("run_timeout_seconds")
+        if isinstance(run_limit, bool) or not isinstance(run_limit, (int, float)) or run_limit <= 0:
+            errors.append("Metadata effective_parameters.run_timeout_seconds must be positive.")
+        max_steps_value = effective_parameters.get("max_steps")
+        if type(max_steps_value) is not int or max_steps_value < 1:
+            errors.append("Metadata effective_parameters.max_steps must be positive.")
+        compiler_selection = effective_parameters.get("native_compiler_selection")
+        if not isinstance(compiler_selection, str) or compiler_selection not in {"explicit", "environment", "auto-detect"}:
+            errors.append("Metadata effective_parameters.native_compiler_selection is unsupported.")
+
+    manifest_digest = metadata.get("manifest_sha256")
+    if manifest_digest is not None and (
+        not isinstance(manifest_digest, str)
+        or not re.fullmatch(r"[0-9a-f]{64}", manifest_digest)
+    ):
+        errors.append("Metadata manifest_sha256 must be null or a lowercase SHA-256 digest.")
+    if not isinstance(metadata.get("git"), Mapping):
+        errors.append("Metadata git must be a JSON object.")
+    if metadata.get("ci") is not None and not isinstance(metadata.get("ci"), Mapping):
+        errors.append("Metadata ci must be null or a JSON object.")
+    return tuple(errors)
+
+
 def render_text(document: Mapping[str, Any]) -> str:
     project = document["project"]
     summary = document["summary"]
+    metadata = document.get("metadata", {})
     lines = [
         f"Rifa'i Assurance — {summary['status']}",
         f"Project: {project['name']}",
         f"Checks: {summary['total']} total | {summary['pass']} passed | "
         f"{summary['fail']} failed | {summary['blocked']} blocked | {summary['skipped']} skipped",
-        "",
     ]
+    if "duration_ms" in summary:
+        lines.append(f"Duration: {summary['duration_ms']} ms")
+    if isinstance(metadata, Mapping):
+        if metadata.get("generated_at"):
+            lines.append(f"Generated: {metadata['generated_at']}")
+        if metadata.get("report_id"):
+            lines.append(f"Report ID: {metadata['report_id']}")
+    lines.append("")
     for check in document["checks"]:
         lines.append(f"{check['status']:<7} {check['name']} ({check['kind']}) — {check['summary']}")
         if check["path"]:
             lines.append(f"        {check['path']}")
         for finding in check["findings"]:
-            location = f" [{finding['path']}]" if finding["path"] else ""
+            location = f" [{finding['path']}]" if finding.get("path") else ""
             lines.append(f"        {finding['severity'].upper()}: {finding['code']}{location}: {finding['message']}")
     return "\n".join(lines) + "\n"
 
 
 def render_markdown(document: Mapping[str, Any]) -> str:
-    project = document["project"]
-    summary = document["summary"]
+    project = document.get("project", {})
+    summary = document.get("summary", {})
+    configuration = document.get("configuration", {})
+    environment = document.get("environment", {})
+    metadata = document.get("metadata", {})
+    counts = {
+        "total": summary.get("total", 0),
+        "pass": summary.get("pass", 0),
+        "fail": summary.get("fail", 0),
+        "blocked": summary.get("blocked", 0),
+        "skipped": summary.get("skipped", 0),
+    }
+    tick = chr(96)
     lines = [
-        f"# Rifa'i Assurance Report — {summary['status']}",
+        f"# Rifa'i Assurance Report — {_markdown_escape(summary.get('status', 'UNKNOWN'))}",
         "",
-        f"**Project:** {project['name']}  ",
-        f"**Tool:** {document['tool_version']}  ",
-        f"**Checks:** {summary['total']} total · {summary['pass']} passed · "
-        f"{summary['fail']} failed · {summary['blocked']} blocked · {summary['skipped']} skipped",
-        "",
-        "## Checks",
-        "",
-        "| Status | Check | Kind | Path | Summary |",
-        "|---|---|---|---|---|",
+        f"**Project:** {_markdown_escape(project.get('name', 'Unknown project'))}  ",
+        f"**Tool version:** {_markdown_escape(document.get('tool_version', 'unknown'))}  ",
+        f"**Checks:** {counts['total']} total · {counts['pass']} passed · "
+        f"{counts['fail']} failed · {counts['blocked']} blocked · {counts['skipped']} skipped",
     ]
-    for check in document["checks"]:
-        summary_text = str(check["summary"]).replace("|", "\\|")
+    if summary.get("duration_ms") is not None:
+        lines.append(f"**Duration:** {summary['duration_ms']} ms")
+    if isinstance(metadata, Mapping) and metadata.get("generated_at"):
+        lines.append(f"**Generated:** {_markdown_escape(metadata['generated_at'])}")
+    lines.extend(["", "## Checks", ""])
+    lines.extend([
+        "| Status | Check | Kind | Path | Duration | Summary |",
+        "|---|---|---|---|---:|---|",
+    ])
+    for check in document.get("checks", []):
         lines.append(
-            f"| {check['status']} | {check['name']} | {check['kind']} | "
-            f"{check['path']} | {summary_text} |"
+            "| " + " | ".join(
+                _markdown_cell(check.get(key, ""))
+                for key in ("status", "name", "kind", "path")
+            ) + f" | {check.get('duration_ms', 0)} ms | "
+            + _markdown_cell(check.get("summary", "")) + " |"
         )
-    findings = [
-        (check, finding)
-        for check in document["checks"]
-        for finding in check["findings"]
-    ]
-    if findings:
-        lines.extend(["", "## Findings", ""])
-        for check, finding in findings:
-            lines.append(
-                f"- **{finding['severity'].upper()} `{finding['code']}`** "
-                f"in `{finding['path'] or check['path']}`: {finding['message']}"
-            )
+
+    for index, check in enumerate(document.get("checks", []), start=1):
+        lines.extend([
+            "",
+            f"### {index}. {_markdown_escape(check.get('name', 'Unnamed check'))}",
+            "",
+            f"- **Status:** {_markdown_escape(check.get('status', 'UNKNOWN'))}",
+            f"- **Kind:** {_markdown_escape(check.get('kind', 'unknown'))}",
+            f"- **Path:** {_markdown_escape(check.get('path', ''))}",
+            f"- **Duration:** {check.get('duration_ms', 0)} ms",
+            f"- **Result:** {_markdown_escape(check.get('summary', ''))}",
+        ])
+        evidence = check.get("evidence", {})
+        if evidence:
+            lines.extend(["", "**Evidence**", ""])
+            lines.extend(_json_code_block(evidence))
+        findings = check.get("findings", [])
+        if findings:
+            lines.extend(["", "**Findings**", ""])
+            for finding in findings:
+                path = finding.get("path") or check.get("path", "")
+                lines.append(
+                    f"- **{_markdown_escape(finding.get('severity', 'unknown').upper())}** "
+                    f"{tick}{_markdown_escape(finding.get('code', 'unknown'))}{tick} "
+                    f"({_markdown_escape(path)}): {_markdown_escape(finding.get('message', ''))}"
+                )
+                details = finding.get("details")
+                if details:
+                    lines.extend(["", "  Details:", ""])
+                    lines.extend("  " + item for item in _json_code_block(details))
+
     lines.extend(["", "## Reproducibility", ""])
-    configuration = document["configuration"]
+    targets = configuration.get("targets", [])
+    target_text = ", ".join(str(item) for item in targets) if isinstance(targets, list) else str(targets)
+    lines.append(f"- Seed: {tick}{configuration.get('seed', 'unspecified')}{tick}; targets: {tick}{target_text}{tick}.")
     lines.append(
-        f"- Seed: `{configuration['seed']}`; targets: `{', '.join(configuration['targets'])}`."
+        f"- Python: {tick}{environment.get('python_version', 'unknown')}{tick} "
+        f"({environment.get('python_implementation', 'unknown')}) on {tick}{environment.get('platform', 'unknown')}{tick}."
     )
-    lines.append(f"- Python: `{document['environment']['python_version']}` on `{document['environment']['platform']}`.")
+    if isinstance(metadata, Mapping):
+        if metadata.get("report_id"):
+            lines.append(f"- Report ID: {tick}{metadata['report_id']}{tick}.")
+        if metadata.get("configuration_sha256"):
+            lines.append(f"- Configuration SHA-256: {tick}{metadata['configuration_sha256']}{tick}.")
+        if metadata.get("manifest_sha256"):
+            lines.append(f"- Manifest SHA-256: {tick}{metadata['manifest_sha256']}{tick}.")
+        if metadata.get("git"):
+            git = metadata["git"]
+            lines.append(
+                f"- Revision: {tick}{git.get('commit', 'unknown')}{tick} "
+                f"({git.get('ref', 'unknown')}; {git.get('repository', 'unknown')})."
+            )
+        ci = metadata.get("ci")
+        if isinstance(ci, Mapping):
+            label = f"{ci.get('provider', 'CI')} run {ci.get('run_id', 'unknown')}"
+            if ci.get("run_attempt"):
+                label += f", attempt {ci['run_attempt']}"
+            if ci.get("run_url"):
+                label += f": {ci['run_url']}"
+            lines.append(f"- CI: {_markdown_escape(label)}.")
     return "\n".join(lines) + "\n"
 
 
@@ -1016,6 +1391,7 @@ def run_assurance(
         output_fn(f"Assurance configuration error: {exc}")
         return 2
 
+    run_started = time.perf_counter()
     results: list[AssuranceCheckResult] = []
     for spec in config.checks:
         try:
@@ -1045,7 +1421,27 @@ def run_assurance(
             )
         results.append(result)
 
-    document = _report_document(config, results)
+    generated_at = datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+    duration_ms = max(0, round((time.perf_counter() - run_started) * 1000))
+    effective_parameters = {
+        "targets": list(target_override or config.targets),
+        "seed": seed if seed is not None else config.seed,
+        "cases": cases if cases is not None else config.cases,
+        "minimize": minimize if minimize is not None else config.minimize,
+        "compile_timeout_seconds": compile_timeout,
+        "run_timeout_seconds": float(run_timeout),
+        "max_steps": max_steps,
+        "native_compiler_selection": (
+            "explicit" if compiler else "environment" if os.environ.get("CC") else "auto-detect"
+        ),
+    }
+    document = _report_document(
+        config,
+        results,
+        generated_at=generated_at,
+        duration_ms=duration_ms,
+        effective_parameters=effective_parameters,
+    )
     if output_format == "json":
         rendered = json.dumps(document, ensure_ascii=False, indent=2, sort_keys=True) + "\n"
     elif output_format == "markdown":

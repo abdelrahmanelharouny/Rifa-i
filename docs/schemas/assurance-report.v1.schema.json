@@ -1,0 +1,408 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/abdelrahmanelharouny/Rifa-i/blob/main/docs/schemas/assurance-report.v1.schema.json",
+  "title": "Rifa'i Assurance Report v1",
+  "description": "Versioned JSON report emitted by the Rifa'i Assurance Engine. Additional properties are allowed for compatible evidence extensions.",
+  "type": "object",
+  "required": [
+    "format",
+    "tool",
+    "tool_version",
+    "project",
+    "environment",
+    "configuration",
+    "metadata",
+    "summary",
+    "checks"
+  ],
+  "properties": {
+    "format": {
+      "const": "rifai.assurance.report.v1"
+    },
+    "tool": {
+      "type": "string",
+      "minLength": 1
+    },
+    "tool_version": {
+      "type": "string",
+      "minLength": 1
+    },
+    "project": {
+      "type": "object",
+      "required": [
+        "name",
+        "root_name",
+        "manifest"
+      ],
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "root_name": {
+          "type": "string"
+        },
+        "manifest": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": true
+    },
+    "environment": {
+      "type": "object",
+      "required": [
+        "python_version",
+        "python_implementation",
+        "platform"
+      ],
+      "properties": {
+        "python_version": {
+          "type": "string"
+        },
+        "python_implementation": {
+          "type": "string"
+        },
+        "platform": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": true
+    },
+    "configuration": {
+      "type": "object",
+      "required": [
+        "seed",
+        "targets",
+        "cases_override",
+        "minimize",
+        "minimize_budget"
+      ],
+      "properties": {
+        "seed": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "targets": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "vm",
+              "native"
+            ]
+          },
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "cases_override": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 1
+        },
+        "minimize": {
+          "type": "boolean"
+        },
+        "minimize_budget": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": true
+    },
+    "metadata": {
+      "type": "object",
+      "required": [
+        "generated_at",
+        "duration_ms",
+        "report_id",
+        "configuration_sha256",
+        "manifest_sha256",
+        "git",
+        "ci",
+        "effective_parameters"
+      ],
+      "properties": {
+        "generated_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "duration_ms": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "report_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "configuration_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "manifest_sha256": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "git": {
+          "type": "object",
+          "properties": {
+            "commit": {
+              "type": "string"
+            },
+            "ref": {
+              "type": "string"
+            },
+            "repository": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": true
+        },
+        "ci": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "provider": {
+              "type": "string"
+            },
+            "run_id": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "run_attempt": {
+              "type": "string"
+            },
+            "workflow": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "job": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "repository": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "run_url": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": true
+        },
+        "effective_parameters": {
+          "type": "object",
+          "required": [
+            "targets",
+            "seed",
+            "cases",
+            "minimize",
+            "compile_timeout_seconds",
+            "run_timeout_seconds",
+            "max_steps",
+            "native_compiler_selection"
+          ],
+          "properties": {
+            "targets": {
+              "type": "array",
+              "items": {
+                "enum": [
+                  "vm",
+                  "native"
+                ]
+              },
+              "minItems": 1,
+              "uniqueItems": true
+            },
+            "seed": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 18446744073709552000
+            },
+            "cases": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 1
+            },
+            "minimize": {
+              "type": "boolean"
+            },
+            "compile_timeout_seconds": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "run_timeout_seconds": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "max_steps": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "native_compiler_selection": {
+              "enum": [
+                "explicit",
+                "environment",
+                "auto-detect"
+              ]
+            }
+          },
+          "additionalProperties": true
+        }
+      },
+      "additionalProperties": true
+    },
+    "summary": {
+      "type": "object",
+      "required": [
+        "status",
+        "total",
+        "pass",
+        "fail",
+        "blocked",
+        "skipped",
+        "duration_ms"
+      ],
+      "properties": {
+        "status": {
+          "enum": [
+            "PASS",
+            "FAIL",
+            "BLOCKED",
+            "SKIPPED"
+          ]
+        },
+        "total": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "pass": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "fail": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "blocked": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "skipped": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "duration_ms": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": true
+    },
+    "checks": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "name",
+          "kind",
+          "status",
+          "path",
+          "duration_ms",
+          "summary",
+          "evidence",
+          "findings"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "language-tests",
+              "source",
+              "twinspec"
+            ]
+          },
+          "status": {
+            "enum": [
+              "PASS",
+              "FAIL",
+              "BLOCKED",
+              "SKIPPED"
+            ]
+          },
+          "path": {
+            "type": "string"
+          },
+          "duration_ms": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "summary": {
+            "type": "string"
+          },
+          "evidence": {
+            "type": "object"
+          },
+          "findings": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "code",
+                "severity",
+                "message",
+                "path",
+                "details"
+              ],
+              "properties": {
+                "code": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "severity": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "message": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "path": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "details": {
+                  "type": "object"
+                }
+              },
+              "additionalProperties": true
+            }
+          }
+        },
+        "additionalProperties": true
+      }
+    }
+  },
+  "additionalProperties": true
+}

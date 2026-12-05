@@ -159,6 +159,46 @@ project-relative path, and structured details.
 Exit codes are 0 for pass, 1 for failed checks, and 2 for invalid invocation or
 blocked checks. A blocked Native check is never reported as a pass.
 
+
+## Project reports and CI artifacts
+
+Every report keeps the versioned `rifai.assurance.report.v1` format and
+includes an additive `metadata` object:
+
+- `generated_at`: timezone-aware UTC timestamp.
+- `duration_ms`: total Assurance execution duration.
+- `report_id`: GitHub Actions run/attempt identity, or a local unique ID.
+- `configuration_sha256`: deterministic digest of normalized effective
+  Assurance settings; machine-specific absolute project paths are excluded.
+- `manifest_sha256`: digest of the selected assurance manifest when one is used.
+- `git`: allowlisted commit, ref, and repository values when supplied by
+  GitHub Actions.
+- `ci`: GitHub Actions workflow/job/run information when running in Actions.
+
+The aggregate summary also includes `duration_ms`. Each check continues to
+carry its own duration, evidence, and structured findings. The configuration
+digest is stable for the same effective configuration; timestamps and report
+IDs are intentionally run-specific.
+
+The Markdown renderer includes per-check evidence and structured finding
+details in addition to the summary and reproducibility information. It escapes
+project-controlled Markdown text and uses fenced JSON for evidence payloads.
+The machine-readable report contract is published at
+[`docs/schemas/assurance-report.v1.schema.json`](schemas/assurance-report.v1.schema.json).
+
+Validate a saved report and render Markdown without rerunning any checks:
+
+```powershell
+python scripts/validate_assurance_report.py .rifai/assurance/project-report.json --markdown-output .rifai/assurance/project-report.md
+```
+
+The repository Assurance job runs the project checks once, validates the
+resulting JSON report, appends its Markdown rendering to the GitHub Actions
+job summary, and uploads the JSON/Markdown report together with TwinSpec
+reports and failure reproducers. The downloadable artifact is retained for
+14 days. The validator uses only the Python standard library and the installed
+Rifa'i package; no new runtime or development dependency is required.
+
 ## Scope and limitations
 
 Phase 48 is an integration and assurance architecture layer. It does not add

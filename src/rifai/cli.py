@@ -12,6 +12,7 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from rifai import __version__
+from rifai.capabilities import CapabilityPolicy
 from rifai.bytecode.disassembler import disassemble
 from rifai.bytecode.serializer import BytecodeFormatError, BytecodeSerializer
 from rifai.bytecode.verifier import BytecodeVerifier
@@ -218,6 +219,8 @@ def _run_native_command(
     max_alloc_bytes: int = 256 * 1024 * 1024,
     gc_threshold: int = 512,
     gc_enabled: bool = True,
+    file_read_root: Path | None = None,
+    file_write_root: Path | None = None,
 ) -> int:
     if file_path.suffix.lower() != ".rif":
         print(f"[native] Expected a .rif source file, got: {file_path}", file=sys.stderr)
@@ -236,9 +239,14 @@ def _run_native_command(
     default_output = file_path.with_suffix(".exe" if sys.platform == "win32" else "")
     target = output_path or default_output
     try:
-        result = NativeCompiler(
+        policy = _cli_capability_policy(
+            file_path,
             allow_file_io=allow_file_io,
-            file_root=file_path.resolve().parent if allow_file_io else None,
+            file_read_root=file_read_root,
+            file_write_root=file_write_root,
+        )
+        result = NativeCompiler(
+            capabilities=policy,
             max_steps=max_steps,
             max_stack_depth=max_stack_depth,
             max_call_depth=max_call_depth,
@@ -290,9 +298,53 @@ def _print_runtime_error(exc: VMRuntimeError, source_name: str) -> None:
         print(stack_trace, file=sys.stderr)
 
 
-def _execute_module(module, source_path: Path) -> int:
+def _cli_capability_policy(
+    source_path: Path,
+    *,
+    allow_file_io: bool = False,
+    file_read_root: Path | None = None,
+    file_write_root: Path | None = None,
+) -> CapabilityPolicy:
+    """Create an explicit least-privilege policy from CLI arguments."""
+    if allow_file_io and (file_read_root is not None or file_write_root is not None):
+        raise ValueError(
+            "--allow-file-io cannot be combined with --file-read-root or --file-write-root."
+        )
+    if allow_file_io:
+        return CapabilityPolicy.from_legacy_file_io(
+            True, source_path.resolve().parent
+        )
+    grants = {"ConsoleWrite", "State"}
+    if file_read_root is not None:
+        grants.add("FileRead")
+    if file_write_root is not None:
+        grants.add("FileWrite")
+    return CapabilityPolicy(
+        grants=frozenset(grants),
+        file_read_root=file_read_root,
+        file_write_root=file_write_root,
+    )
+
+
+def _add_capability_arguments(command_parser: argparse.ArgumentParser) -> None:
+    """Add explicit read/write root options to an execution command."""
+    command_parser.add_argument(
+        "--allow-file-io",
+        action="store_true",
+        help="Compatibility grant for FileRead and FileWrite inside the source file's directory.",
+    )
+    command_parser.add_argument("--file-read-root", type=Path, help="Grant FileRead under this directory only.")
+    command_parser.add_argument("--file-write-root", type=Path, help="Grant FileWrite under this directory only.")
+
+
+def _execute_module(
+    module,
+    source_path: Path,
+    *,
+    capabilities: CapabilityPolicy | None = None,
+) -> int:
     try:
-        result = VirtualMachine(allow_file_io=True, file_root=source_path.resolve().parent).execute(module)
+        result = VirtualMachine(capabilities=capabilities).execute(module)
     except BytecodeValidationError as exc:
         _print_diagnostics(exc.diagnostics, source_path)
         return 1
@@ -304,19 +356,28 @@ def _execute_module(module, source_path: Path) -> int:
     return 0
 
 
-def _run_vm_command(file_path: Path) -> int:
+def _run_vm_command(
+    file_path: Path,
+    *,
+    capabilities: CapabilityPolicy | None = None,
+) -> int:
     module = _load_bytecode(file_path)
     if module is None:
         return 1
-    return _execute_module(module, file_path)
+    return _execute_module(module, file_path, capabilities=capabilities)
 
 
-def _run_command(file_path: Path, *, optimize: bool = True) -> int:
+def _run_command(
+    file_path: Path,
+    *,
+    optimize: bool = True,
+    capabilities: CapabilityPolicy | None = None,
+) -> int:
     if file_path.suffix.lower() == ".rbc":
         module = _load_bytecode(file_path)
         if module is None:
             return 1
-        return _execute_module(module, file_path)
+        return _execute_module(module, file_path, capabilities=capabilities)
     if file_path.suffix.lower() != ".rif":
         print(
             f"[io] Expected a .rif source or .rbc bytecode file, got: {file_path}",
@@ -330,7 +391,7 @@ def _run_command(file_path: Path, *, optimize: bool = True) -> int:
     if not validation.is_valid:
         _print_diagnostics(validation.diagnostics, file_path)
         return 1
-    return _execute_module(module, file_path)
+    return _execute_module(module, file_path, capabilities=capabilities)
 
 
 def _run_disasm_command(file_path: Path) -> int:
@@ -346,6 +407,7 @@ def _run_debug_command(
     breakpoints: Sequence[int],
     *,
     optimize: bool = True,
+    capabilities: CapabilityPolicy | None = None,
 ) -> int:
     """Debug a source program or a standalone compiled bytecode module."""
     debug_source_name = str(file_path)
@@ -417,16 +479,7 @@ def _run_debug_command(
         debug_symbols=debug_symbols,
         source_name=debug_source_name,
         breakpoints=breakpoints,
-        vm=VirtualMachine(
-            allow_file_io=True,
-            file_root=(
-                file_path.resolve().parent
-                if file_path.suffix.lower() == ".rif"
-                else Path(module.source_name).resolve().parent
-                if module.source_name
-                else file_path.resolve().parent
-            ),
-        ),
+        vm=VirtualMachine(capabilities=capabilities),
     )
     try:
         outcome = debugger.run()
@@ -471,6 +524,7 @@ def _run_native_profile_command(
     output_format: str,
     optimize: bool,
     compiler: str | None,
+    capabilities: CapabilityPolicy | None = None,
 ) -> int:
     """Build an instrumented Native executable and export its runtime profile."""
     if output_format != "json":
@@ -494,7 +548,10 @@ def _run_native_profile_command(
             root = Path(temp_dir)
             executable = root / ("profile.exe" if os.name == "nt" else "profile")
             profile_path = root / "native-profile.json"
-            native = NativeCompiler(profile_runtime=True).compile(
+            native = NativeCompiler(
+                profile_runtime=True,
+                capabilities=capabilities,
+            ).compile(
                 compilation.ir_module,
                 executable,
                 compiler=compiler,
@@ -555,6 +612,7 @@ def _run_profile_command(
     optimize: bool,
     backend: str = "vm",
     compiler: str | None = None,
+    capabilities: CapabilityPolicy | None = None,
 ) -> int:
     """Execute one program and export a bounded aggregate profile/timeline."""
     if backend == "native":
@@ -564,6 +622,7 @@ def _run_profile_command(
             output_format=output_format,
             optimize=optimize,
             compiler=compiler,
+            capabilities=capabilities,
         )
     if file_path.suffix.lower() == ".rif":
         module, _, _ = _compile_source_file(file_path, optimize=optimize)
@@ -590,8 +649,7 @@ def _run_profile_command(
     status = "success"
     try:
         execution = VirtualMachine(
-            allow_file_io=True,
-            file_root=file_path.resolve().parent,
+            capabilities=capabilities,
         ).execute(module, profiler=profiler)
     except VMRuntimeError as exc:
         status = "error"
@@ -855,11 +913,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--no-optimize", action="store_true",
         help="Disable Rifa'i IR optimizations before native lowering.",
     )
-    native_parser.add_argument(
-        "--allow-file-io",
-        action="store_true",
-        help="Allow file I/O built-ins, confined to the source file's directory.",
-    )
+    _add_capability_arguments(native_parser)
     native_parser.add_argument("--max-steps", type=int, default=1_000_000, help="Maximum executed IR operations and terminators.")
     native_parser.add_argument("--max-stack-depth", type=int, default=100_000, help="Maximum reserved C-frame local, SSA, edge-copy, and root slots across active calls.")
     native_parser.add_argument("--max-call-depth", type=int, default=1_024, help="Maximum active native call frames, including main.")
@@ -886,6 +940,7 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Disable bytecode and IR optimization for .rif source files.",
     )
+    _add_capability_arguments(run_parser)
 
     profile_parser = subparsers.add_parser(
         "profile",
@@ -913,6 +968,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--no-optimize", action="store_true",
         help="Disable compiler optimizations before profiling source files.",
     )
+    _add_capability_arguments(profile_parser)
 
     analyze_profile_parser = subparsers.add_parser(
         "analyze-profile",
@@ -956,6 +1012,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="Verify and execute a compiled Rifa'i .rbc file in the Rifa'i VM.",
     )
     vm_parser.add_argument("file", type=Path, help="Path to a .rbc bytecode file.")
+    _add_capability_arguments(vm_parser)
 
     inspect_parser = subparsers.add_parser(
         "inspect",
@@ -978,6 +1035,8 @@ def build_parser() -> argparse.ArgumentParser:
         "--no-optimize", action="store_true",
         help="Disable bytecode and IR optimization to retain the most direct source-level stepping.",
     )
+
+    _add_capability_arguments(debug_parser)
 
     repl_parser = subparsers.add_parser("repl", help="Start the interactive Rifa'i REPL.")
     repl_parser.add_argument("--no-optimize", action="store_true", help="Disable compiler optimizations.")
@@ -1131,6 +1190,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             emit_c_path=args.emit_c,
             optimize=not args.no_optimize,
             allow_file_io=args.allow_file_io,
+            file_read_root=args.file_read_root,
+            file_write_root=args.file_write_root,
             max_steps=args.max_steps,
             max_stack_depth=args.max_stack_depth,
             max_call_depth=args.max_call_depth,
@@ -1144,6 +1205,16 @@ def main(argv: Sequence[str] | None = None) -> int:
             gc_enabled=not args.no_gc,
         )
     if args.command == "profile":
+        try:
+            policy = _cli_capability_policy(
+                args.file,
+                allow_file_io=args.allow_file_io,
+                file_read_root=args.file_read_root,
+                file_write_root=args.file_write_root,
+            )
+        except (OSError, ValueError) as exc:
+            print(f"[capability] {exc}", file=sys.stderr)
+            return 2
         return _run_profile_command(
             args.file,
             args.output,
@@ -1152,6 +1223,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             optimize=not args.no_optimize,
             backend=args.backend,
             compiler=args.compiler,
+            capabilities=policy,
         )
     if args.command == "analyze-profile":
         return _run_analyze_profile_command(
@@ -1168,13 +1240,26 @@ def main(argv: Sequence[str] | None = None) -> int:
             args.output,
             output_format=args.format,
         )
-    if args.command == "run":
-        return _run_command(args.file, optimize=not args.no_optimize)
-    if args.command == "debug":
+    if args.command in {"run", "vm", "debug"}:
+        try:
+            policy = _cli_capability_policy(
+                args.file,
+                allow_file_io=args.allow_file_io,
+                file_read_root=args.file_read_root,
+                file_write_root=args.file_write_root,
+            )
+        except (OSError, ValueError) as exc:
+            print(f"[capability] {exc}", file=sys.stderr)
+            return 2
+        if args.command == "run":
+            return _run_command(args.file, optimize=not args.no_optimize, capabilities=policy)
+        if args.command == "vm":
+            return _run_vm_command(args.file, capabilities=policy)
         return _run_debug_command(
             args.file,
             args.breakpoint,
             optimize=not args.no_optimize,
+            capabilities=policy,
         )
     if args.command == "inspect":
         if args.file.suffix.lower() != ".rif":
@@ -1232,7 +1317,6 @@ def main(argv: Sequence[str] | None = None) -> int:
         "ast": _run_ast_command,
         "check": _run_check_command,
         "disasm": _run_disasm_command,
-        "vm": _run_vm_command,
     }
     command = commands.get(args.command)
     if command is None:

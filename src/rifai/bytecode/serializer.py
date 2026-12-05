@@ -270,7 +270,7 @@ def _valid_debug_type_name(
         raw_params = value[3:close]
         params: list[str] = []
         start = 0
-        paren = square = angle = 0
+        paren = square = angle = curly = 0
         for index, character in enumerate(raw_params):
             if character == "(": paren += 1
             elif character == ")": paren -= 1
@@ -278,7 +278,9 @@ def _valid_debug_type_name(
             elif character == "]": square -= 1
             elif character == "<": angle += 1
             elif character == ">": angle -= 1
-            elif character == "," and paren == square == angle == 0:
+            elif character == "{": curly += 1
+            elif character == "}": curly -= 1
+            elif character == "," and paren == square == angle == curly == 0:
                 params.append(raw_params[start:index])
                 start = index + 1
         if raw_params:
@@ -309,6 +311,7 @@ def _valid_debug_type_name(
             allow_nominal=allow_nominal,
             allow_generic_types=allow_generic_types,
             allow_function_types=True,
+            allow_effects=allow_effects,
         )
         return valid_parameters and valid_result
     return (

@@ -296,6 +296,7 @@ class Parser:
             self._consume(TokenType.RIGHT_PAREN, "Expected ')' after trait method parameters.")
             self._consume(TokenType.ARROW, "Expected '->' before trait method return type.")
             return_type = self._parse_type_annotation("Expected trait method return type.")
+            effect_annotation = self._parse_effect_set()
             body = self._parse_block() if self._check(TokenType.LEFT_BRACE) else None
             end: Token | SourceSpan
             if body is None:
@@ -309,6 +310,7 @@ class Parser:
                 return_type=return_type,
                 span=SourceSpan.between(method, end),
                 body=body,
+                effect_annotation=effect_annotation,
             ))
         close = self._consume(TokenType.RIGHT_BRACE, "Expected '}' after trait declaration.")
         return TraitDeclaration(
@@ -448,6 +450,33 @@ class Parser:
             type_parameter_bounds=type_parameter_bounds,
         )
 
+    def _parse_effect_set(self) -> tuple[str, ...] | None:
+        """Parse an optional closed effect row: !{FileRead,FileWrite}."""
+        if self._match(TokenType.BANG) is None:
+            return None
+        self._consume(TokenType.LEFT_BRACE, "Expected '{' after '!' in effect annotation.")
+        allowed = {"ConsoleWrite", "FileRead", "FileWrite", "State"}
+        effects: list[str] = []
+        if not self._check(TokenType.RIGHT_BRACE):
+            while True:
+                token = self._consume(
+                    TokenType.IDENTIFIER,
+                    "Expected an effect name inside the effect annotation.",
+                )
+                if token.lexeme not in allowed:
+                    raise self._error(
+                        token,
+                        f"Unknown effect '{token.lexeme}'. Supported effects are: "
+                        + ", ".join(sorted(allowed)) + ".",
+                    )
+                if token.lexeme in effects:
+                    raise self._error(token, f"Duplicate effect '{token.lexeme}'.")
+                effects.append(token.lexeme)
+                if self._match(TokenType.COMMA) is None:
+                    break
+        self._consume(TokenType.RIGHT_BRACE, "Expected '}' after effect annotation.")
+        return tuple(sorted(effects))
+
     def _parse_function_declaration(self) -> FunctionDeclaration:
         fn_token = self._consume(TokenType.FN, "Expected 'fn' keyword.")
         name_token = self._consume(TokenType.IDENTIFIER, "Expected function name.")
@@ -476,6 +505,7 @@ class Parser:
         self._consume(TokenType.RIGHT_PAREN, "Expected ')' after parameters.")
         self._consume(TokenType.ARROW, "Expected '->' before function return type.")
         return_type = self._parse_type_annotation("Expected function return type.")
+        effect_annotation = self._parse_effect_set()
         if not self._check(TokenType.LEFT_BRACE):
             raise self._error(self._peek(), "Expected '{' before function body.")
         body = self._parse_block()
@@ -489,6 +519,7 @@ class Parser:
             span=SourceSpan.between(fn_token, body.span),
             type_parameters=type_parameters,
             type_parameter_bounds=type_parameter_bounds,
+            effect_annotation=effect_annotation,
         )
 
     def _parse_generic_parameters(self) -> tuple[tuple[Token, ...], tuple[tuple[str, ...], ...]]:
@@ -560,7 +591,10 @@ class Parser:
             self._consume(TokenType.RIGHT_PAREN, "Expected ')' after function parameter types.")
             self._consume(TokenType.ARROW, "Expected '->' in function type.")
             result = self._parse_type_annotation("Expected function return type.")
+            effects = self._parse_effect_set()
             name = "fn(" + ",".join(item.name for item in parameters) + ")->" + result.name
+            if effects is not None:
+                name += "!{" + ",".join(effects) + "}"
             end: Token | SourceSpan = result.span
             while self._match(TokenType.LEFT_BRACKET) is not None:
                 close = self._consume(TokenType.RIGHT_BRACKET, "Expected ']' after array type brackets.")
@@ -780,7 +814,6 @@ class Parser:
             increment=increment,
             body=body,
             span=SourceSpan.between(keyword, body.span),
-            effect_annotation=effect_annotation,
         )
 
 
@@ -1199,6 +1232,7 @@ class Parser:
             return_type=return_type,
             body=body,
             span=SourceSpan.between(keyword, body.span),
+            effect_annotation=effect_annotation,
         )
 
     def _parse_match_expression(self) -> MatchExpression:

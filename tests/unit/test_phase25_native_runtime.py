@@ -206,7 +206,7 @@ print(read_text("notes/data.txt"));
     (project / "notes").mkdir()
     compilation = Compiler(optimize=False).compile(source, source_name="file-io.rif")
     assert compilation.is_success and compilation.ir_module is not None
-    with pytest.raises(NativeBackendUnsupported, match="allow_file_io=True"):
+    with pytest.raises(NativeBackendUnsupported, match="FileWrite capability grant"):
         NativeCompiler().emit_c(compilation.ir_module)
 
     executable = project / "file-io"

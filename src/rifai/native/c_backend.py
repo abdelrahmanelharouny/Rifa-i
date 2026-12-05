@@ -83,7 +83,7 @@ def _split_signature_types(value: str) -> tuple[str, ...]:
         return ()
     parts: list[str] = []
     start = 0
-    paren = square = angle = 0
+    paren = square = angle = curly = 0
     for index, character in enumerate(value):
         if character == "(": paren += 1
         elif character == ")": paren -= 1
@@ -91,7 +91,9 @@ def _split_signature_types(value: str) -> tuple[str, ...]:
         elif character == "]": square -= 1
         elif character == "<": angle += 1
         elif character == ">": angle -= 1
-        elif character == "," and paren == square == angle == 0:
+        elif character == "{": curly += 1
+        elif character == "}": curly -= 1
+        elif character == "," and paren == square == angle == curly == 0:
             parts.append(value[start:index])
             start = index + 1
     parts.append(value[start:])
@@ -203,7 +205,7 @@ def _split_top_level(value: str) -> tuple[str, ...]:
         return ()
     parts: list[str] = []
     start = 0
-    angle = square = paren = 0
+    angle = square = paren = curly = 0
     for index, character in enumerate(value):
         if character == "<":
             angle += 1
@@ -217,7 +219,11 @@ def _split_top_level(value: str) -> tuple[str, ...]:
             paren += 1
         elif character == ")":
             paren = max(0, paren - 1)
-        elif character == "," and angle == 0 and square == 0 and paren == 0:
+        elif character == "{":
+            curly += 1
+        elif character == "}":
+            curly = max(0, curly - 1)
+        elif character == "," and angle == 0 and square == 0 and paren == 0 and curly == 0:
             parts.append(value[start:index])
             start = index + 1
     parts.append(value[start:])
@@ -1682,7 +1688,10 @@ class NativeCompiler:
         if opcode is Opcode.ARRAY_POP:
             array_id = inputs[0]
             expression = f"rif_array_pop(v{array_id})"
-            return [f"v{output_id} = {_unbox_expression(output_type or '', expression)};"]
+            return [
+                'rif_require_capability(RIF_NATIVE_ALLOW_STATE, "State");',
+                f"v{output_id} = {_unbox_expression(output_type or '', expression)};",
+            ]
 
         if opcode is Opcode.STRUCT_NEW:
             try:

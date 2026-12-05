@@ -121,6 +121,65 @@ class EffectAnalyzer:
 
         variable_targets: dict[int, set[str]] = {}
         variable_effects: dict[int, set[str]] = {}
+        effect_constraints: list[
+            tuple[SourceSpan, str, tuple[str, ...], tuple[str, ...], tuple[str, ...], bool]
+        ] = []
+
+        def callable_info(
+            expression: ASTNode | None,
+        ) -> tuple[set[str], set[str], bool]:
+            """Return statically known targets, declared row, and unknown-state flag."""
+            targets: set[str] = set()
+            stated: set[str] = set()
+            has_known_row = False
+            if isinstance(expression, VariableExpression):
+                referenced = semantic.function_reference_bindings.get(id(expression))
+                if referenced is not None:
+                    targets.add(referenced.name)
+                    if referenced.effects is not None:
+                        stated.update(referenced.effects)
+                        has_known_row = True
+                source = semantic.variable_bindings.get(id(expression))
+                if source is not None:
+                    targets.update(variable_targets.get(id(source), set()))
+                    stated.update(variable_effects.get(id(source), set()))
+                    source_type = source.rifai_type
+                    if isinstance(source_type, FunctionType) and source_type.effects is not None:
+                        stated.update(source_type.effects)
+                        has_known_row = True
+            elif isinstance(expression, LambdaExpression):
+                target = semantic.lambda_function_bindings.get(id(expression))
+                if target is not None:
+                    targets.add(target.name)
+                if expression.effect_annotation is not None:
+                    stated.update(expression.effect_annotation)
+                    has_known_row = True
+            expression_type = (
+                semantic.expression_types.get(id(expression))
+                if expression is not None else None
+            )
+            if isinstance(expression_type, FunctionType) and expression_type.effects is not None:
+                stated.update(expression_type.effects)
+                has_known_row = True
+            return targets, stated, not targets and not has_known_row
+
+        def add_effect_constraint(
+            expected: FunctionType,
+            expression: ASTNode,
+            span: SourceSpan,
+            label: str,
+        ) -> None:
+            if expected.effects is None:
+                return
+            targets, stated, unknown = callable_info(expression)
+            effect_constraints.append((
+                span,
+                label,
+                tuple(sorted(targets)),
+                tuple(sorted(stated)),
+                expected.effects,
+                unknown,
+            ))
 
         def record_callable(symbol: VariableSymbol | None, expression: ASTNode | None) -> None:
             if symbol is None or expression is None:
@@ -149,15 +208,25 @@ class EffectAnalyzer:
 
         for node in _walk_nodes(program):
             if isinstance(node, VariableDeclaration):
-                record_callable(
-                    semantic.variable_bindings.get(id(node)),
-                    node.initializer,
-                )
+                bound = semantic.variable_bindings.get(id(node))
+                record_callable(bound, node.initializer)
+                if bound is not None and isinstance(bound.rifai_type, FunctionType):
+                    add_effect_constraint(
+                        bound.rifai_type,
+                        node.initializer,
+                        node.initializer.span,
+                        f"initializer of '{node.name}'",
+                    )
             elif isinstance(node, AssignmentStatement):
-                record_callable(
-                    semantic.variable_bindings.get(id(node)),
-                    node.value,
-                )
+                bound = semantic.variable_bindings.get(id(node))
+                record_callable(bound, node.value)
+                if bound is not None and isinstance(bound.rifai_type, FunctionType):
+                    add_effect_constraint(
+                        bound.rifai_type,
+                        node.value,
+                        node.value.span,
+                        f"assignment to '{node.name}'",
+                    )
 
         direct_effects: dict[str, set[str]] = {name: set() for name in units}
         call_edges: dict[str, set[str]] = {name: set() for name in units}
@@ -200,6 +269,16 @@ class EffectAnalyzer:
                     target = semantic.function_bindings.get(id(node))
                     if target is not None and target.name in units:
                         calls.add(target.name)
+                        for index, argument in enumerate(node.arguments):
+                            if index < len(target.params):
+                                expected = target.params[index].rifai_type
+                                if isinstance(expected, FunctionType):
+                                    add_effect_constraint(
+                                        expected,
+                                        argument,
+                                        argument.span,
+                                        f"callback argument {index + 1} passed to '{target.name}'",
+                                    )
                     indirect = semantic.indirect_call_bindings.get(id(node))
                     if indirect is not None:
                         indirect_targets = variable_targets.get(id(indirect), set())
@@ -246,6 +325,25 @@ class EffectAnalyzer:
         entry_effects = set(entry_direct)
         for target in entry_calls:
             entry_effects.update(inferred.get(target, set()))
+
+        for span, label, targets, stated, allowed, unknown in effect_constraints:
+            required = set(stated)
+            unresolved = False
+            for target in targets:
+                if target in inferred:
+                    required.update(inferred[target])
+                else:
+                    unresolved = True
+            if unknown or unresolved:
+                required.update(_DYNAMIC_EFFECTS)
+            excess = sorted(required - set(allowed))
+            if excess:
+                add_diagnostic(
+                    span,
+                    f"Effect constraint violation for {label}: callback may perform "
+                    f"{{{', '.join(sorted(required))}}}, but its effect bound is "
+                    f"{{{', '.join(allowed)}}}; excess effect(s): {', '.join(excess)}.",
+                )
 
         declared_rows: dict[str, tuple[str, ...] | None] = {}
         for name, unit in units.items():

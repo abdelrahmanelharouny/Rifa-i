@@ -398,6 +398,17 @@ class GenericSpecializer:
                     expected_return = self._replace_self_types(
                         signature.return_type, concrete_type, supplied_associated
                     ).name
+                    if (
+                        signature.effect_annotation is not None
+                        and method.effect_annotation is not None
+                        and not set(method.effect_annotation).issubset(signature.effect_annotation)
+                    ):
+                        self._error(
+                            method.span,
+                            f"Implementation method '{method_name}' declares effects "
+                            f"{{{', '.join(method.effect_annotation)}}} outside trait bound "
+                            f"{{{', '.join(signature.effect_annotation)}}}.",
+                        )
                     if method.return_type.name != expected_return:
                         self._error(
                             method.return_type.span,
@@ -428,6 +439,15 @@ class GenericSpecializer:
                 if generated_name in self._functions or generated_name in self._reserved_names:
                     self._error(span, f"Generated trait method name '{generated_name}' conflicts with a declaration.")
                     continue
+                implementation_effects = (
+                    implementations[method_name].effect_annotation
+                    if method_name in implementations else None
+                )
+                effective_effects = (
+                    implementation_effects
+                    if implementation_effects is not None
+                    else signature.effect_annotation
+                )
                 generated = FunctionDeclaration(
                     name=generated_name,
                     name_token=replace(signature.name_token, lexeme=generated_name),
@@ -435,6 +455,7 @@ class GenericSpecializer:
                     return_type=return_type,
                     body=body,
                     span=span,
+                    effect_annotation=effective_effects,
                 )
                 self._trait_method_functions.append(generated)
                 self._functions[generated_name] = generated
@@ -489,6 +510,7 @@ class GenericSpecializer:
         depth_angle = 0
         depth_square = 0
         depth_paren = 0
+        depth_curly = 0
         start = 0
         for index, character in enumerate(text):
             if character == "<":
@@ -503,7 +525,11 @@ class GenericSpecializer:
                 depth_paren += 1
             elif character == ")":
                 depth_paren -= 1
-            elif character == "," and depth_angle == depth_square == depth_paren == 0:
+            elif character == "{":
+                depth_curly += 1
+            elif character == "}":
+                depth_curly -= 1
+            elif character == "," and depth_angle == depth_square == depth_paren == depth_curly == 0:
                 parts.append(text[start:index].strip())
                 start = index + 1
         if start < len(text):
@@ -513,7 +539,7 @@ class GenericSpecializer:
     @classmethod
     def _parse_function_signature(
         cls, name: str
-    ) -> tuple[tuple[str, ...], str] | None:
+    ) -> tuple[tuple[str, ...], str, tuple[str, ...] | None] | None:
         if not isinstance(name, str) or not name.startswith("fn("):
             return None
         depth = 0
@@ -528,7 +554,19 @@ class GenericSpecializer:
                     break
         if close < 0 or not name.startswith("->", close + 1):
             return None
-        return cls._split_top_level_types(name[3:close]), name[close + 3:]
+        result = name[close + 3:]
+        effects: tuple[str, ...] | None = None
+        marker = result.find("!{")
+        if marker >= 0:
+            if not result.endswith("}") or result.find("!{", marker + 2) >= 0:
+                return None
+            raw_effects = result[marker + 2:-1]
+            effects = tuple(raw_effects.split(",")) if raw_effects else ()
+            allowed = {"ConsoleWrite", "FileRead", "FileWrite", "State"}
+            if effects != tuple(sorted(set(effects))) or set(effects) - allowed:
+                return None
+            result = result[:marker]
+        return cls._split_top_level_types(name[3:close]), result, effects
 
     @classmethod
     def _parse_type_shape(cls, name: str) -> tuple[str, tuple[str, ...], int]:
@@ -674,7 +712,7 @@ class GenericSpecializer:
         """Resolve type variables and create concrete nominal generic instances."""
         function_signature = self._parse_function_signature(name)
         if function_signature is not None:
-            parameters, return_type = function_signature
+            parameters, return_type, effects = function_signature
             specialized_parameters = tuple(
                 self._specialize_type_name(item, span, substitutions)
                 for item in parameters
@@ -682,7 +720,8 @@ class GenericSpecializer:
             specialized_return = self._specialize_type_name(
                 return_type, span, substitutions
             )
-            return "fn(" + ",".join(specialized_parameters) + ")->" + specialized_return
+            suffix = "!{" + ",".join(effects) + "}" if effects is not None else ""
+            return "fn(" + ",".join(specialized_parameters) + ")->" + specialized_return + suffix
         base, arguments, rank = self._parse_type_shape(name)
         if not base:
             return name
@@ -1206,8 +1245,19 @@ class GenericSpecializer:
         pattern_signature = self._parse_function_signature(pattern)
         actual_signature = self._parse_function_signature(actual)
         if pattern_signature is not None and actual_signature is not None:
-            pattern_parameters, pattern_return = pattern_signature
-            actual_parameters, actual_return = actual_signature
+            pattern_parameters, pattern_return, pattern_effects = pattern_signature
+            actual_parameters, actual_return, actual_effects = actual_signature
+            if (
+                pattern_effects is not None
+                and actual_effects is not None
+                and not set(actual_effects).issubset(pattern_effects)
+            ):
+                self._error(
+                    span,
+                    f"Callback effect row {{{', '.join(actual_effects)}}} exceeds "
+                    f"the generic constraint {{{', '.join(pattern_effects)}}} in '{owner}'.",
+                )
+                return False
             if len(pattern_parameters) != len(actual_parameters):
                 return True
             valid = True
@@ -1724,9 +1774,12 @@ class GenericSpecializer:
 
     def _infer_expression_type(self, expr: Expression, env: dict[str, str]) -> str | None:
         if isinstance(expr, LambdaExpression):
-            return "fn(" + ",".join(
+            signature = "fn(" + ",".join(
                 item.type_annotation.name for item in expr.params
             ) + ")->" + expr.return_type.name
+            if expr.effect_annotation is not None:
+                signature += "!{" + ",".join(expr.effect_annotation) + "}"
+            return signature
         if isinstance(expr, TryExpression):
             return expr.success_type_name
         if isinstance(expr, LiteralExpression):
@@ -1740,9 +1793,12 @@ class GenericSpecializer:
                 return known
             function = self._functions.get(expr.name)
             if function is not None:
-                return "fn(" + ",".join(
+                signature = "fn(" + ",".join(
                     item.type_annotation.name for item in function.params
                 ) + ")->" + function.return_type.name
+                if function.effect_annotation is not None:
+                    signature += "!{" + ",".join(function.effect_annotation) + "}"
+                return signature
             return None
         if isinstance(expr, GroupingExpression):
             return self._infer_expression_type(expr.expression, env)

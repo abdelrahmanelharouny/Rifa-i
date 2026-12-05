@@ -247,7 +247,7 @@ class VirtualMachine:
             return ()
         parts: list[str] = []
         start = 0
-        paren = square = angle = 0
+        paren = square = angle = curly = 0
         for index, character in enumerate(value):
             if character == "(": paren += 1
             elif character == ")": paren -= 1
@@ -255,7 +255,9 @@ class VirtualMachine:
             elif character == "]": square -= 1
             elif character == "<": angle += 1
             elif character == ">": angle -= 1
-            elif character == "," and paren == square == angle == 0:
+            elif character == "{": curly += 1
+            elif character == "}": curly -= 1
+            elif character == "," and paren == square == angle == curly == 0:
                 parts.append(value[start:index])
                 start = index + 1
         parts.append(value[start:])
@@ -281,7 +283,7 @@ class VirtualMachine:
             raw = type_name[3:close]
             parts: list[str] = []
             start = 0
-            paren = square = angle = 0
+            paren = square = angle = curly = 0
             for index, character in enumerate(raw):
                 if character == "(": paren += 1
                 elif character == ")": paren -= 1
@@ -289,7 +291,9 @@ class VirtualMachine:
                 elif character == "]": square -= 1
                 elif character == "<": angle += 1
                 elif character == ">": angle -= 1
-                elif character == "," and paren == square == angle == 0:
+                elif character == "{": curly += 1
+                elif character == "}": curly -= 1
+                elif character == "," and paren == square == angle == curly == 0:
                     parts.append(raw[start:index])
                     start = index + 1
             if raw:
@@ -324,7 +328,12 @@ class VirtualMachine:
         if not isinstance(type_name, str) or not type_name:
             return False
         if type_name.startswith("fn("):
-            return isinstance(value, ClosureValue) and value.signature == type_name
+            parsed = VirtualMachine._parse_function_type_signature(type_name)
+            if parsed is None:
+                return False
+            parameters, result, _effects = parsed
+            base_signature = "fn(" + ",".join(parameters) + ")->" + result
+            return isinstance(value, ClosureValue) and value.signature == base_signature
         if type_name.endswith("[]"):
             element_type = type_name[:-2]
             return (

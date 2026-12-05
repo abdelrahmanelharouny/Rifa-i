@@ -30,6 +30,7 @@ class BytecodeFunction:
     return_type: str
     capture_types: tuple[str, ...] = ()
     effects: tuple[str, ...] = ()
+    is_task: bool = False
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "parameter_types", tuple(self.parameter_types))

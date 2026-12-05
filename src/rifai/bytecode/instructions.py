@@ -68,6 +68,13 @@ class Opcode(str, Enum):
     MAKE_CLOSURE = "MAKE_CLOSURE"
     CALL_INDIRECT = "CALL_INDIRECT"
 
+    # Structured concurrency (bytecode v10).
+    TASK_SCOPE_ENTER = "TASK_SCOPE_ENTER"
+    TASK_SCOPE_EXIT = "TASK_SCOPE_EXIT"
+    TASK_SPAWN = "TASK_SPAWN"
+    TASK_AWAIT = "TASK_AWAIT"
+    TASK_CANCEL = "TASK_CANCEL"
+
     HALT = "HALT"
 
 
@@ -104,7 +111,7 @@ _INTEGER_OPERAND_OPCODES = frozenset(
     }
 )
 _STRING_OPERAND_OPCODES = frozenset(
-    {Opcode.LOAD_GLOBAL, Opcode.STORE_GLOBAL, Opcode.CALL, Opcode.STRUCT_NEW, Opcode.FIELD_GET, Opcode.FIELD_SET, Opcode.ENUM_NEW, Opcode.ENUM_NEW_PAYLOAD, Opcode.ENUM_IS, Opcode.ENUM_GET, Opcode.ARRAY_NEW_TYPED, Opcode.MAKE_CLOSURE, Opcode.CALL_INDIRECT}
+    {Opcode.LOAD_GLOBAL, Opcode.STORE_GLOBAL, Opcode.CALL, Opcode.STRUCT_NEW, Opcode.FIELD_GET, Opcode.FIELD_SET, Opcode.ENUM_NEW, Opcode.ENUM_NEW_PAYLOAD, Opcode.ENUM_IS, Opcode.ENUM_GET, Opcode.ARRAY_NEW_TYPED, Opcode.MAKE_CLOSURE, Opcode.CALL_INDIRECT, Opcode.TASK_SPAWN, Opcode.TASK_AWAIT}
 )
 
 
@@ -122,7 +129,7 @@ def stack_requirement(opcode: Opcode) -> int:
     if opcode in {
         Opcode.POP, Opcode.STORE_LOCAL, Opcode.STORE_GLOBAL, Opcode.PRINT,
         Opcode.JUMP_IF_FALSE, Opcode.NEGATE, Opcode.NOT, Opcode.FIELD_GET,
-        Opcode.ENUM_IS, Opcode.ENUM_GET,
+        Opcode.ENUM_IS, Opcode.ENUM_GET, Opcode.TASK_AWAIT, Opcode.TASK_CANCEL,
     }:
         return 1
     if opcode in {
@@ -168,5 +175,11 @@ def stack_delta(opcode: Opcode) -> int:
     if opcode in (Opcode.ARRAY_PUSH, Opcode.FIELD_SET):
         return -2
     if opcode is Opcode.DUP:
+        return 1
+    if opcode is Opcode.TASK_CANCEL:
+        return -1
+    if opcode is Opcode.TASK_AWAIT:
+        return -1
+    if opcode is Opcode.TASK_SPAWN:
         return 1
     return 0

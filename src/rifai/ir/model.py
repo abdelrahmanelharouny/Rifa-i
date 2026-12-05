@@ -123,6 +123,7 @@ class IRFunction:
     local_symbols: tuple[IRLocal, ...] = ()
     capture_types: tuple[str, ...] = ()
     effects: tuple[str, ...] = ()
+    is_task: bool = False
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "blocks", tuple(self.blocks))
@@ -229,6 +230,7 @@ class IRModule:
                 "arity": function.arity,
                 "capture_types": list(function.capture_types),
                 "effects": list(function.effects),
+                "is_task": function.is_task,
                 "locals": [
                     {"slot": item.slot, "name": item.name, "type": item.type_name}
                     for item in function.local_symbols

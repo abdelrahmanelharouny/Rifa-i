@@ -1,8 +1,8 @@
 # Phase 54 RFC — Effect System & Capability Security
 
-**Status:** Accepted for implementation in Phase 54  
+**Status:** Implemented and CI-validated; see [the Phase 54 implementation report](phase54-report.md)  
 **Target release:** 0.55.0  
-**Baseline:** Phase 53 / bytecode v8 / main `9736900feaaa899e6520e14902be7dc432f84f95`
+**Baseline:** Phase 53 / bytecode v8 / main `9736900feaaa899e6520e14902be7dc432f84f95`; post-Phase-54 acceptance baseline: closed effect rows and Bytecode v9 emission with v1–v9 read compatibility
 
 ## 1. Goals
 

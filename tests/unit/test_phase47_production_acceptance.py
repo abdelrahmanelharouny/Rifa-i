@@ -19,6 +19,9 @@ def test_repository_audit_has_no_internal_integrity_failures() -> None:
     findings = collect_findings(ROOT, env={})
     failures = [item for item in findings if item.status == "FAIL"]
     assert not failures, failures
+    statuses = {item.key: item.status for item in findings}
+    assert statuses["quality.phase53_consolidation"] == "PASS"
+    assert statuses["quality.regression_suites"] == "PASS"
 
 
 def test_repository_audit_exposes_unresolved_owner_gates() -> None:

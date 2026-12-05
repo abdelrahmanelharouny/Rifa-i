@@ -264,11 +264,13 @@ def collect_findings(
         "tests/unit/test_phase45_observability.py",
         "tests/unit/test_phase46_performance_intelligence.py",
         "tests/unit/test_phase47_production_acceptance.py",
+        "tests/unit/test_phase51_generic_collections.py",
         "tests/unit/test_phase52_assurance_reports.py",
+        "tests/unit/test_phase53_consolidated.py",
     ]
     missing_tests = [item for item in required_tests if not (root / item).is_file()]
     if not missing_tests:
-        add("quality.regression_suites", "PASS", "repository", "TwinSpec, security, observability, performance, production-acceptance, and Assurance-report regressions are present.")
+        add("quality.regression_suites", "PASS", "repository", "TwinSpec, security, observability, performance, production-acceptance, Phase 51 collections, and Phase 52/53 Assurance/consolidation regressions are present.")
     else:
         add("quality.regression_suites", "FAIL", "repository", f"Missing regression suites: {missing_tests}")
 
@@ -293,6 +295,44 @@ def collect_findings(
             "FAIL",
             "repository",
             "Assurance report schema, validator, GitHub job summary, or artifact retention integration is missing.",
+        )
+
+    assurance_manifest_text = _read(root, "rifai-assurance.toml") or ""
+    native_runtime = _read(root, "src/rifai/native/runtime.c") or ""
+    native_compiler = _read(root, "src/rifai/native/c_backend.py") or ""
+    cli_source = _read(root, "src/rifai/cli.py") or ""
+    fuzz_workflow = _read(root, ".github/workflows/fuzz.yml") or ""
+    collection_source = _read(root, "src/rifai/stdlib_modules/collections.rif") or ""
+    try:
+        assurance_targets = tomllib.loads(assurance_manifest_text).get("assurance", {}).get("targets", [])
+    except (tomllib.TOMLDecodeError, AttributeError):
+        assurance_targets = []
+    phase53_ok = (
+        assurance_targets == ["vm", "native"]
+        and "RIF_NATIVE_PROFILE" in native_runtime
+        and "profile_runtime: bool = False" in native_compiler
+        and '--backend", choices=("vm", "native")' in cli_source
+        and (root / "scripts/fuzz_toolchain.py").is_file()
+        and "pull_request:" in fuzz_workflow
+        and "schedule:" in fuzz_workflow
+        and "actions/upload-artifact@v4" in fuzz_workflow
+        and (root / "benchmarks/phase53_collections.py").is_file()
+        and "sort_int" in collection_source
+        and "test_phase53_consolidated.py" in tests_workflow
+    )
+    if phase53_ok:
+        add(
+            "quality.phase53_consolidation",
+            "PASS",
+            "repository",
+            "Dual-backend Assurance, opt-in Native profiling, bounded scheduled fuzzing, collection benchmarks, and Phase 53 regression coverage are present.",
+        )
+    else:
+        add(
+            "quality.phase53_consolidation",
+            "FAIL",
+            "repository",
+            "One or more Phase 53 dual-backend, profiling, fuzz, benchmark, collection, or regression integrations are missing.",
         )
 
     release_docs = _read(root, "docs/release-process.md") or ""

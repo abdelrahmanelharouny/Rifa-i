@@ -20,3 +20,8 @@ path = "examples/twinspec/arithmetic.twinspec.toml"
 name = "advanced composite and stateful twinspec"
 kind = "twinspec"
 path = "examples/twinspec/advanced-values.twinspec.toml"
+
+[[checks]]
+name = "model-based contracts and invariants"
+kind = "twinspec"
+path = "examples/twinspec/model-contracts.twinspec.toml"

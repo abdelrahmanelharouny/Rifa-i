@@ -194,6 +194,83 @@ sequences per property. The same seed, property name, and configuration produce
 the same sequences and model states. A stateful program can use globals and
 mutable structs to model counters, accumulators, and similar stateful objects.
 
+## Contracts, invariants, and model-based verification
+
+Phase 50 adds named contracts to each property through nested TOML tables. The
+suite stays at TOML version 1; suites that do not declare contracts keep the
+Phase 43–49 behavior.
+
+Three contract kinds are available:
+
+- **precondition** — stateful command guard, evaluated against the state
+  immediately before the command. A false guard skips the command and its
+  property/postcondition assertions; the reference model remains unchanged.
+- **postcondition** — checked after the command and the primary property
+  expression. Use {model} for the expected post-transition model value.
+- **invariant** — checked after every stateful step, including skipped
+  commands. Use it for properties that must remain true throughout the trace.
+  For stateless properties, postconditions and invariants are checked after
+  the generated property expression.
+
+A TOML contracts entry looks like this:
+
+```toml
+[[properties.contracts]]
+name = "sufficient_balance"
+kind = "precondition"
+expression = "{amount} <= {state}"
+
+[[properties.contracts]]
+name = "balance_matches_model"
+kind = "postcondition"
+expression = "account.balance == {model}"
+
+[[properties.contracts]]
+name = "balance_nonnegative"
+kind = "invariant"
+expression = "account.balance >= 0"
+```
+
+For a stateful property, {state} is the pre-operation reference state and
+{model} is the post-operation reference state after applying
+state_transition. The generated sequence is evaluated in order. If every
+precondition is false for a sequence, that sequence is reported as a vacuous
+failure rather than silently passing without exercising the program.
+
+Precondition expressions run through a small, restricted evaluator, not
+Python eval. They support numeric/boolean constants, {placeholder} values,
+arithmetic (+, -, *, /, //, %), comparisons (==, !=, <, <=, >, >=), and boolean
+combinations (&&, ||, !). Placeholders must name declared scalar numeric/boolean
+generators, or {state} in stateful mode. Function calls, attribute access,
+indexing, strings, arrays, and arbitrary Python expressions are rejected. The
+same rendered guard is checked in the compiled Rifa'i program so the reference
+model and program-side guard cannot silently disagree.
+
+Postconditions and invariants are compiled as ordinary Rifa'i boolean
+expressions. Their placeholders can use generated values and, for stateful
+properties, {state} and {model}. They can therefore inspect program state
+through the source program and compare it with the independent reference
+model.
+
+The JSON report lists every configured contract, its kind, check count, and
+skipped postcondition count. Failed cases include contract_failures with the
+contract's stable name (for example, postcondition:balance_matches_model)
+and per-backend marker evidence. Suite summaries include contract_checks,
+contract_failures, and skipped_steps. Contract failures are included in
+normal shrinking and stateful sequence minimization, so the saved reproducer
+retains the named failure.
+
+The runner accepts at most 32 contracts per property. Contract names are
+unique identifiers, and each expression is limited to 1,024 characters; the
+restricted precondition evaluator has a 512-character bound. TwinSpec remains
+testing evidence rather than a formal proof system. A passing result means the
+declared generated traces and contracts passed for the selected targets and
+seed; it is not proof over all possible executions.
+
+A complete worked example is available in
+examples/twinspec/model-contracts.twinspec.toml and
+examples/twinspec/model-contracts.rif.
+
 ## Reproducibility
 
 The default seed is 42. A property's pseudo-random stream is derived from the

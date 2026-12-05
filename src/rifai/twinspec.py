@@ -21,6 +21,7 @@ import tempfile
 import tomllib
 from collections.abc import Callable, Sequence
 from decimal import Decimal
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -45,6 +46,13 @@ class TwinSpecError(ValueError):
 class VariantSpec:
     name: str
     fields: tuple["GeneratorSpec", ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class ContractSpec:
+    name: str
+    kind: str
+    expression: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -82,6 +90,7 @@ class PropertySpec:
     max_steps: int = 16
     state_initial: int | float | None = None
     state_transition: str = ""
+    contracts: tuple[ContractSpec, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -343,7 +352,7 @@ def load_suite(path: str | Path, *, cases_override: int | None = None) -> SuiteS
     for index, raw in enumerate(raw_properties, start=1):
         if not isinstance(raw, dict):
             raise TwinSpecError(f"Property #{index} must be a TOML table.")
-        allowed = {"name", "program", "source_file", "expression", "cases", "generator", "mode", "min_steps", "max_steps", "state_initial", "state_transition"}
+        allowed = {"name", "program", "source_file", "expression", "cases", "generator", "mode", "min_steps", "max_steps", "state_initial", "state_transition", "contracts"}
         unknown = sorted(set(raw) - allowed)
         if unknown:
             raise TwinSpecError(
@@ -409,8 +418,69 @@ def load_suite(path: str | Path, *, cases_override: int | None = None) -> SuiteS
         if len(generator_names) != len(set(generator_names)):
             raise TwinSpecError(f"Property {name!r} has duplicate generator names.")
 
+        raw_contracts = raw.get("contracts", [])
+        if not isinstance(raw_contracts, list) or len(raw_contracts) > 32:
+            raise TwinSpecError(f"Property {name!r} contracts must be an array with at most 32 entries.")
+        contracts: list[ContractSpec] = []
+        contract_names: set[str] = set()
+        for contract_index, contract_data in enumerate(raw_contracts, start=1):
+            if not isinstance(contract_data, dict):
+                raise TwinSpecError(f"Contract #{contract_index} in {name!r} must be a TOML table.")
+            unknown_contract_options = sorted(set(contract_data) - {"name", "kind", "expression"})
+            if unknown_contract_options:
+                raise TwinSpecError(
+                    f"Unknown option(s) in contract #{contract_index} of {name!r}: "
+                    + ", ".join(unknown_contract_options) + "."
+                )
+            contract_name = contract_data.get("name")
+            contract_kind = contract_data.get("kind")
+            contract_expression = contract_data.get("expression")
+            if not isinstance(contract_name, str) or not re.fullmatch(r"[A-Za-z][A-Za-z0-9_-]{0,63}", contract_name):
+                raise TwinSpecError(f"Contract #{contract_index} in {name!r} needs a short identifier name.")
+            if contract_name in contract_names:
+                raise TwinSpecError(f"Property {name!r} has duplicate contract name {contract_name!r}.")
+            contract_names.add(contract_name)
+            if contract_kind not in {"precondition", "postcondition", "invariant"}:
+                raise TwinSpecError(
+                    f"Contract {contract_name!r} kind must be precondition, postcondition, or invariant."
+                )
+            if not isinstance(contract_expression, str) or not contract_expression.strip() or len(contract_expression) > 1024:
+                raise TwinSpecError(f"Contract {contract_name!r} needs a non-empty expression of at most 1024 characters.")
+            if contract_kind == "precondition" and mode != "stateful":
+                raise TwinSpecError(f"Precondition {contract_name!r} is only valid for stateful properties.")
+            contract_placeholders = set(_PLACEHOLDER.findall(contract_expression))
+            contract_available = set(generator_names)
+            if mode == "stateful":
+                contract_available.update({"state", "model"})
+            missing_contract_values = sorted(contract_placeholders - contract_available)
+            if missing_contract_values:
+                raise TwinSpecError(
+                    f"Contract {contract_name!r} references undefined value(s): "
+                    + ", ".join(missing_contract_values) + "."
+                )
+            if contract_kind == "precondition":
+                if "model" in contract_placeholders:
+                    raise TwinSpecError(
+                        f"Precondition {contract_name!r} must use pre-operation {{state}}, not post-operation {{model}}."
+                    )
+                non_scalar = sorted(
+                    item for item in contract_placeholders - {"state"}
+                    if next(generator for generator in generators if generator.name == item).kind
+                    not in {"int", "float", "bool"}
+                )
+                if non_scalar:
+                    raise TwinSpecError(
+                        f"Precondition {contract_name!r} supports only numeric/boolean generator values: "
+                        + ", ".join(non_scalar) + "."
+                    )
+                _validate_precondition_expression(contract_expression, contract_available)
+            contracts.append(ContractSpec(contract_name, contract_kind, contract_expression))
+
         if mode == "stateful":
-            reserved_names = sorted(set(generator_names) & {"state", "model"})
+            reserved_names = sorted(
+                set(generator_names)
+                & {"state", "model", "_twinspec_skipped", "_twinspec_preconditions"}
+            )
             if reserved_names:
                 raise TwinSpecError(
                     f"Stateful property {name!r} reserves generator name(s): "
@@ -436,7 +506,7 @@ def load_suite(path: str | Path, *, cases_override: int | None = None) -> SuiteS
         placeholders = set(_PLACEHOLDER.findall(expression))
         available_names = set(generator_names)
         if mode == "stateful":
-            available_names.add("model")
+            available_names.update({"state", "model"})
             if "model" not in placeholders:
                 raise TwinSpecError(f"Stateful property {name!r} expression must assert against the generated {{model}} state.")
         missing = sorted(placeholders - available_names)
@@ -465,10 +535,163 @@ def load_suite(path: str | Path, *, cases_override: int | None = None) -> SuiteS
                 mode=mode, min_steps=min_steps, max_steps=max_steps,
                 state_initial=state_initial,
                 state_transition=state_transition,
+                contracts=tuple(contracts),
             )
         )
 
     return SuiteSpec(suite_path, suite_name, tuple(properties))
+
+
+
+def _precondition_python_source(expression: str) -> str:
+    """Translate TwinSpec placeholders and Rifa'i boolean operators for safe parsing."""
+    source = _PLACEHOLDER.sub(
+        lambda match: f"__twinspec_{match.group(1)}", expression
+    )
+    source = re.sub(r"\s*&&\s*", " and ", source)
+    source = re.sub(r"\s*\|\|\s*", " or ", source)
+    source = re.sub(r"(?<![=!<>])!(?!=)", " not ", source)
+    source = re.sub(r"\btrue\b", "True", source, flags=re.IGNORECASE)
+    source = re.sub(r"\bfalse\b", "False", source, flags=re.IGNORECASE)
+    return source.strip()
+
+
+@lru_cache(maxsize=256)
+def _precondition_tree(expression: str) -> ast.Expression:
+    if len(expression) > 512:
+        raise TwinSpecError("Precondition expression is limited to 512 characters.")
+    try:
+        tree = ast.parse(_precondition_python_source(expression), mode="eval")
+    except SyntaxError as exc:
+        raise TwinSpecError(f"Invalid precondition expression: {exc.msg}.") from exc
+    allowed_nodes = (
+        ast.Expression, ast.BoolOp, ast.BinOp, ast.UnaryOp, ast.Compare,
+        ast.Name, ast.Constant, ast.Add, ast.Sub, ast.Mult, ast.Div,
+        ast.FloorDiv, ast.Mod, ast.UAdd, ast.USub, ast.And, ast.Or, ast.Not,
+        ast.Eq, ast.NotEq, ast.Lt, ast.LtE, ast.Gt, ast.GtE, ast.Load,
+    )
+    for node in ast.walk(tree):
+        if not isinstance(node, allowed_nodes):
+            raise TwinSpecError(
+                "Preconditions support only placeholders, numeric/boolean constants, "
+                "arithmetic, comparisons, and boolean and/or/not; calls and attribute access are forbidden."
+            )
+        if isinstance(node, ast.Constant) and (
+            type(node.value) not in {int, float, bool}
+            or (isinstance(node.value, float) and not math.isfinite(node.value))
+        ):
+            raise TwinSpecError("Precondition constants must be finite numbers or booleans.")
+    return tree
+
+
+def _validate_precondition_expression(expression: str, available_names: set[str]) -> None:
+    tree = _precondition_tree(expression)
+    allowed_names = {f"__twinspec_{name}" for name in available_names}
+    unknown = sorted(
+        node.id for node in ast.walk(tree)
+        if isinstance(node, ast.Name) and node.id not in allowed_names
+    )
+    if unknown:
+        raise TwinSpecError(
+            "Preconditions must reference declared placeholders; unknown name(s): "
+            + ", ".join(unknown) + "."
+        )
+
+
+def _evaluate_precondition_node(node: ast.AST, values: dict[str, Any]) -> Any:
+    if isinstance(node, ast.Expression):
+        return _evaluate_precondition_node(node.body, values)
+    if isinstance(node, ast.Constant):
+        return node.value
+    if isinstance(node, ast.Name):
+        name = node.id.removeprefix("__twinspec_")
+        if name not in values:
+            raise TwinSpecError(f"Precondition value {name!r} is unavailable.")
+        value = values[name]
+        if type(value) not in {int, float, bool}:
+            raise TwinSpecError(f"Precondition value {name!r} is not numeric or boolean.")
+        return value
+    if isinstance(node, ast.UnaryOp):
+        value = _evaluate_precondition_node(node.operand, values)
+        if isinstance(node.op, ast.Not):
+            if type(value) is not bool:
+                raise TwinSpecError("The not operator in a precondition requires a boolean.")
+            return not value
+        return value if isinstance(node.op, ast.UAdd) else -value
+    if isinstance(node, ast.BoolOp):
+        if isinstance(node.op, ast.And):
+            for item in node.values:
+                value = _evaluate_precondition_node(item, values)
+                if type(value) is not bool:
+                    raise TwinSpecError("Precondition and/or operands must be boolean.")
+                if not value:
+                    return False
+            return True
+        for item in node.values:
+            value = _evaluate_precondition_node(item, values)
+            if type(value) is not bool:
+                raise TwinSpecError("Precondition and/or operands must be boolean.")
+            if value:
+                return True
+        return False
+    if isinstance(node, ast.BinOp):
+        left = _evaluate_precondition_node(node.left, values)
+        right = _evaluate_precondition_node(node.right, values)
+        try:
+            if isinstance(node.op, ast.Add):
+                result = left + right
+            elif isinstance(node.op, ast.Sub):
+                result = left - right
+            elif isinstance(node.op, ast.Mult):
+                result = left * right
+            elif isinstance(node.op, ast.Div):
+                result = left / right
+            elif isinstance(node.op, ast.FloorDiv):
+                result = left // right
+            elif isinstance(node.op, ast.Mod):
+                result = left % right
+            else:
+                raise TwinSpecError("Unsupported precondition arithmetic operator.")
+        except (ArithmeticError, OverflowError, TypeError) as exc:
+            raise TwinSpecError(f"Precondition could not be evaluated: {exc}") from exc
+        if type(result) is int and result.bit_length() > 1_000_000:
+            raise TwinSpecError("Precondition arithmetic exceeded the model integer bit limit.")
+        if type(result) is float and not math.isfinite(result):
+            raise TwinSpecError("Precondition arithmetic produced a non-finite value.")
+        return result
+    if isinstance(node, ast.Compare):
+        left = _evaluate_precondition_node(node.left, values)
+        for operator_node, comparator in zip(node.ops, node.comparators):
+            right = _evaluate_precondition_node(comparator, values)
+            try:
+                if isinstance(operator_node, ast.Eq):
+                    matched = left == right
+                elif isinstance(operator_node, ast.NotEq):
+                    matched = left != right
+                elif isinstance(operator_node, ast.Lt):
+                    matched = left < right
+                elif isinstance(operator_node, ast.LtE):
+                    matched = left <= right
+                elif isinstance(operator_node, ast.Gt):
+                    matched = left > right
+                elif isinstance(operator_node, ast.GtE):
+                    matched = left >= right
+                else:
+                    raise TwinSpecError("Unsupported precondition comparison operator.")
+            except TypeError as exc:
+                raise TwinSpecError(f"Precondition comparison failed: {exc}") from exc
+            if not matched:
+                return False
+            left = right
+        return True
+    raise TwinSpecError("Unsupported precondition expression node.")
+
+
+def _evaluate_precondition(expression: str, values: dict[str, Any]) -> bool:
+    result = _evaluate_precondition_node(_precondition_tree(expression), values)
+    if type(result) is not bool:
+        raise TwinSpecError("A precondition expression must evaluate to a boolean.")
+    return result
 
 
 
@@ -537,37 +760,58 @@ def _apply_state_model(
     property_spec: PropertySpec,
     sequence: Sequence[dict[str, Any]],
 ) -> tuple[dict[str, Any], ...]:
-    """Recompute expected model snapshots for every transition in order."""
+    """Recompute pre-state, post-state, and guarded-command snapshots."""
     if property_spec.state_initial is None or not property_spec.state_transition:
         raise TwinSpecError(f"Stateful property {property_spec.name!r} has no numeric state model.")
     tree = ast.parse(property_spec.state_transition, mode="eval")
     state: int | float = property_spec.state_initial
+    preconditions = tuple(
+        item for item in property_spec.contracts if item.kind == "precondition"
+    )
     result: list[dict[str, Any]] = []
     for raw_step in sequence:
-        step = dict(raw_step)
+        step = {
+            name: value for name, value in raw_step.items()
+            if name not in {"state", "model", "_twinspec_skipped", "_twinspec_preconditions"}
+        }
+        step["state"] = state
         environment: dict[str, int | float] = {"state": state}
         for name, value in step.items():
-            if name == "model":
+            if name == "state":
                 continue
             if type(value) not in {int, float}:
-                # Non-numeric inputs may still be used by the Rifa'i program;
-                # they simply cannot participate in the numeric reference model.
+                # Non-numeric values remain available to Rifa'i expressions,
+                # but cannot participate in the numeric reference model.
                 continue
             environment[name] = value
-        try:
-            state = _evaluate_numeric_node(tree, environment)
-        except KeyError as exc:
-            raise TwinSpecError(
-                f"state_transition references unavailable numeric value {exc.args[0]!r}."
-            ) from exc
-        if type(state) is int and state.bit_length() > 1_000_000:
-            raise TwinSpecError("state_transition exceeded the model integer bit limit.")
-        if type(state) is float and not math.isfinite(state):
-            raise TwinSpecError("state_transition produced a non-finite model state.")
-        step["model"] = state
+
+        guard_results = tuple(
+            _evaluate_precondition(contract.expression, step)
+            for contract in preconditions
+        )
+        skipped = not all(guard_results)
+        if skipped:
+            # A command outside its precondition is not part of the model trace:
+            # it is not executed and cannot mutate the reference state.
+            next_state = state
+        else:
+            try:
+                next_state = _evaluate_numeric_node(tree, environment)
+            except KeyError as exc:
+                raise TwinSpecError(
+                    f"state_transition references unavailable numeric value {exc.args[0]!r}."
+                ) from exc
+            if type(next_state) is int and next_state.bit_length() > 1_000_000:
+                raise TwinSpecError("state_transition exceeded the model integer bit limit.")
+            if type(next_state) is float and not math.isfinite(next_state):
+                raise TwinSpecError("state_transition produced a non-finite model state.")
+
+        step["_twinspec_preconditions"] = guard_results
+        step["_twinspec_skipped"] = skipped
+        step["model"] = next_state
+        state = next_state
         result.append(step)
     return tuple(result)
-
 
 
 def _generate_value(generator: GeneratorSpec, rng: random.Random) -> Any:
@@ -616,7 +860,11 @@ def _value_to_json(value: Any) -> Any:
 
 def _inputs_to_json(values: Any) -> Any:
     if isinstance(values, dict):
-        return {name: _value_to_json(value) for name, value in values.items()}
+        return {
+            name: _inputs_to_json(value) if isinstance(value, (dict, list, tuple)) else _value_to_json(value)
+            for name, value in values.items()
+            if name not in {"_twinspec_skipped", "_twinspec_preconditions"}
+        }
     if isinstance(values, (list, tuple)):
         return [_inputs_to_json(item) if isinstance(item, (dict, list, tuple)) else _value_to_json(item) for item in values]
     return _value_to_json(values)
@@ -699,38 +947,93 @@ def _literal(value: Any) -> str:
     raise TwinSpecError(f"Cannot render generated value of type {type(value).__name__}.")
 
 
-def render_expression(
-    property_spec: PropertySpec, values: dict[str, int | float | bool | str]
+def _render_template(
+    expression: str,
+    values: dict[str, Any],
 ) -> str:
-    """Replace only named TwinSpec placeholders, leaving all other text intact."""
+    """Substitute only explicitly declared TwinSpec placeholders."""
     def replace(match: re.Match[str]) -> str:
         name = match.group(1)
         if name not in values:
             raise TwinSpecError(f"No generated value was provided for {name!r}.")
         return _literal(values[name])
 
-    return _PLACEHOLDER.sub(replace, property_spec.expression)
+    return _PLACEHOLDER.sub(replace, expression)
+
+
+def render_expression(
+    property_spec: PropertySpec, values: dict[str, Any]
+) -> str:
+    """Render the primary property expression for one generated case."""
+    return _render_template(property_spec.expression, values)
 
 
 _PASS_MARKER = "__RIFAI_TWINSPEC_PROPERTY_PASS__"
 _FAIL_MARKER = "__RIFAI_TWINSPEC_PROPERTY_FAIL__"
+_SKIP_MARKER = "__RIFAI_TWINSPEC_PROPERTY_SKIP__"
+
+
+def _is_marker(line: str) -> bool:
+    return (
+        line in {_PASS_MARKER, _FAIL_MARKER, _SKIP_MARKER}
+        or line.startswith(_FAIL_MARKER + ":")
+    )
+
+
+def _contract_check_names(property_spec: PropertySpec) -> tuple[str, ...]:
+    preconditions = [
+        f"precondition:{item.name}"
+        for item in property_spec.contracts if item.kind == "precondition"
+    ]
+    postconditions = [
+        f"postcondition:{item.name}"
+        for item in property_spec.contracts if item.kind == "postcondition"
+    ]
+    invariants = [
+        f"invariant:{item.name}"
+        for item in property_spec.contracts if item.kind == "invariant"
+    ]
+    return tuple(preconditions + ["property"] + postconditions + invariants)
+
+
+def _append_check(lines: list[str], expression: str, check_index: int) -> None:
+    failure_marker = f"{_FAIL_MARKER}:{check_index:04d}"
+    lines.extend((
+        f"if ({expression}) {{",
+        f"    print({_rifai_string(_PASS_MARKER)});",
+        "} else {",
+        f"    print({_rifai_string(failure_marker)});",
+        "}",
+    ))
+
+
+def _append_skip(lines: list[str]) -> None:
+    lines.append(f"print({_rifai_string(_SKIP_MARKER)});")
 
 
 def render_program(
     property_spec: PropertySpec,
-    cases: Sequence[dict[str, int | float | bool | str]],
+    cases: Sequence[dict[str, Any]],
 ) -> str:
-    """Append one tagged boolean assertion branch per generated input."""
+    """Append a property assertion and its postcondition/invariant checks per case."""
     lines = [property_spec.program.rstrip(), "", "// Generated by Rifa'i TwinSpec."]
+    postconditions = [
+        item for item in property_spec.contracts if item.kind == "postcondition"
+    ]
+    invariants = [
+        item for item in property_spec.contracts if item.kind == "invariant"
+    ]
     for values in cases:
-        expression = render_expression(property_spec, values)
-        lines.extend((
-            f"if ({expression}) {{",
-            f"    print({_rifai_string(_PASS_MARKER)});",
-            "} else {",
-            f"    print({_rifai_string(_FAIL_MARKER)});",
-            "}",
-        ))
+        check_index = 0
+        _append_check(lines, render_expression(property_spec, values), check_index)
+        check_index += 1
+        for contract in postconditions + invariants:
+            _append_check(
+                lines,
+                _render_template(contract.expression, values),
+                check_index,
+            )
+            check_index += 1
     return "\n".join(lines) + "\n"
 
 
@@ -738,27 +1041,67 @@ def render_stateful_program(
     property_spec: PropertySpec,
     sequence: Sequence[dict[str, Any]],
 ) -> str:
-    """Render a command sequence as ordered assertions in one fresh execution.
-
-    The property program is compiled once for the complete sequence. Its
-    globals and heap therefore persist between generated steps, while each
-    independent sequence starts with a fresh VM/native process.
-    """
+    """Render guarded stateful steps and ordered post-operation contract checks."""
     if property_spec.mode != "stateful":
         raise TwinSpecError("render_stateful_program() requires mode='stateful'.")
     if not property_spec.min_steps <= len(sequence) <= property_spec.max_steps:
         raise TwinSpecError("Stateful sequence length is outside the configured step bounds.")
-    lines = [property_spec.program.rstrip(), "", "// Generated by Rifa'i TwinSpec stateful runner."]
-    for index, values in enumerate(sequence):
-        expression = render_expression(property_spec, values)
-        lines.extend((
-            f"// Stateful sequence step {index + 1}.",
-            f"if ({expression}) {{",
-            f"    print({_rifai_string(_PASS_MARKER)});",
-            "} else {",
-            f"    print({_rifai_string(_FAIL_MARKER)});",
-            "}",
-        ))
+
+    normalized = _apply_state_model(property_spec, sequence)
+    preconditions = [
+        item for item in property_spec.contracts if item.kind == "precondition"
+    ]
+    postconditions = [
+        item for item in property_spec.contracts if item.kind == "postcondition"
+    ]
+    invariants = [
+        item for item in property_spec.contracts if item.kind == "invariant"
+    ]
+    lines = [
+        property_spec.program.rstrip(),
+        "",
+        "// Generated by Rifa'i TwinSpec model-based contract runner.",
+    ]
+    for step_index, values in enumerate(normalized):
+        lines.append(f"// Stateful sequence step {step_index + 1}.")
+        check_index = 0
+        guard_results = tuple(values.get("_twinspec_preconditions", ()))
+        for contract_index, contract in enumerate(preconditions):
+            expression = _render_template(contract.expression, values)
+            expected = guard_results[contract_index] if contract_index < len(guard_results) else True
+            if not expected:
+                expression = f"({expression}) == false"
+            _append_check(lines, expression, check_index)
+            check_index += 1
+
+        skipped = bool(values.get("_twinspec_skipped", False))
+        if skipped:
+            _append_skip(lines)
+            check_index += 1
+            for _ in postconditions:
+                _append_skip(lines)
+                check_index += 1
+        else:
+            _append_check(
+                lines,
+                render_expression(property_spec, values),
+                check_index,
+            )
+            check_index += 1
+            for contract in postconditions:
+                _append_check(
+                    lines,
+                    _render_template(contract.expression, values),
+                    check_index,
+                )
+                check_index += 1
+        for contract in invariants:
+            _append_check(
+                lines,
+                _render_template(contract.expression, values),
+                check_index,
+            )
+            check_index += 1
     return "\n".join(lines) + "\n"
 
 
@@ -850,9 +1193,12 @@ def _run_targets(
 def _find_failures(
     outcomes: tuple[ExecutionOutcome, ...] | str,
     case_count: int,
+    check_names: Sequence[str] = ("property",),
 ) -> tuple[dict[str, Any], ...]:
     if isinstance(outcomes, str):
         return ({"index": 0, "reason": outcomes},)
+    checks = tuple(check_names) or ("property",)
+    checks_per_case = len(checks)
     unsuccessful = [item for item in outcomes if not item.success]
     if unsuccessful:
         errors = "; ".join(f"{item.backend}: {item.error}" for item in unsuccessful)
@@ -860,44 +1206,59 @@ def _find_failures(
 
     by_backend = {item.backend: item.output for item in outcomes}
     markers = {
-        backend: tuple(
-            line for line in output if line in {_PASS_MARKER, _FAIL_MARKER}
-        )
+        backend: tuple(line for line in output if _is_marker(line))
         for backend, output in by_backend.items()
     }
     failures: dict[int, dict[str, Any]] = {}
 
-    for index in range(case_count):
-        values = {
-            backend: (
-                output[index] if index < len(output) else "<missing property marker>"
-            )
-            for backend, output in markers.items()
-        }
-        non_pass = {
-            backend: value
-            for backend, value in values.items()
-            if value != _PASS_MARKER
-        }
-        different = len(set(values.values())) > 1
-        if non_pass or different:
-            reasons: list[str] = []
-            if non_pass:
-                reasons.extend(
-                    f"{backend} returned {value!r}"
-                    for backend, value in non_pass.items()
+    for case_index in range(case_count):
+        details: list[str] = []
+        contract_failures: list[dict[str, Any]] = []
+        check_markers: dict[str, dict[str, str]] = {}
+        for check_index, check_name in enumerate(checks):
+            marker_index = case_index * checks_per_case + check_index
+            values = {
+                backend: (
+                    marker_stream[marker_index]
+                    if marker_index < len(marker_stream)
+                    else "<missing check marker>"
                 )
-            if different:
-                reasons.append("backend property markers differ")
-            failures[index] = {
-                "index": index,
-                "reason": "; ".join(reasons),
-                "property_markers": values,
+                for backend, marker_stream in markers.items()
             }
+            check_markers[check_name] = values
+            failed_values = {
+                backend: value for backend, value in values.items()
+                if value != _PASS_MARKER and value != _SKIP_MARKER
+            }
+            if failed_values:
+                if check_name == "property":
+                    details.append("property expression failed")
+                else:
+                    details.append(f"{check_name.replace(':', ' ')} failed")
+                    contract_failures.append({
+                        "check": check_name,
+                        "markers": failed_values,
+                    })
+            if len(set(values.values())) > 1:
+                details.append(f"backend check markers differ for {check_name}")
 
-    # Compare the full captured program output too, not only assertion
-    # markers. This catches observable VM/native divergence from user code
-    # while allowing the program to print its own prelude/output.
+        if details:
+            entry: dict[str, Any] = {
+                "index": case_index,
+                "reason": "; ".join(dict.fromkeys(details)),
+                "check_markers": check_markers,
+            }
+            if contract_failures:
+                entry["contract_failures"] = contract_failures
+            entry["property_markers"] = {
+                backend: marker_stream[case_index * checks_per_case]
+                if case_index * checks_per_case < len(marker_stream)
+                else "<missing property marker>"
+                for backend, marker_stream in markers.items()
+            }
+            failures[case_index] = entry
+
+    # Compare complete observable output too, including ordinary user output.
     if len(by_backend) > 1:
         reference_backend = next(iter(by_backend))
         reference_output = by_backend[reference_backend]
@@ -908,22 +1269,20 @@ def _find_failures(
             limit = min(len(reference_output), len(output))
             while divergence < limit and reference_output[divergence] == output[divergence]:
                 divergence += 1
-            case_index = sum(
-                1
-                for line in reference_output[:divergence]
-                if line in {_PASS_MARKER, _FAIL_MARKER}
-            )
-            case_index = min(case_index, max(0, case_count - 1))
+            markers_before = sum(1 for line in reference_output[:divergence] if _is_marker(line))
+            case_index = min(markers_before // checks_per_case, max(0, case_count - 1))
             entry = failures.setdefault(
                 case_index,
                 {
                     "index": case_index,
                     "reason": "",
                     "property_markers": {
-                        name: marker_values[case_index]
-                        if case_index < len(marker_values)
-                        else "<missing property marker>"
-                        for name, marker_values in markers.items()
+                        name: (
+                            marker_stream[case_index * checks_per_case]
+                            if case_index * checks_per_case < len(marker_stream)
+                            else "<missing property marker>"
+                        )
+                        for name, marker_stream in markers.items()
                     },
                 },
             )
@@ -937,23 +1296,28 @@ def _find_failures(
                 backend: output[max(0, divergence - 1):divergence + 2],
             }
 
-    for backend, property_markers in markers.items():
-        if len(property_markers) != case_count:
-            index = min(len(property_markers), max(0, case_count - 1))
+    expected_markers = case_count * checks_per_case
+    for backend, marker_stream in markers.items():
+        if len(marker_stream) != expected_markers:
+            index = min(len(marker_stream) // checks_per_case, max(0, case_count - 1))
             entry = failures.setdefault(
                 index,
                 {
                     "index": index,
                     "reason": "",
                     "property_markers": {
-                        name: values[index] if index < len(values) else "<missing property marker>"
-                        for name, values in markers.items()
+                        name: (
+                            marker_stream[index * checks_per_case]
+                            if index * checks_per_case < len(marker_stream)
+                            else "<missing property marker>"
+                        )
+                        for name, marker_stream in markers.items()
                     },
                 },
             )
             detail = (
-                f"{backend} emitted {len(property_markers)} property marker(s), "
-                f"expected {case_count}"
+                f"{backend} emitted {len(marker_stream)} check marker(s), "
+                f"expected {expected_markers}"
             )
             entry["reason"] = (entry["reason"] + "; " if entry["reason"] else "") + detail
 
@@ -976,7 +1340,7 @@ def _single_case_fails(
         compiler=compiler, compile_timeout=compile_timeout,
         run_timeout=run_timeout, max_steps=max_steps,
     )
-    return bool(_find_failures(outcomes, 1))
+    return bool(_find_failures(outcomes, 1, _contract_check_names(property_spec)))
 
 
 def _single_stateful_sequence_fails(
@@ -995,7 +1359,7 @@ def _single_stateful_sequence_fails(
         compiler=compiler, compile_timeout=compile_timeout,
         run_timeout=run_timeout, max_steps=max_steps,
     )
-    return bool(_find_failures(outcomes, len(sequence)))
+    return bool(_find_failures(outcomes, len(sequence), _contract_check_names(property_spec)))
 
 
 def minimize_stateful_sequence(
@@ -1297,12 +1661,18 @@ def _run_stateful_property(
 ) -> dict[str, Any]:
     """Run independent stateful sequences, retaining state across every step."""
     sequences = generate_sequences(property_spec, seed=seed)
+    check_names = _contract_check_names(property_spec)
     sequence_results: list[dict[str, Any]] = []
     failed_sequences: list[dict[str, Any]] = []
     first_minimized_sequence: tuple[dict[str, Any], ...] | None = None
     first_failure_artifact = ""
     first_minimized_source = ""
     total_steps = sum(len(sequence) for sequence in sequences)
+    skipped_steps = sum(
+        1 for sequence in sequences for step in sequence
+        if step.get("_twinspec_skipped", False)
+    )
+    executed_steps = total_steps - skipped_steps
 
     for sequence_index, sequence in enumerate(sequences):
         source = render_stateful_program(property_spec, sequence)
@@ -1315,7 +1685,22 @@ def _run_stateful_property(
             run_timeout=run_timeout,
             max_steps=max_steps,
         )
-        step_failures = _find_failures(outcomes, len(sequence))
+        step_failures = _find_failures(outcomes, len(sequence), check_names)
+        if not step_failures and sequence and all(
+            step.get("_twinspec_skipped", False) for step in sequence
+        ):
+            guard_names = [
+                f"precondition:{item.name}"
+                for item in property_spec.contracts if item.kind == "precondition"
+            ]
+            step_failures = ({
+                "index": 0,
+                "reason": "stateful sequence was vacuous: every generated command was skipped by its preconditions",
+                "contract_failures": [{
+                    "check": guard_names[0] if guard_names else "precondition",
+                    "reason": "no command was executed",
+                }],
+            },)
 
         # A runtime trap can stop execution before marker output is returned.
         # Replay prefixes on this exceptional path to identify the earliest
@@ -1336,7 +1721,7 @@ def _run_stateful_property(
                     run_timeout=run_timeout,
                     max_steps=max_steps,
                 )
-                prefix_failures = _find_failures(prefix_outcomes, len(prefix))
+                prefix_failures = _find_failures(prefix_outcomes, len(prefix), check_names)
                 if prefix_failures:
                     step_failures = prefix_failures
                     break
@@ -1360,7 +1745,13 @@ def _run_stateful_property(
         ):
             can_minimize = False
         else:
-            can_minimize = minimize and not isinstance(outcomes, str)
+            can_minimize = (
+                minimize
+                and not isinstance(outcomes, str)
+                and not (
+                    sequence and all(step.get("_twinspec_skipped", False) for step in sequence)
+                )
+            )
 
         minimized_sequence = (
             minimize_stateful_sequence(
@@ -1449,6 +1840,30 @@ def _run_stateful_property(
         "cases": len(sequences),
         "sequences": len(sequences),
         "total_steps": total_steps,
+        "executed_steps": executed_steps,
+        "skipped_steps": skipped_steps,
+        "contract_checks": sum(
+            total_steps if item.kind in {"precondition", "invariant"}
+            else executed_steps
+            for item in property_spec.contracts
+        ),
+        "contract_failures": sum(
+            len(case.get("contract_failures", []))
+            for sequence_failure in failed_sequences
+            for case in sequence_failure.get("step_failures", [])
+        ),
+        "contracts": [
+            {
+                "name": item.name,
+                "kind": item.kind,
+                "checked": (
+                    total_steps if item.kind in {"precondition", "invariant"}
+                    else executed_steps
+                ),
+                "skipped": skipped_steps if item.kind == "postcondition" else 0,
+            }
+            for item in property_spec.contracts
+        ],
         "failed_cases": failed_sequences,
         "backend_results": sequence_results,
         "compile_error": "",
@@ -1522,20 +1937,24 @@ def run_twinspec(
 
     for property_spec in suite.properties:
         if property_spec.mode == "stateful":
-            property_report = _run_stateful_property(
-                suite,
-                property_spec,
-                seed=seed,
-                targets=selected_targets,
-                compiler=compiler,
-                compile_timeout=compile_timeout,
-                run_timeout=float(run_timeout),
-                max_steps=max_steps,
-                minimize=minimize,
-                minimize_budget=minimize_budget,
-                failures_dir=Path(failures_dir) / _safe_slug(property_spec.name),
-                output_fn=output_fn,
-            )
+            try:
+                property_report = _run_stateful_property(
+                    suite,
+                    property_spec,
+                    seed=seed,
+                    targets=selected_targets,
+                    compiler=compiler,
+                    compile_timeout=compile_timeout,
+                    run_timeout=float(run_timeout),
+                    max_steps=max_steps,
+                    minimize=minimize,
+                    minimize_budget=minimize_budget,
+                    failures_dir=Path(failures_dir) / _safe_slug(property_spec.name),
+                    output_fn=output_fn,
+                )
+            except TwinSpecError as exc:
+                output_fn(f"TwinSpec evaluation error in {property_spec.name!r}: {exc}")
+                return 2
             report["properties"].append(property_report)
             if not property_report["passed"]:
                 report["passed"] = False
@@ -1552,7 +1971,7 @@ def run_twinspec(
             run_timeout=float(run_timeout),
             max_steps=max_steps,
         )
-        failures = _find_failures(outcomes, len(generated))
+        failures = _find_failures(outcomes, len(generated), _contract_check_names(property_spec))
         minimized_inputs = None
         failure_artifact = ""
         minimized_source = ""
@@ -1639,6 +2058,19 @@ def run_twinspec(
             "minimized_inputs": _inputs_to_json(minimized_inputs) if minimized_inputs is not None else None,
             "failure_artifact": failure_artifact,
             "minimized_source": minimized_source,
+            "contract_checks": len(generated) * len(property_spec.contracts),
+            "contract_failures": sum(
+                len(item.get("contract_failures", [])) for item in failures
+            ),
+            "contracts": [
+                {
+                    "name": item.name,
+                    "kind": item.kind,
+                    "checked": len(generated),
+                    "skipped": 0,
+                }
+                for item in property_spec.contracts
+            ],
         }
         report["properties"].append(property_report)
         if failures:
@@ -1661,7 +2093,7 @@ def run_twinspec(
     failed = len(report["properties"]) - passed
     total_cases = sum(item["cases"] for item in report["properties"])
     total_steps = sum(
-        item.get("total_steps", item.get("cases", 0))
+        item.get("executed_steps", item.get("cases", 0))
         for item in report["properties"]
     )
     stateful_sequences = sum(
@@ -1675,6 +2107,9 @@ def run_twinspec(
         "generated_cases": total_cases,
         "stateful_sequences": stateful_sequences,
         "executed_steps": total_steps,
+        "contract_checks": sum(item.get("contract_checks", 0) for item in report["properties"]),
+        "contract_failures": sum(item.get("contract_failures", 0) for item in report["properties"]),
+        "skipped_steps": sum(item.get("skipped_steps", 0) for item in report["properties"]),
     }
     output_fn(
         f"TwinSpec: {passed} propert(y/ies) passed, {failed} failed; "

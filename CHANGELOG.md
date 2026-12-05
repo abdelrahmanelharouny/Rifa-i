@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.51.0 — Phase 50
+
+- Added named precondition, postcondition, and invariant contracts to TwinSpec while retaining suite format v1 compatibility.
+- Added guarded stateful command sequences with explicit pre-state/post-state snapshots; rejected commands are skipped without mutating the reference model.
+- Added a restricted, non-eval precondition evaluator, per-contract/per-backend failure diagnostics, vacuity detection, and contract coverage in JSON reports.
+- Integrated contract failures with deterministic shrinking, added a model-based account example, and extended the Assurance CI gate.
+- Preserved frozen language syntax, bytecode v8, VM/Native runtime semantics, Native ABI, package protocol, and mandatory dependency set.
+
 ## 0.50.0 — Phase 49
 
 - Extended TwinSpec with deterministic primitive-array, struct-constructor, enum-variant, and generic nominal-value generators.

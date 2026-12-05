@@ -474,8 +474,8 @@ jobs:
           report = json.loads(Path("/tmp/rifai-assurance.json").read_text(encoding="utf-8"))
           assert report["format"] == "rifai.assurance.report.v1"
           assert report["summary"]["status"] == "PASS", report["summary"]
-          assert report["summary"]["total"] == 3, report["summary"]
-          assert report["summary"]["pass"] == 3, report["summary"]
+          assert report["summary"]["total"] == 4, report["summary"]
+          assert report["summary"]["pass"] == 4, report["summary"]
           assert {item["kind"] for item in report["checks"]} == {"language-tests", "twinspec"}
           advanced = next(item for item in report["checks"] if item["name"] == "advanced composite and stateful twinspec")
           assert advanced["evidence"]["property_count"] == 2
@@ -485,5 +485,16 @@ jobs:
           twin = json.loads(suite_report.read_text(encoding="utf-8"))
           stateful = next(item for item in twin["properties"] if item["mode"] == "stateful")
           assert stateful["sequences"] == 16 and stateful["total_steps"] >= 32
-          print("Phase 48 Assurance Engine passed:", report["summary"])
+
+          model_based = next(item for item in report["checks"] if item["name"] == "model-based contracts and invariants")
+          assert model_based["evidence"]["property_count"] == 1
+          assert model_based["evidence"]["total_cases"] == 24
+          contract_report = Path(".rifai/assurance/twinspec/model-based-contracts-and-invariants.json")
+          assert contract_report.is_file()
+          contract_twin = json.loads(contract_report.read_text(encoding="utf-8"))
+          contract_property = contract_twin["properties"][0]
+          assert {item["kind"] for item in contract_property["contracts"]} == {"precondition", "postcondition", "invariant"}
+          assert contract_property["skipped_steps"] > 0
+          assert contract_twin["summary"]["contract_checks"] > 0
+          print("Phase 50 Assurance Engine passed:", report["summary"])
           PY

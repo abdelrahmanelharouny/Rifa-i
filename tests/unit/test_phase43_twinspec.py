@@ -548,3 +548,141 @@ kind = "int"
     )
     with pytest.raises(TwinSpecError, match="state_transition"):
         load_suite(suite_path)
+
+
+def test_phase50_stateful_contracts_guard_commands_and_check_invariants(tmp_path: Path) -> None:
+    suite_path = ROOT / "examples" / "twinspec" / "model-contracts.twinspec.toml"
+    suite = load_suite(suite_path)
+    spec = suite.properties[0]
+
+    generated = generate_sequences(spec, seed=42)
+    assert len(generated) == spec.cases
+    assert any(step["_twinspec_skipped"] for sequence in generated for step in sequence)
+    for sequence in generated:
+        for step in sequence:
+            assert step["model"] == (
+                step["state"] if step["_twinspec_skipped"]
+                else step["state"] - step["amount"]
+            )
+
+    report_path = tmp_path / "model-contracts.json"
+    code = run_twinspec(
+        suite_path,
+        targets=("vm",),
+        seed=42,
+        minimize=False,
+        json_output=report_path,
+        failures_dir=tmp_path / "contract-failures",
+        output_fn=lambda _: None,
+    )
+    report = json.loads(report_path.read_text(encoding="utf-8"))
+    result = report["properties"][0]
+
+    assert code == 0
+    assert report["passed"] is True
+    assert result["sequences"] == 24
+    assert result["skipped_steps"] > 0
+    assert result["executed_steps"] + result["skipped_steps"] == result["total_steps"]
+    assert {item["kind"] for item in result["contracts"]} == {
+        "precondition", "postcondition", "invariant"
+    }
+    assert report["summary"]["contract_checks"] == result["contract_checks"]
+    assert report["summary"]["contract_failures"] == 0
+    assert "__RIFAI_TWINSPEC_PROPERTY_SKIP__" in render_stateful_program(
+        spec, generated[0]
+    )
+
+
+def test_phase50_contract_failures_identify_the_named_postcondition(tmp_path: Path) -> None:
+    suite_path = tmp_path / "broken-contract.twinspec.toml"
+    suite_path.write_text(
+        '''[twinspec]
+version = 1
+name = "named contract failure"
+
+[[properties]]
+name = "withdrawal postcondition is enforced"
+mode = "stateful"
+state_initial = 100
+state_transition = "state - amount"
+min_steps = 1
+max_steps = 1
+program = """
+struct Account { balance: int }
+let account = Account(100);
+fn withdraw(amount: int) -> int {
+    account.balance = account.balance - amount - 1;
+    return account.balance + 1;
+}
+"""
+expression = "withdraw({amount}) == {model}"
+cases = 1
+
+[[properties.generator]]
+name = "amount"
+kind = "int"
+min = 10
+max = 10
+
+[[properties.contracts]]
+name = "balance_matches_model"
+kind = "postcondition"
+expression = "account.balance == {model}"
+''',
+        encoding="utf-8",
+    )
+    report_path = tmp_path / "broken-contract.json"
+    code = run_twinspec(
+        suite_path,
+        targets=("vm",),
+        seed=11,
+        minimize=False,
+        json_output=report_path,
+        failures_dir=tmp_path / "contract-failures",
+        output_fn=lambda _: None,
+    )
+    report = json.loads(report_path.read_text(encoding="utf-8"))
+    failure = report["properties"][0]["failed_cases"][0]
+    failed_contracts = {
+        item["check"]
+        for step in failure["step_failures"]
+        for item in step.get("contract_failures", [])
+    }
+
+    assert code == 1
+    assert report["passed"] is False
+    assert "postcondition:balance_matches_model" in failed_contracts
+    assert "postcondition balance_matches_model failed" in failure["reason"]
+
+
+def test_phase50_preconditions_reject_unsafe_python_expressions(tmp_path: Path) -> None:
+    suite_path = tmp_path / "unsafe-precondition.twinspec.toml"
+    suite_path.write_text(
+        '''[twinspec]
+version = 1
+
+[[properties]]
+name = "unsafe guard"
+mode = "stateful"
+state_initial = 0
+state_transition = "state + delta"
+program = "fn advance(delta: int) -> int { return delta; }"
+expression = "advance({delta}) == {model}"
+cases = 1
+
+[[properties.generator]]
+name = "delta"
+kind = "int"
+min = 0
+max = 1
+
+[[properties.contracts]]
+name = "unsafe_guard"
+kind = "precondition"
+expression = "__import__('os').system('whoami') == 0"
+''',
+        encoding="utf-8",
+    )
+
+    with pytest.raises(TwinSpecError, match="Preconditions support"):
+        load_suite(suite_path)

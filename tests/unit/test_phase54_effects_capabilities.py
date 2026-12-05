@@ -245,13 +245,78 @@ def test_unannotated_pure_callback_does_not_acquire_dynamic_effects() -> None:
 fn increment(value: int) -> int {
     return value + 1;
 }
-let callback = increment;
-print(callback(41));
+fn run() -> int {
+    let callback = increment;
+    return callback(41);
+}
+print(run());
 """
     )
     assert compiled.module.required_effects == ("ConsoleWrite",)
     execution = VirtualMachine().execute(compiled.module)
     assert execution.output == ("42",)
+
+
+def test_pure_closure_factory_does_not_request_unrelated_capabilities() -> None:
+    compiled = _compile(
+        """
+fn make_incrementer() -> fn(int)->int {
+    return fn(value: int) -> int {
+        return value + 1;
+    };
+}
+let increment = make_incrementer();
+print(increment(41));
+"""
+    )
+    assert compiled.module.required_effects == ("ConsoleWrite",)
+    assert VirtualMachine().execute(compiled.module).output == ("42",)
+
+
+def test_effectful_closure_returned_from_factory_is_inferred_and_scoped(
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "secret.txt").write_text("factory read", encoding="utf-8")
+    compiled = _compile(
+        """
+fn make_reader() -> fn(string)->string {
+    return fn(path: string) -> string {
+        return read_text(path);
+    };
+}
+let reader = make_reader();
+print(reader("secret.txt"));
+"""
+    )
+    assert compiled.module.required_effects == ("ConsoleWrite", "FileRead")
+
+    with pytest.raises(VMRuntimeError, match="FileRead"):
+        VirtualMachine().execute(compiled.module)
+
+    result = VirtualMachine(capabilities=_read_policy(tmp_path)).execute(
+        compiled.module
+    )
+    assert result.output == ("factory read",)
+
+
+def test_standard_library_generic_map_rejects_effectful_callbacks() -> None:
+    result = Compiler(optimize=False).compile(
+        """
+import "@std/collections" as collections;
+fn load_text(path: string) -> string {
+    return read_text(path);
+}
+let paths: string[] = ["secret.txt"];
+let values: string[] = collections::map(paths, load_text);
+""",
+        source_name="stdlib-effect-bound.rif",
+    )
+    assert not result.is_success
+    assert any(
+        "Effect constraint violation" in diagnostic.message
+        and "FileRead" in diagnostic.message
+        for diagnostic in result.diagnostics
+    )
 
 
 def test_ir_effect_inference_rebuilds_function_and_entry_rows() -> None:

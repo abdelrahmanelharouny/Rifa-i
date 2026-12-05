@@ -562,8 +562,12 @@ class IRVerifier:
                     actual_params, actual_result, actual_effects = actual_signature
                     params_for_call, result_for_call, call_effects = parsed
                     if (
-                        actual_params != params_for_call
-                        or actual_result != result_for_call
+                        len(actual_params) != len(params_for_call)
+                        or any(
+                            not _type_compatible(actual, expected)
+                            for actual, expected in zip(actual_params, params_for_call)
+                        )
+                        or not _type_compatible(actual_result, result_for_call)
                         or (
                             actual_effects is not None
                             and call_effects is not None

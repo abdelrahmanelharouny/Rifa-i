@@ -127,6 +127,12 @@ The per-operation checks matter because bytecode is input data: a manually modif
 
 Bytecode v1–v8 remain readable with their original schema. New compilation emits v9. No Native ABI v1, FFI ABI v1, or package registry protocol v1 changes are part of Phase 54.
 
+## Standard-library callback contracts
+
+The higher-order helpers in `@std/option`, `@std/result`, `@std/collections`, and `@std/core` declare `!{}` on callback parameters in this release. Their generic algorithms therefore accept pure callbacks and reject a callback whose inferred effects exceed that bound. This keeps a call such as `collections::map(values, transform)` from silently inheriting arbitrary file or state permissions. Effectful callbacks can be called directly, or used in a user-defined higher-order function with an explicit closed row such as `fn(T)->U!{ConsoleWrite}`.
+
+This is intentionally conservative: the current type system does not infer an effect-row variable for a generic callback parameter or instantiate one per call site. In particular, the standard-library `for_each` callback is pure-only in this release; an effect-polymorphic variant is a future extension rather than an implicit privilege grant.
+
 ## Scope limits
 
-Effect rows are closed in this release. Open row variables, effect polymorphism, user-defined effects, effect handlers, asynchronous effects, and resumable continuations are not implemented. An unannotated or unresolved indirect callback is treated conservatively by effect analysis.
+Effect rows are closed in this release. Open row variables, effect polymorphism, user-defined effects, effect handlers, asynchronous effects, and resumable continuations are not implemented. An unannotated or unresolved indirect callback is treated conservatively by effect analysis; known closures returned from local factory functions are tracked through their return sites and aliases.

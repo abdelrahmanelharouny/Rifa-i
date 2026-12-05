@@ -120,6 +120,8 @@ def _parse_function_type(
     parameters = _split_signature_types(type_name[3:close])
     result = type_name[close + 3:]
     effects: tuple[str, ...] | None = None
+    if result.startswith("fn("):
+        return parameters, result, None
     marker = result.find("!{")
     if marker >= 0:
         if not result.endswith("}") or result.find("!{", marker + 2) >= 0:
@@ -135,6 +137,44 @@ def _parse_function_type(
     if result != "void" and not _is_native_type(result):
         return None
     return parameters, result, effects
+
+
+def _native_type_compatible(actual: str, expected: str) -> bool:
+    """Structural callable compatibility while respecting effect upper bounds."""
+    if actual == expected:
+        return True
+    if actual.endswith("[]") and expected.endswith("[]"):
+        return _native_type_compatible(actual[:-2], expected[:-2])
+    actual_signature = _parse_function_type(actual)
+    expected_signature = _parse_function_type(expected)
+    if actual_signature is None or expected_signature is None:
+        return False
+    actual_parameters, actual_result, actual_effects = actual_signature
+    expected_parameters, expected_result, expected_effects = expected_signature
+    if len(actual_parameters) != len(expected_parameters):
+        return False
+    if any(
+        not _native_type_compatible(left, right)
+        for left, right in zip(actual_parameters, expected_parameters)
+    ):
+        return False
+    if not _native_type_compatible(actual_result, expected_result):
+        return False
+    if expected_effects is None or actual_effects is None:
+        return True
+    return set(actual_effects).issubset(expected_effects)
+
+
+def _native_canonical_type(type_name: str) -> str:
+    """Remove effect-only annotations from native storage representation."""
+    if type_name.endswith("[]"):
+        return _native_canonical_type(type_name[:-2]) + "[]"
+    signature = _parse_function_type(type_name)
+    if signature is None:
+        return type_name
+    parameters, result, _effects = signature
+    rendered = ",".join(_native_canonical_type(item) for item in parameters)
+    return "fn(" + rendered + ")->" + _native_canonical_type(result)
 
 
 def _is_native_type(type_name: str, *, allow_void: bool = False) -> bool:
@@ -704,12 +744,13 @@ class NativeCompiler:
                 f"with type '{type_name}'."
             )
         existing = mapping.get(name)
-        if existing is not None and existing != type_name:
+        normalized_type = _native_canonical_type(type_name)
+        if existing is not None and _native_canonical_type(existing) != normalized_type:
             raise NativeBackendError(
                 f"Conflicting native types for {subject} '{name}': "
                 f"'{existing}' and '{type_name}'."
             )
-        mapping[name] = type_name
+        mapping[name] = normalized_type
 
     def _analyze_function(
         self,
@@ -909,23 +950,12 @@ class NativeCompiler:
         if len(operation.inputs) != len(parameters) + 1:
             raise NativeBackendError("Indirect call has an invalid argument count.")
         callable_type = value_types.get(operation.inputs[0])
-        if callable_type is not None:
-            actual_signature = _parse_function_type(callable_type)
-            if actual_signature is None:
-                raise NativeBackendError("Indirect call value has a malformed function type.")
-            actual_parameters, actual_result, actual_effects = actual_signature
-            if (
-                actual_parameters != parameters
-                or actual_result != result
-                or (
-                    actual_effects is not None
-                    and declared_effects is not None
-                    and not set(actual_effects).issubset(declared_effects)
-                )
-            ):
-                raise NativeBackendError(
-                    "Indirect call operand type does not satisfy its function effect bound."
-                )
+        if callable_type is not None and not _native_type_compatible(
+            callable_type, str(operation.operand)
+        ):
+            raise NativeBackendError(
+                "Indirect call operand type does not satisfy its function effect bound."
+            )
         for index, (value_id, expected) in enumerate(zip(operation.inputs[1:], parameters), start=1):
             actual = value_types.get(value_id)
             if actual is not None and actual != expected:

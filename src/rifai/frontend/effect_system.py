@@ -22,6 +22,7 @@ from rifai.frontend.ast_nodes import (
     MethodCallExpression,
     PrintStatement,
     Program,
+    ReturnStatement,
     SourceSpan,
     VariableDeclaration,
     VariableExpression,
@@ -131,8 +132,11 @@ class EffectAnalyzer:
 
         variable_targets: dict[int, set[str]] = {}
         variable_effects: dict[int, set[str]] = {}
+        returned_callable_targets: dict[str, set[str]] = {
+            name: set() for name in units
+        }
         effect_constraints: list[
-            tuple[SourceSpan, str, tuple[str, ...], tuple[str, ...], tuple[str, ...], bool]
+            tuple[SourceSpan, str, ASTNode, tuple[str, ...]]
         ] = []
 
         def callable_info(
@@ -164,6 +168,16 @@ class EffectAnalyzer:
                 if expression.effect_annotation is not None:
                     stated.update(expression.effect_annotation)
                     has_known_row = True
+            elif isinstance(expression, FunctionCallExpression):
+                called = semantic.function_bindings.get(id(expression))
+                if called is not None:
+                    targets.update(returned_callable_targets.get(called.name, set()))
+                    if (
+                        isinstance(called.return_type, FunctionType)
+                        and called.return_type.effects is not None
+                    ):
+                        stated.update(called.return_type.effects)
+                        has_known_row = True
             expression_type = (
                 semantic.expression_types.get(id(expression))
                 if expression is not None else None
@@ -181,42 +195,26 @@ class EffectAnalyzer:
         ) -> None:
             if expected.effects is None:
                 return
-            targets, stated, unknown = callable_info(expression)
             effect_constraints.append((
                 span,
                 label,
-                tuple(sorted(targets)),
-                tuple(sorted(stated)),
+                expression,
                 expected.effects,
-                unknown,
             ))
 
-        def record_callable(symbol: VariableSymbol | None, expression: ASTNode | None) -> None:
+        def record_callable(symbol: VariableSymbol | None, expression: ASTNode | None) -> bool:
             if symbol is None or expression is None:
-                return
-            target_names: set[str] = set()
-            row: set[str] = set()
-            if isinstance(expression, VariableExpression):
-                referenced = semantic.function_reference_bindings.get(id(expression))
-                if referenced is not None:
-                    target_names.add(referenced.name)
-                source_symbol = semantic.variable_bindings.get(id(expression))
-                if source_symbol is not None:
-                    target_names.update(variable_targets.get(id(source_symbol), set()))
-                    row.update(variable_effects.get(id(source_symbol), set()))
-            elif isinstance(expression, LambdaExpression):
-                target = semantic.lambda_function_bindings.get(id(expression))
-                if target is not None:
-                    target_names.add(target.name)
-            expression_type = semantic.expression_types.get(id(expression))
-            if isinstance(expression_type, FunctionType) and expression_type.effects is not None:
-                row.update(expression_type.effects)
-            if target_names:
-                variable_targets.setdefault(id(symbol), set()).update(target_names)
-            if row:
-                variable_effects.setdefault(id(symbol), set()).update(row)
+                return False
+            target_names, row, _unknown = callable_info(expression)
+            targets = variable_targets.setdefault(id(symbol), set())
+            rows = variable_effects.setdefault(id(symbol), set())
+            before = (len(targets), len(rows))
+            targets.update(target_names)
+            rows.update(row)
+            return before != (len(targets), len(rows))
 
-        for node in _walk_nodes(program):
+        callable_nodes = tuple(_walk_nodes(program))
+        for node in callable_nodes:
             if isinstance(node, VariableDeclaration):
                 bound = semantic.variable_bindings.get(id(node))
                 record_callable(bound, node.initializer)
@@ -237,6 +235,29 @@ class EffectAnalyzer:
                         node.value.span,
                         f"assignment to '{node.name}'",
                     )
+
+        # Propagate known returned closures through factory calls and local aliases.
+        changed_callables = True
+        while changed_callables:
+            changed_callables = False
+            for name, unit in units.items():
+                targets = returned_callable_targets.setdefault(name, set())
+                before = len(targets)
+                for returned in _walk_nodes(unit.body, skip_lambdas=True):
+                    if isinstance(returned, ReturnStatement) and returned.value is not None:
+                        returned_targets, _row, _unknown = callable_info(returned.value)
+                        targets.update(returned_targets)
+                if len(targets) != before:
+                    changed_callables = True
+            for node in callable_nodes:
+                if isinstance(node, VariableDeclaration):
+                    changed_callables = record_callable(
+                        semantic.variable_bindings.get(id(node)), node.initializer
+                    ) or changed_callables
+                elif isinstance(node, AssignmentStatement):
+                    changed_callables = record_callable(
+                        semantic.variable_bindings.get(id(node)), node.value
+                    ) or changed_callables
 
         direct_effects: dict[str, set[str]] = {name: set() for name in units}
         call_edges: dict[str, set[str]] = {name: set() for name in units}
@@ -389,7 +410,8 @@ class EffectAnalyzer:
                 (expression_id, tuple(sorted(required)))
             )
 
-        for span, label, targets, stated, allowed, unknown in effect_constraints:
+        for span, label, expression, allowed in effect_constraints:
+            targets, stated, unknown = callable_info(expression)
             required = set(stated)
             unresolved = False
             for target in targets:

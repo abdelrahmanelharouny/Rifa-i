@@ -1,0 +1,35 @@
+[twinspec]
+version = 1
+name = "Rifa'i model-based contracts and invariants"
+
+[[properties]]
+name = "account withdrawals respect model contracts"
+mode = "stateful"
+source_file = "model-contracts.rif"
+state_initial = 100
+state_transition = "state - amount"
+min_steps = 3
+max_steps = 6
+expression = "withdraw({amount}) == {model}"
+cases = 24
+
+[[properties.generator]]
+name = "amount"
+kind = "int"
+min = 20
+max = 60
+
+[[properties.contracts]]
+name = "sufficient_balance"
+kind = "precondition"
+expression = "{amount} <= {state}"
+
+[[properties.contracts]]
+name = "balance_matches_model"
+kind = "postcondition"
+expression = "account.balance == {model}"
+
+[[properties.contracts]]
+name = "balance_nonnegative"
+kind = "invariant"
+expression = "account.balance >= 0"

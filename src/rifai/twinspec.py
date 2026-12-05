@@ -1105,6 +1105,196 @@ def _write_failure_artifacts(
     return str(json_path), str(source_path)
 
 
+
+def _run_stateful_property(
+    suite: SuiteSpec,
+    property_spec: PropertySpec,
+    *,
+    seed: int,
+    targets: tuple[str, ...],
+    compiler: str | None,
+    compile_timeout: int,
+    run_timeout: float,
+    max_steps: int,
+    minimize: bool,
+    minimize_budget: int,
+    failures_dir: Path,
+    output_fn: Callable[[str], None],
+) -> dict[str, Any]:
+    """Run independent stateful sequences, retaining state across every step."""
+    sequences = generate_sequences(property_spec, seed=seed)
+    sequence_results: list[dict[str, Any]] = []
+    failed_sequences: list[dict[str, Any]] = []
+    first_minimized_sequence: tuple[dict[str, Any], ...] | None = None
+    first_failure_artifact = ""
+    first_minimized_source = ""
+    total_steps = sum(len(sequence) for sequence in sequences)
+
+    for sequence_index, sequence in enumerate(sequences):
+        source = render_stateful_program(property_spec, sequence)
+        outcomes = _run_targets(
+            source,
+            property_spec.source_name,
+            targets,
+            compiler=compiler,
+            compile_timeout=compile_timeout,
+            run_timeout=run_timeout,
+            max_steps=max_steps,
+        )
+        step_failures = _find_failures(outcomes, len(sequence))
+
+        # A runtime trap can stop execution before marker output is returned.
+        # Replay prefixes on this exceptional path to identify the earliest
+        # command that makes the sequence fail.
+        if (
+            step_failures
+            and not isinstance(outcomes, str)
+            and any(not item.success for item in outcomes)
+        ):
+            for prefix_length in range(property_spec.min_steps, len(sequence) + 1):
+                prefix = sequence[:prefix_length]
+                prefix_outcomes = _run_targets(
+                    render_stateful_program(property_spec, prefix),
+                    property_spec.source_name,
+                    targets,
+                    compiler=compiler,
+                    compile_timeout=compile_timeout,
+                    run_timeout=run_timeout,
+                    max_steps=max_steps,
+                )
+                prefix_failures = _find_failures(prefix_outcomes, len(prefix))
+                if prefix_failures:
+                    step_failures = prefix_failures
+                    break
+
+        sequence_results.append({
+            "sequence_index": sequence_index,
+            "step_count": len(sequence),
+            "backend_results": (
+                [asdict(item) for item in outcomes]
+                if not isinstance(outcomes, str) else []
+            ),
+            "compile_error": outcomes if isinstance(outcomes, str) else "",
+            "passed": not step_failures,
+        })
+        if not step_failures:
+            continue
+
+        if step_failures[0].get("reason", "").startswith("Execution failed:") and any(
+            not item.success and item.error.startswith("native compilation failed:")
+            for item in outcomes if not isinstance(outcomes, str)
+        ):
+            can_minimize = False
+        else:
+            can_minimize = minimize and not isinstance(outcomes, str)
+
+        minimized_sequence = (
+            minimize_stateful_sequence(
+                property_spec,
+                sequence,
+                targets,
+                compiler=compiler,
+                compile_timeout=compile_timeout,
+                run_timeout=run_timeout,
+                max_steps=max_steps,
+                budget=minimize_budget,
+            )
+            if can_minimize else tuple(dict(item) for item in sequence)
+        )
+
+        failure = {
+            "index": sequence_index,
+            "sequence_index": sequence_index,
+            "reason": step_failures[0]["reason"],
+            "sequence_length": len(sequence),
+            "failed_steps": sorted({
+                min(len(sequence), int(item.get("index", 0)) + 1)
+                for item in step_failures
+            }),
+            "step_failures": list(step_failures),
+        }
+        failed_sequences.append(failure)
+
+        try:
+            json_path, source_path = _write_failure_artifacts(
+                failures_dir,
+                suite,
+                property_spec,
+                seed,
+                (failure,),
+                sequence,
+                minimized_sequence,
+                source_override=render_stateful_program(property_spec, minimized_sequence),
+            )
+        except OSError as exc:
+            output_fn(f"TwinSpec could not write stateful failure artifacts: {exc}")
+            failure["artifact_error"] = str(exc)
+            continue
+
+        failure["failure_artifact"] = json_path
+        failure["minimized_source"] = source_path
+        if not first_failure_artifact:
+            first_failure_artifact = json_path
+            first_minimized_source = source_path
+            first_minimized_sequence = minimized_sequence
+
+    for result in sequence_results:
+        if result["passed"]:
+            continue
+        failure = next(
+            item for item in failed_sequences
+            if item["sequence_index"] == result["sequence_index"]
+        )
+        result["failure"] = failure
+
+    if failed_sequences:
+        first = failed_sequences[0]
+        output_fn(
+            f"FAIL {property_spec.name}: {len(failed_sequences)} failing sequence(s) "
+            f"out of {len(sequences)}; first sequence #{first['sequence_index'] + 1}, "
+            f"step(s) {first['failed_steps']}."
+        )
+        if first_minimized_sequence is not None:
+            output_fn(
+                "  minimized sequence: "
+                + json.dumps(_inputs_to_json(first_minimized_sequence), ensure_ascii=False, sort_keys=True)
+            )
+        if first_failure_artifact:
+            output_fn(f"  reproducer: {first_minimized_source}")
+            output_fn(f"  failure report: {first_failure_artifact}")
+    else:
+        output_fn(
+            f"PASS {property_spec.name}: {len(sequences)} stateful sequence(s), "
+            f"{total_steps} transition step(s) on {', '.join(targets)}."
+        )
+
+    return {
+        "name": property_spec.name,
+        "mode": "stateful",
+        "passed": not failed_sequences,
+        "cases": len(sequences),
+        "sequences": len(sequences),
+        "total_steps": total_steps,
+        "failed_cases": failed_sequences,
+        "backend_results": sequence_results,
+        "compile_error": "",
+        "minimized_inputs": (
+            _inputs_to_json(first_minimized_sequence)
+            if first_minimized_sequence is not None else None
+        ),
+        "minimized_sequence": (
+            _inputs_to_json(first_minimized_sequence)
+            if first_minimized_sequence is not None else None
+        ),
+        "failure_artifact": first_failure_artifact,
+        "minimized_source": first_minimized_source,
+        "failure_artifacts": [
+            item.get("failure_artifact", "")
+            for item in failed_sequences if item.get("failure_artifact")
+        ],
+    }
+
+
 def run_twinspec(
     path: str | Path,
     *,

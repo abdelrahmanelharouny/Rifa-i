@@ -19,13 +19,18 @@ package and the VS Code extension.
 
 ## 1.0 candidate feature freeze
 
-Phase 42 establishes the compatibility candidate for the first stable
-release. Until the 1.0.0 release decision, treat the following public
-contracts as frozen:
+Phase 42 established the initial compatibility candidate. Before the 1.0.0
+release decision, Phase 54 was explicitly accepted as a pre-1.0 language and
+runtime extension: it adds optional closed effect rows to function/callback
+types and Bytecode v9 capability metadata. The 1.0 candidate baseline is
+therefore re-established at Phase 54. From this point onward, the following
+public contracts are frozen:
 
-- Source syntax, static typing rules, evaluation order, and runtime semantics.
+- Source syntax and static typing, including the accepted `!{...}` effect-row
+  annotations, evaluation order, and runtime semantics.
 - The public `@std` module/function surface and documented behavior.
-- Bytecode v8 emission and the v1–v8 reader/verifier/VM compatibility range.
+- Bytecode v9 emission and the v1–v9 reader/verifier/VM compatibility range;
+  bytecode v1–v8 retain their original schemas.
 - Native C11 behavior and documented resource/diagnostic boundaries.
 - Native FFI ABI v1, including its primitive-only types and ownership rules.
 - Package manifest/lockfile formats, SemVer resolution behavior, and registry
@@ -33,11 +38,10 @@ contracts as frozen:
 
 Only release-blocking fixes, security fixes, correctness fixes, diagnostics,
 documentation, tooling, and semantics-preserving performance work are in
-scope during the freeze. Such changes must preserve the existing contract
-and add regression coverage. A source-language or ABI change requires an
-explicit compatibility review, migration plan, and owner approval; otherwise
-it is deferred until after 1.0.0. New language experiments must remain
-opt-in and must not silently change the stable candidate grammar or runtime.
+scope during the freeze. Such changes must preserve the Phase 54 baseline and
+add regression coverage. A further source-language, type-system, bytecode,
+or ABI contract change requires an explicit compatibility review, migration
+plan, and owner approval; otherwise it is deferred until after 1.0.0.
 
 The freeze is a project policy, not a claim that Rifa'i is already stable.
 The package remains classified as Alpha until the final release gates are

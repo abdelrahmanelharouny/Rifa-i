@@ -41,6 +41,7 @@ rifai-repl = "rifai.repl:main"
 rifai-fmt = "rifai.formatter:main"
 rifai-test = "rifai.testing:main"
 rifai-twinspec = "rifai.twinspec:main"
+rifai-assure = "rifai.assurance:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]

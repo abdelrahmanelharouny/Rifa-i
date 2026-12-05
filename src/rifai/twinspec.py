@@ -921,7 +921,7 @@ def _apply_state_model(
             step["state"] = state
             environment = {"state": state}
         for name, value in step.items():
-            if name.startswith("state_"):
+            if structured and name in state_environment_names:
                 continue
             if type(value) not in {int, float}:
                 # Non-numeric generated inputs can be used by Rifa'i assertions,

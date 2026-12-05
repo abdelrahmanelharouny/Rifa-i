@@ -16,7 +16,7 @@ def _read(relative_path: str) -> str:
 def test_phase42_package_metadata_and_runtime_version_match() -> None:
     project = tomllib.loads(_read("pyproject.toml"))["project"]
     assert project["name"] == "rifai"
-    assert project["version"] == rifai.__version__ == "0.54.0"
+    assert project["version"] == rifai.__version__ == "0.55.0"
     assert project["requires-python"] == ">=3.11"
     assert project["dependencies"] == []
 
@@ -25,7 +25,7 @@ def test_language_spec_and_ebnf_include_guarded_match_contract() -> None:
     spec = _read("docs/language-spec.md")
     grammar = _read("docs/grammar.ebnf")
 
-    assert "Bytecode v8 — Phase 42 Audit" in spec
+    assert "Bytecode v9 — Phase 54" in spec
     assert "Guarded arms do not contribute to exhaustiveness" in spec
     assert 'match_arm            ::= pattern guard_clause? "=>" expression ;' in grammar
     assert 'guard_clause         ::= "if" expression ;' in grammar

@@ -134,7 +134,7 @@ let invalid: fn(int)->int = fn(flag: bool) -> int {
     assert any("Cannot initialize variable" in item.message for item in result.diagnostics)
 
 
-def test_bytecode_v8_round_trip_preserves_closure_metadata_and_execution():
+def test_bytecode_v9_round_trip_preserves_closure_metadata_and_execution():
     source = """
 fn make(value: int) -> fn()->int {
     return fn() -> int {
@@ -148,7 +148,7 @@ print(get_value());
     encoded = BytecodeSerializer.to_bytes(compiled.module)
     decoded = BytecodeSerializer.from_bytes(encoded)
     assert decoded == compiled.module
-    assert decoded.format_version == 8
+    assert decoded.format_version == 9
     assert any(function.capture_types for function in decoded.functions)
     assert VirtualMachine().execute(decoded).output == ("42",)
 
@@ -229,7 +229,7 @@ print(apply(increment, 41));
 
 
 
-def test_bytecode_v8_closures_round_trip_through_ir():
+def test_bytecode_v9_closures_round_trip_through_ir():
     source = """
 fn make(seed: int) -> fn(int)->int {
     return fn(value: int) -> int {
@@ -244,7 +244,7 @@ print(add(2));
     assert IRVerifier().verify(lifted).is_valid
 
     rebuilt = IRToBytecode().lower(lifted)
-    assert rebuilt.format_version == 8
+    assert rebuilt.format_version == 9
     assert any(function.capture_types for function in rebuilt.functions)
     assert VirtualMachine().execute(rebuilt).output == ("42",)
 

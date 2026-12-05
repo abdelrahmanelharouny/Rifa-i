@@ -48,7 +48,7 @@ def _split_signature_types(value: str) -> tuple[str, ...]:
         return ()
     parts: list[str] = []
     start = 0
-    paren = square = angle = 0
+    paren = square = angle = curly = 0
     for index, character in enumerate(value):
         if character == "(": paren += 1
         elif character == ")": paren -= 1
@@ -56,14 +56,18 @@ def _split_signature_types(value: str) -> tuple[str, ...]:
         elif character == "]": square -= 1
         elif character == "<": angle += 1
         elif character == ">": angle -= 1
-        elif character == "," and paren == square == angle == 0:
+        elif character == "{": curly += 1
+        elif character == "}": curly -= 1
+        elif character == "," and paren == square == angle == curly == 0:
             parts.append(value[start:index])
             start = index + 1
     parts.append(value[start:])
     return tuple(parts)
 
 
-def _parse_function_signature(value: str) -> tuple[tuple[str, ...], str] | None:
+def _parse_function_signature(
+    value: str,
+) -> tuple[tuple[str, ...], str, tuple[str, ...] | None] | None:
     if not isinstance(value, str) or not value.startswith("fn("):
         return None
     depth = 0
@@ -78,7 +82,19 @@ def _parse_function_signature(value: str) -> tuple[tuple[str, ...], str] | None:
                 break
     if close < 0 or not value.startswith("->", close + 1):
         return None
-    return _split_signature_types(value[3:close]), value[close + 3:]
+    result = value[close + 3:]
+    effects: tuple[str, ...] | None = None
+    marker = result.find("!{")
+    if marker >= 0:
+        if not result.endswith("}") or result.find("!{", marker + 2) >= 0:
+            return None
+        raw_effects = result[marker + 2:-1]
+        effects = tuple(raw_effects.split(",")) if raw_effects else ()
+        allowed = {"ConsoleWrite", "FileRead", "FileWrite", "State"}
+        if effects != tuple(sorted(set(effects))) or set(effects) - allowed:
+            return None
+        result = result[:marker]
+    return _split_signature_types(value[3:close]), result, effects
 
 
 def _constant_type(value: object) -> str | None:
@@ -124,7 +140,8 @@ def _operation_type(
         target = functions.get(instruction.operand)
         if target is None:
             return None
-        return "fn(" + ",".join(target.parameter_types) + ")->" + target.return_type
+        suffix = "!{" + ",".join(target.effects) + "}" if target.effects else ""
+        return "fn(" + ",".join(target.parameter_types) + ")->" + target.return_type + suffix
     if opcode is Opcode.CALL_INDIRECT:
         parsed = _parse_function_signature(instruction.operand)
         return None if parsed is None else parsed[1]
@@ -190,7 +207,7 @@ def _stack_effect(
         parsed = _parse_function_signature(instruction.operand)
         if parsed is None:
             raise ValueError("Malformed function signature in CALL_INDIRECT.")
-        parameter_types, result_type = parsed
+        parameter_types, result_type, _declared_effects = parsed
         return len(parameter_types) + 1, 1 if result_type != "void" else 0
     if opcode is Opcode.CALL:
         target = functions.get(instruction.operand)
@@ -248,6 +265,7 @@ class BytecodeToIR:
             module.constants,
             local_metadata.get("<main>", {}),
             (),
+            module.required_effects,
         )
         functions = tuple(
             self._build_function(
@@ -258,6 +276,7 @@ class BytecodeToIR:
                 module.constants,
                 local_metadata.get(function.name, {}),
                 function.capture_types,
+                function.effects,
             )
             for function in module.functions
         )
@@ -268,6 +287,7 @@ class BytecodeToIR:
             source_name=module.source_name,
             format_version=module.format_version,
             debug_info=module.debug_info,
+            required_effects=module.required_effects,
         )
 
     def _build_function(
@@ -279,6 +299,7 @@ class BytecodeToIR:
         constants: tuple[object, ...],
         local_metadata: dict[int, tuple[str, str]],
         capture_types: tuple[str, ...] = (),
+        effects: tuple[str, ...] = (),
     ) -> IRFunction:
         graph = build_control_flow_graph(chunk)
         heights = self._block_entry_heights(chunk, graph, functions, return_type)
@@ -473,6 +494,7 @@ class BytecodeToIR:
             return_type=return_type,
             local_symbols=locals_,
             capture_types=capture_types,
+            effects=effects,
         )
 
     @staticmethod

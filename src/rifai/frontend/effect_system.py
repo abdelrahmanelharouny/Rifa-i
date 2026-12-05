@@ -11,6 +11,11 @@ from rifai.frontend.ast_nodes import (
     AssignmentStatement,
     FunctionCallExpression,
     FunctionDeclaration,
+    ImportDeclaration,
+    StructDeclaration,
+    EnumDeclaration,
+    TraitDeclaration,
+    TraitImplementation,
     IndexAssignmentStatement,
     LambdaExpression,
     MemberAssignmentStatement,
@@ -266,6 +271,10 @@ class EffectAnalyzer:
                         effects.add("FileWrite")
                     elif name in {"push", "pop"}:
                         effects.add("State")
+                    if id(node) in semantic.constructor_bindings:
+                        # Struct construction lowers to STRUCT_NEW plus FIELD_SET
+                        # for its initial fields; account for those writes here.
+                        effects.add("State")
                     target = semantic.function_bindings.get(id(node))
                     if target is not None and target.name in units:
                         calls.add(target.name)
@@ -279,6 +288,13 @@ class EffectAnalyzer:
                                         argument.span,
                                         f"callback argument {index + 1} passed to '{target.name}'",
                                     )
+                                    callback_targets, callback_row, _unknown = callable_info(argument)
+                                    calls.update(
+                                        callback_name
+                                        for callback_name in callback_targets
+                                        if callback_name in units
+                                    )
+                                    effects.update(callback_row)
                     indirect = semantic.indirect_call_bindings.get(id(node))
                     if indirect is not None:
                         indirect_targets = variable_targets.get(id(indirect), set())
@@ -288,8 +304,6 @@ class EffectAnalyzer:
                         if isinstance(signature, FunctionType):
                             if signature.effects is not None:
                                 effects.update(signature.effects)
-                            elif not indirect_targets:
-                                effects.update(_DYNAMIC_EFFECTS)
                 elif isinstance(node, MethodCallExpression):
                     # Trait dispatch can hide the concrete implementation at this
                     # layer; conservatively expose shared-state behavior.
@@ -304,7 +318,17 @@ class EffectAnalyzer:
         main_root = Program(
             declarations=tuple(
                 item for item in program.declarations
-                if not isinstance(item, FunctionDeclaration)
+                if not isinstance(
+                    item,
+                    (
+                        FunctionDeclaration,
+                        ImportDeclaration,
+                        StructDeclaration,
+                        EnumDeclaration,
+                        TraitDeclaration,
+                        TraitImplementation,
+                    ),
+                )
             ),
             span=program.span,
         )

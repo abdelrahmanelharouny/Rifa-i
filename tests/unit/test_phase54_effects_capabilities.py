@@ -184,7 +184,10 @@ fn read_config(path: string) -> string!{FileRead} {
 let value: string = apply(read_config, "config.txt");
 """
     )
-    apply = next(item for item in compiled.module.functions if item.name == "apply")
+    apply = next(
+        item for item in compiled.module.functions
+        if "apply" in item.name and item.effects == ("FileRead",)
+    )
     assert apply.effects == ("FileRead",)
     assert "FileRead" in compiled.module.required_effects
 

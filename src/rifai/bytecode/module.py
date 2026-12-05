@@ -74,7 +74,10 @@ class BytecodeModule:
     constants: tuple[Constant, ...]
     main: CodeChunk
     source_name: str | None = None
-    format_version: int = FORMAT_VERSION
+    # Hand-authored modules remain on the latest fully specified legacy format
+    # unless the caller explicitly opts into v9 effect metadata. The source
+    # compiler always supplies FORMAT_VERSION (v9) through IR lowering.
+    format_version: int = CLOSURES_FORMAT_VERSION
     functions: tuple[BytecodeFunction, ...] = ()
     debug_info: BytecodeDebugInfo | None = None
     required_effects: tuple[str, ...] = ()

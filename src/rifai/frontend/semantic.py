@@ -261,7 +261,7 @@ class SemanticAnalyzer:
         return False
 
     def _error(self, span: SourceSpan, message: str) -> None
-        self._diagnostics.append(
+:        self._diagnostics.append(
             Diagnostic(
                 phase=DiagnosticPhase.SEMANTIC,
                 message=message,

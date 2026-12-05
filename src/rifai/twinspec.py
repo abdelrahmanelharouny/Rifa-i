@@ -890,6 +890,10 @@ def _apply_state_model(
     if property_spec.state_initial is None or not property_spec.state_transition:
         raise TwinSpecError(f"Stateful property {property_spec.name!r} has no reference state model.")
     structured = isinstance(property_spec.state_initial, dict)
+    state_environment_names = (
+        {f"state_{field}" for field in property_spec.state_initial}
+        if structured else set()
+    )
     if structured:
         state: dict[str, int | float] = dict(property_spec.state_initial)
         transition_trees = {

@@ -172,6 +172,13 @@ def _function_to_json(
     elif function.capture_types:
         raise BytecodeFormatError("Closure captures require bytecode version 8.")
     if allow_effects:
+        allowed_effects = {"ConsoleWrite", "FileRead", "FileWrite", "State"}
+        if (
+            not isinstance(function.effects, tuple)
+            or tuple(sorted(set(function.effects))) != function.effects
+            or set(function.effects) - allowed_effects
+        ):
+            raise BytecodeFormatError("Function effects must be sorted and contain known effects.")
         payload["effects"] = list(function.effects)
     elif function.effects:
         raise BytecodeFormatError("Function effects require bytecode version 9.")
@@ -232,6 +239,7 @@ def _valid_debug_type_name(
     allow_nominal: bool,
     allow_generic_types: bool = False,
     allow_function_types: bool = False,
+    allow_effects: bool = False,
 ) -> bool:
     if value.endswith("[]"):
         element = value[:-2]
@@ -241,6 +249,7 @@ def _valid_debug_type_name(
                 allow_nominal=allow_nominal,
                 allow_generic_types=True,
                 allow_function_types=allow_function_types,
+                allow_effects=allow_effects,
             )
         return value in {"int[]", "float[]", "bool[]", "string[]"}
     if value in {"int", "float", "bool", "string"}:
@@ -275,12 +284,23 @@ def _valid_debug_type_name(
         if raw_params:
             params.append(raw_params[start:])
         result_type = value[close + 3:]
+        marker = result_type.find("!{")
+        if marker >= 0:
+            if not allow_effects or not result_type.endswith("}") or result_type.find("!{", marker + 2) >= 0:
+                return False
+            row = result_type[marker + 2:-1]
+            effects = row.split(",") if row else []
+            allowed_effects = {"ConsoleWrite", "FileRead", "FileWrite", "State"}
+            if effects != sorted(set(effects)) or set(effects) - allowed_effects:
+                return False
+            result_type = result_type[:marker]
         valid_parameters = all(
             item != "void" and _valid_debug_type_name(
                 item,
                 allow_nominal=allow_nominal,
                 allow_generic_types=allow_generic_types,
                 allow_function_types=True,
+                allow_effects=allow_effects,
             )
             for item in params
         )
@@ -305,6 +325,7 @@ def _debug_info_to_json(
     allow_nominal: bool = False,
     allow_generic_types: bool = False,
     allow_function_types: bool = False,
+    allow_effects: bool = False,
 ) -> dict[str, object] | None:
     if info is None:
         return None
@@ -341,6 +362,7 @@ def _debug_info_to_json(
                     allow_nominal=allow_nominal,
                     allow_generic_types=allow_generic_types,
                     allow_function_types=allow_function_types,
+                    allow_effects=allow_effects,
                 )
             ):
                 raise BytecodeFormatError("Invalid or duplicate debug local-symbol entry.")
@@ -360,6 +382,7 @@ def _debug_info_from_json(
     allow_nominal: bool = False,
     allow_generic_types: bool = False,
     allow_function_types: bool = False,
+    allow_effects: bool = False,
 ) -> BytecodeDebugInfo | None:
     if raw is None:
         return None
@@ -395,6 +418,7 @@ def _debug_info_from_json(
                     allow_nominal=allow_nominal,
                     allow_generic_types=allow_generic_types,
                     allow_function_types=allow_function_types,
+                    allow_effects=allow_effects,
                 )
             ):
                 raise BytecodeFormatError("Debug local-symbol fields have invalid types.")
@@ -413,7 +437,7 @@ def _unique_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
 
 
 class BytecodeSerializer:
-    """Encode and decode bytecode versions 1 through 8.
+    """Encode and decode bytecode versions 1 through 9.
 
     Version 1 stores a main chunk, version 2 adds function chunks, version 3
     adds optional embedded debug metadata, version 4 adds primitive typed arrays,
@@ -436,12 +460,22 @@ class BytecodeSerializer:
         ):
             raise BytecodeFormatError(
                 f"Cannot write bytecode version {module.format_version}; "
-                "supported versions are 1 through 8."
+                "supported versions are 1 through 9."
             )
         if module.format_version < FUNCTIONS_FORMAT_VERSION and module.functions:
             raise BytecodeFormatError("Version 1 bytecode cannot contain function chunks.")
         if module.format_version < DEBUG_INFO_FORMAT_VERSION and module.debug_info is not None:
             raise BytecodeFormatError("Embedded debug metadata requires bytecode version 3.")
+        allowed_effects = {"ConsoleWrite", "FileRead", "FileWrite", "State"}
+        if module.format_version < EFFECTS_FORMAT_VERSION and (
+            module.required_effects or any(function.effects for function in module.functions)
+        ):
+            raise BytecodeFormatError("Effect metadata requires bytecode version 9.")
+        if (
+            tuple(sorted(set(module.required_effects))) != module.required_effects
+            or set(module.required_effects) - allowed_effects
+        ):
+            raise BytecodeFormatError("Module required_effects must be sorted and contain known effects.")
         if any(not is_constant(value) for value in module.constants):
             raise BytecodeFormatError("Module contains an unsupported constant.")
 
@@ -469,6 +503,7 @@ class BytecodeSerializer:
                     allow_nominal=module.format_version >= NOMINAL_TYPES_FORMAT_VERSION,
                     allow_generic_types=module.format_version >= GENERIC_TYPES_FORMAT_VERSION,
                     allow_function_types=module.format_version >= CLOSURES_FORMAT_VERSION,
+                    allow_effects=module.format_version >= EFFECTS_FORMAT_VERSION,
                 )
             encoded = json.dumps(
                 payload,
@@ -556,6 +591,7 @@ class BytecodeSerializer:
                 allow_nominal=version >= NOMINAL_TYPES_FORMAT_VERSION,
                 allow_generic_types=version >= GENERIC_TYPES_FORMAT_VERSION,
             allow_function_types=version >= CLOSURES_FORMAT_VERSION,
+            allow_effects=version >= EFFECTS_FORMAT_VERSION,
             )
         raw_required_effects = payload.get("required_effects", [])
         allowed_effects = {"ConsoleWrite", "FileRead", "FileWrite", "State"}

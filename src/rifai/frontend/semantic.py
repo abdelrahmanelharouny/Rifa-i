@@ -104,6 +104,7 @@ class SemanticResult:
     lambda_function_bindings: dict[int, FunctionSymbol]
     lambda_captures: dict[int, tuple[VariableSymbol, ...]]
     lambda_capture_sources: dict[int, tuple[VariableSymbol, ...]]
+    effect_analysis: object | None = None
 
     @property
     def is_valid(self) -> bool:

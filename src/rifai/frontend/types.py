@@ -154,11 +154,8 @@ def type_from_name(name: str) -> StaticType | None:
                 return None
             row = return_name[marker + 2:-1]
             effects = tuple(item for item in row.split(",") if item) if row else ()
-            if len(effects) != len(set(effects)) or any(
-                not item or not item[0].isupper()
-                or not all(ch.isalnum() or ch == "_" for ch in item)
-                for item in effects
-            ):
+            allowed_effects = {"ConsoleWrite", "FileRead", "FileWrite", "State"}
+            if len(effects) != len(set(effects)) or set(effects) - allowed_effects:
                 return None
             return_name = return_name[:marker]
         result = type_from_name(return_name)

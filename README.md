@@ -58,7 +58,7 @@ Rifa'i (.rif) is a custom statically typed programming language with a Python-ho
 
 ## Releases
 
-The current development version is **0.50.0**. Release tags use the form `vX.Y.Z`; see [the release process](docs/release-process.md) for building, verifying, and publishing Python distributions and the VS Code extension. The package requires Python 3.11 or newer. The 1.0 candidate language surface remains feature-frozen; TwinSpec, Phase 44 security checks, Phase 45/46 profiling, Phase 48 Assurance Engine, and Phase 49–50 TwinSpec verification are tooling-only layers.
+The current development version is **0.51.0**. Release tags use the form `vX.Y.Z`; see [the release process](docs/release-process.md) for building, verifying, and publishing Python distributions and the VS Code extension. The package requires Python 3.11 or newer. The 1.0 candidate language surface remains feature-frozen; TwinSpec, Phase 44 security checks, Phase 45/46 profiling, Phase 48 Assurance Engine, and Phase 49–50 TwinSpec verification are tooling-only layers.
 
 ## License
 

@@ -101,8 +101,20 @@ class CapabilityPolicy:
             raise CapabilityError(f"Capability '{effect}' has no configured filesystem root.")
         if not isinstance(raw_path, str) or not raw_path.strip():
             raise CapabilityError("File path must be a non-empty relative string.")
-        relative = Path(raw_path)
-        if relative.is_absolute() or any(part in ("..", "") for part in relative.parts):
+        # Keep the Python VM and Native runtime on the same portable path
+        # grammar. The C runtime accepts only slash-separated relative paths;
+        # it rejects dot segments, traversal, drive prefixes, and backslashes.
+        if (
+            raw_path.startswith("/")
+            or "\\" in raw_path
+            or ":" in raw_path
+            or any(part in ("", ".", "..") for part in raw_path.split("/"))
+        ):
+            raise CapabilityError(
+                "File path must use non-empty relative segments separated by '/'."
+            )
+        relative = Path(*raw_path.split("/"))
+        if relative.is_absolute():
             raise CapabilityError("File path must stay inside the configured capability root.")
         candidate = (root / relative).resolve()
         try:

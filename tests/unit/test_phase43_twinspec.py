@@ -410,7 +410,7 @@ fn advance(delta: int) -> int {{
     return counter.value;
 }}
 """
-expression = "advance({delta}) == {{model}}"
+expression = "advance({{delta}}) == {{model}}"
 cases = {cases}
 
 [[properties.generator]]
@@ -447,7 +447,7 @@ def test_stateful_sequences_are_reproducible_and_retain_model_state(tmp_path: Pa
             assert step["model"] == expected
 
     rendered = render_stateful_program(spec, first[0])
-    assert rendered.count("__RIFAI_TWINSPEC_PROPERTY_PASS__") == 0
+    assert rendered.count("__RIFAI_TWINSPEC_PROPERTY_PASS__") == len(first[0])
     assert rendered.count("Stateful sequence step") == len(first[0])
     assert "advance(" in rendered
 

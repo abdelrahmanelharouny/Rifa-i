@@ -136,3 +136,8 @@ This is intentionally conservative: the current type system does not infer an ef
 ## Scope limits
 
 Effect rows are closed in this release. Open row variables, effect polymorphism, user-defined effects, effect handlers, asynchronous effects, and resumable continuations are not implemented. An unannotated or unresolved indirect callback is treated conservatively by effect analysis; known closures returned from local factory functions are tracked through their return sites and aliases.
+
+
+## Implementation and acceptance
+
+See [the Phase 54 implementation report](phase54-report.md) for the delivered compiler/IR/bytecode/runtime changes, compatibility contract, security boundaries, regression coverage, and exact CI acceptance evidence.

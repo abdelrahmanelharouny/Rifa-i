@@ -12,6 +12,10 @@ from rifai.frontend.ast_nodes import (
     AssignmentStatement,
     BinaryExpression,
     BlockStatement,
+    TaskScopeStatement,
+    CancelStatement,
+    SpawnExpression,
+    AwaitExpression,
     Expression,
     ExpressionStatement,
     FunctionCallExpression,
@@ -51,6 +55,7 @@ from rifai.frontend.tokens import TokenType
 from rifai.frontend.types import (
     ArrayType,
     FunctionType,
+    TaskType,
     RifaiType,
     StaticType,
     UserDefinedType,
@@ -168,6 +173,8 @@ class SemanticAnalyzer:
         self._lambda_serial = 0
         self._lambda_generated_names: set[str] = set()
         self._loop_depth = 0
+        self._task_scope_depth = 0
+        self._allow_task_call = False
 
     def analyze(self, program: Program) -> SemanticResult:
         """Analyze a parsed Rifa'i Program AST and return a SemanticResult."""
@@ -196,6 +203,8 @@ class SemanticAnalyzer:
         self._lambda_serial = 0
         self._lambda_generated_names = set()
         self._loop_depth = 0
+        self._task_scope_depth = 0
+        self._allow_task_call = False
 
         self._collect_type_declarations(program)
         for struct in self._struct_declarations.values():
@@ -413,6 +422,9 @@ class SemanticAnalyzer:
                     f"Unknown return type '{decl.return_type.name}'.",
                 )
                 return_type = RifaiType.ERROR
+            elif isinstance(return_type, TaskType):
+                self._error(decl.return_type.span, "Functions cannot return Task<T> handles; return the task result instead.")
+                return_type = RifaiType.ERROR
 
             params: list[VariableSymbol] = []
             seen_params: set[str] = set()
@@ -428,6 +440,9 @@ class SemanticAnalyzer:
                         param.type_annotation.span,
                         f"Unknown parameter type '{param.type_annotation.name}'.",
                     )
+                    param_type = RifaiType.ERROR
+                elif isinstance(param_type, TaskType):
+                    self._error(param.type_annotation.span, "Task handles cannot cross function boundaries as parameters.")
                     param_type = RifaiType.ERROR
                 elif param_type is RifaiType.VOID:
                     self._error(
@@ -473,6 +488,7 @@ class SemanticAnalyzer:
                 return_type=return_type,
                 declaration_span=decl.span,
                 effects=decl.effect_annotation,
+                is_task=decl.is_task,
             )
 
             if not self._symbol_table.define_function(func_symbol):
@@ -530,6 +546,18 @@ class SemanticAnalyzer:
             self._analyze_member_assignment(stmt)
         elif isinstance(stmt, BlockStatement):
             self._analyze_block(stmt)
+        elif isinstance(stmt, TaskScopeStatement):
+            self._task_scope_depth += 1
+            try:
+                self._analyze_block(stmt.body)
+            finally:
+                self._task_scope_depth -= 1
+        elif isinstance(stmt, CancelStatement):
+            if self._task_scope_depth == 0:
+                self._error(stmt.span, "Task cancellation is only allowed inside a task scope.")
+            task_type = self._analyze_expression(stmt.task)
+            if not isinstance(task_type, TaskType) and not is_error_type(task_type):
+                self._error(stmt.task.span, f"'cancel' expects a Task<T> handle, got '{task_type.value}'.")
         elif isinstance(stmt, IfStatement):
             self._analyze_if(stmt)
         elif isinstance(stmt, WhileStatement):
@@ -550,6 +578,24 @@ class SemanticAnalyzer:
             self._analyze_expression(stmt.expression)
         elif isinstance(stmt, FunctionDeclaration):
             self._error(stmt.span, "Nested function declarations are not allowed.")
+
+    def _analyze_spawn_expression(self, expression: SpawnExpression) -> StaticType:
+        if self._task_scope_depth == 0:
+            self._error(expression.span, "'spawn' is only allowed inside a task scope.")
+        call = expression.call
+        symbol = self._symbol_table.resolve(call.callee)
+        if not isinstance(symbol, FunctionSymbol) or not symbol.is_task:
+            self._error(call.span, "'spawn' requires a call to a function declared with 'task fn'.")
+            for argument in call.arguments:
+                self._analyze_expression(argument)
+            return RifaiType.ERROR
+        previous = self._allow_task_call
+        self._allow_task_call = True
+        try:
+            self._analyze_call(call)
+        finally:
+            self._allow_task_call = previous
+        return TaskType(symbol.return_type)
 
     def _analyze_variable_declaration(self, stmt: VariableDeclaration) -> None:
         declared_type = (
@@ -588,6 +634,10 @@ class SemanticAnalyzer:
         )
         if declared_type is None:
             declared_type = init_type
+        if isinstance(init_type, TaskType) and self._task_scope_depth == 0:
+            self._error(stmt.initializer.span, "Task handles must be stored inside the task scope that owns them.")
+        if isinstance(declared_type, TaskType) and self._task_scope_depth == 0:
+            self._error(stmt.span, "Task handles cannot be declared outside a task scope.")
         if (
             not is_error_type(declared_type)
             and not is_error_type(init_type)
@@ -787,43 +837,27 @@ class SemanticAnalyzer:
         if self._current_function is None:
             if stmt.value is not None:
                 self._analyze_expression(stmt.value)
-            self._error(
-                stmt.span, "Return statement is only allowed inside a function."
-            )
+            self._error(stmt.span, "Return statement is only allowed inside a function.")
             return
-
         expected = self._current_function.return_type
+        actual: StaticType | None = None
+        if stmt.value is not None:
+            actual = self._analyze_expression(
+                stmt.value,
+                expected_type=expected if is_array_type(expected) else None,
+            )
+            if isinstance(actual, TaskType):
+                self._error(stmt.value.span, "Task handles cannot be returned; await or cancel them inside their owning scope.")
+                return
         if expected is RifaiType.VOID:
             if stmt.value is not None:
-                self._analyze_expression(stmt.value)
-                self._error(
-                    stmt.value.span,
-                    f"Void function '{self._current_function.name}' cannot return a value.",
-                )
+                self._error(stmt.value.span, f"Void function '{self._current_function.name}' cannot return a value.")
             return
-
         if stmt.value is None:
-            self._error(
-                stmt.span,
-                f"Non-void function '{self._current_function.name}' must return a value "
-                f"of type '{expected.value}'.",
-            )
+            self._error(stmt.span, f"Non-void function '{self._current_function.name}' must return a value of type '{expected.value}'.")
             return
-
-        actual = self._analyze_expression(
-            stmt.value,
-            expected_type=expected if is_array_type(expected) else None,
-        )
-        if (
-            not is_error_type(expected)
-            and not is_error_type(actual)
-            and not self._types_compatible(actual, expected)
-        ):
-            self._error(
-                stmt.value.span,
-                f"Return type mismatch in function '{self._current_function.name}': "
-                f"expected '{expected.value}', got '{actual.value}'.",
-            )
+        if actual is not None and not is_error_type(expected) and not is_error_type(actual) and not self._types_compatible(actual, expected):
+            self._error(stmt.value.span, f"Return type mismatch in function '{self._current_function.name}': expected '{expected.value}', got '{actual.value}'.")
 
     def _analyze_print(self, stmt: PrintStatement) -> None:
         expr_type = self._analyze_expression(stmt.expression)
@@ -831,6 +865,8 @@ class SemanticAnalyzer:
             self._error(
                 stmt.expression.span, "Cannot print an expression of type 'void'."
             )
+        elif isinstance(expr_type, TaskType):
+            self._error(stmt.expression.span, "Task handles are not printable values.")
 
     # --- Expressions ---------------------------------------------------------
 
@@ -851,6 +887,18 @@ class SemanticAnalyzer:
                 expr.expression,
                 expected_type=expected_type,
             )
+        elif isinstance(expr, SpawnExpression):
+            result_type = self._analyze_spawn_expression(expr)
+        elif isinstance(expr, AwaitExpression):
+            if self._task_scope_depth == 0:
+                self._error(expr.span, "'await' is only allowed inside a task scope.")
+            awaited_type = self._analyze_expression(expr.task)
+            if isinstance(awaited_type, TaskType):
+                result_type = awaited_type.result_type
+            else:
+                if not is_error_type(awaited_type):
+                    self._error(expr.task.span, f"'await' expects a Task<T> handle, got '{awaited_type.value}'.")
+                result_type = RifaiType.ERROR
         elif isinstance(expr, ArrayLiteralExpression):
             result_type = self._analyze_array_literal(expr, expected_type)
         elif isinstance(expr, IndexExpression):
@@ -1191,6 +1239,9 @@ class SemanticAnalyzer:
             self._error(expr.span, f"Undefined variable '{expr.name}'.")
             return RifaiType.ERROR
         if isinstance(symbol, FunctionSymbol):
+            if symbol.is_task:
+                self._error(expr.span, f"Task function '{expr.name}' can only be started with 'spawn'.")
+                return RifaiType.ERROR
             self._function_reference_bindings[id(expr)] = symbol
             return FunctionType(
                 tuple(item.rifai_type for item in symbol.params),
@@ -1603,6 +1654,12 @@ class SemanticAnalyzer:
                 SourceSpan.from_token(expr.callee_token),
                 f"'{expr.callee}' cannot be called as a function.",
             )
+            for argument in expr.arguments:
+                self._analyze_expression(argument)
+            return RifaiType.ERROR
+
+        if symbol.is_task and not self._allow_task_call:
+            self._error(expr.span, f"Task function '{expr.callee}' must be invoked through 'spawn'.")
             for argument in expr.arguments:
                 self._analyze_expression(argument)
             return RifaiType.ERROR

@@ -167,8 +167,11 @@ print(callback());
         main=compiled.module.main,
         source_name=compiled.module.source_name,
         format_version=7,
-        functions=compiled.module.functions,
+        functions=tuple(
+            replace(function, effects=()) for function in compiled.module.functions
+        ),
         debug_info=None,
+        required_effects=(),
     )
     from rifai.bytecode import BytecodeVerifier
 

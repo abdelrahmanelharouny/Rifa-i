@@ -8,10 +8,10 @@ operations that merely do not write memory.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from rifai.bytecode.instructions import Opcode
-from rifai.ir.model import IROperation, IRModule
+from rifai.ir.model import IROperation, IRFunction, IRModule
 
 
 @dataclass(frozen=True, slots=True)

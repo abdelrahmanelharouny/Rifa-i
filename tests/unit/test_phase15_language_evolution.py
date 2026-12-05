@@ -178,7 +178,7 @@ print(file_exists("notes.txt"));
 print(read_text("notes.txt"));
 """
     result = _compile(source, source_name=str(tmp_path / "program.rif"))
-    with pytest.raises(VMRuntimeError, match="File I/O is disabled"):
+    with pytest.raises(VMRuntimeError, match="FileRead|FileWrite"):
         VirtualMachine().execute(result.module)
 
     execution = VirtualMachine(
@@ -322,7 +322,12 @@ print(user.status == Status.Ready);
 """
     compiled = _compile(source)
     from dataclasses import replace
-    legacy_v5 = replace(compiled.module, format_version=5)
+    legacy_v5 = replace(
+        compiled.module,
+        format_version=5,
+        functions=tuple(replace(function, effects=()) for function in compiled.module.functions),
+        required_effects=(),
+    )
     lifted = BytecodeToIR().build(legacy_v5)
     assert IRVerifier().verify(lifted).is_valid
 

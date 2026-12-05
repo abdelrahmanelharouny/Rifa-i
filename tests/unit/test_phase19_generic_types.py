@@ -268,14 +268,24 @@ def test_bytecode_v6_compatibility_and_v7_opcode_version_gate():
     compiled = _compile("let values: int[] = [1, 2]; print(values[1]);")
     assert compiled.module.format_version == 9
     assert GENERIC_TYPES_FORMAT_VERSION == 7
-    legacy = replace(compiled.module, format_version=6)
+    legacy = replace(
+        compiled.module,
+        format_version=6,
+        functions=tuple(replace(function, effects=()) for function in compiled.module.functions),
+        required_effects=(),
+    )
     assert BytecodeVerifier().verify(legacy).is_valid
     restored = BytecodeSerializer.from_bytes(BytecodeSerializer.to_bytes(legacy))
     assert restored.format_version == 6
     assert VirtualMachine().execute(restored).output == ("2",)
 
     typed = _compile("struct Point { x: int } let points: Point[] = [Point(1)];")
-    v6_typed = replace(typed.module, format_version=6)
+    v6_typed = replace(
+        typed.module,
+        format_version=6,
+        functions=tuple(replace(function, effects=()) for function in typed.module.functions),
+        required_effects=(),
+    )
     validation = BytecodeVerifier().verify(v6_typed)
     assert not validation.is_valid
     assert any("ARRAY_NEW_TYPED requires bytecode version 7" in item.message for item in validation.diagnostics)

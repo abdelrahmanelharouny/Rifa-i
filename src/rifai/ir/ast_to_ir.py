@@ -301,14 +301,22 @@ class ASTToIR:
         main = self._build_main(main_statements, program.span, semantic)
 
         effect_analysis = semantic.effect_analysis
-        if effect_analysis is not None:
-            functions = [
-                replace(
-                    function,
-                    effects=effect_analysis.effects_for(function.name),
-                )
-                for function in functions
-            ]
+        if effect_analysis is None:
+            # ASTToIR is also a public API and may be called with a SemanticResult
+            # produced outside Compiler.compile(). Keep both paths consistent.
+            from rifai.frontend.effect_system import EffectAnalyzer
+
+            effect_analysis = EffectAnalyzer().analyze(program, semantic)
+        if effect_analysis.diagnostics:
+            messages = "; ".join(item.message for item in effect_analysis.diagnostics[:5])
+            raise ValueError("Source effect analysis failed: " + messages)
+        functions = [
+            replace(
+                function,
+                effects=effect_analysis.effects_for(function.name),
+            )
+            for function in functions
+        ]
         local_symbols = ()
         debug_info = BytecodeDebugInfo(
             source_text=source_text,
@@ -331,10 +339,8 @@ class ASTToIR:
             format_version=FORMAT_VERSION,
             debug_info=debug_info,
             requires_materialized_values=True,
-            required_effects=(
-                effect_analysis.entry_effects
-                if effect_analysis is not None else ()
-            ),
+            required_effects=effect_analysis.entry_effects,
+            declared_effects=effect_analysis.declared_effects,
         )
 
     def _reset_function(self, name: str, roots, parameters, semantic: SemanticResult) -> None:

@@ -12,6 +12,7 @@ from rifai.ir.ast_to_ir import ASTToIR
 from rifai.ir.builder import BytecodeToIR
 from rifai.ir.lower import IRToBytecode
 from rifai.ir.model import IRModule
+from rifai.ir.effects import infer_ir_effects
 from rifai.ir.passes import IRPassManager, IRPassStats
 
 
@@ -41,9 +42,13 @@ class IRPipeline:
         source_kind: str,
     ) -> IRPipelineResult:
         passes = self.pass_manager.run(ir_module, optimize=optimize)
-        bytecode = self.lowerer.lower(passes.module)
+        effect_result = infer_ir_effects(passes.module)
+        if effect_result.diagnostics:
+            raise ValueError("; ".join(effect_result.diagnostics[:5]))
+        effected_module = effect_result.module
+        bytecode = self.lowerer.lower(effected_module)
         return IRPipelineResult(
-            ir_module=passes.module,
+            ir_module=effected_module,
             bytecode_module=bytecode,
             analysis=passes.analysis,
             stats=passes.stats,

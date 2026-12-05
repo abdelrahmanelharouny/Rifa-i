@@ -346,7 +346,7 @@ def test_multiple_lexical_errors_accumulated_in_single_pass() -> None:
         'let b: string = "unterminated\n'
         "let c: float = 12.;\r\n"
         'let d: string = "bad\\z";\n'
-        "let ok: bool = !false;\n"
+        "let ok: bool = @false;\n"
     )
     result = Lexer(source).scan_tokens()
 

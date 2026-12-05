@@ -145,11 +145,20 @@ class IRModule:
     ir_version: int = 1
     requires_materialized_values: bool = False
     required_effects: tuple[str, ...] = ()
+    declared_effects: tuple[tuple[str, tuple[str, ...] | None], ...] = ()
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "constants", tuple(self.constants))
         object.__setattr__(self, "functions", tuple(self.functions))
         object.__setattr__(self, "required_effects", tuple(sorted(set(self.required_effects))))
+        object.__setattr__(
+            self,
+            "declared_effects",
+            tuple(
+                (name, None if row is None else tuple(sorted(set(row))))
+                for name, row in self.declared_effects
+            ),
+        )
 
     def functions_by_name(self) -> dict[str, IRFunction]:
         return {function.name: function for function in self.functions}

@@ -8,6 +8,7 @@ from rifai.bytecode.module import BytecodeModule
 from rifai.bytecode.verifier import BytecodeVerifier
 from rifai.ir.model import IRBranch, IRFunction, IRHalt, IRJump, IRModule, IROperation, IRReturn
 from rifai.ir.verifier import IRVerifier
+from rifai.ir.effects import infer_ir_effects
 
 
 class IRToBytecode:
@@ -16,6 +17,10 @@ class IRToBytecode:
     def lower(self, module: IRModule) -> BytecodeModule:
         if not isinstance(module, IRModule):
             raise TypeError("module must be an IRModule.")
+        effect_result = infer_ir_effects(module)
+        if effect_result.diagnostics:
+            raise ValueError("; ".join(effect_result.diagnostics[:5]))
+        module = effect_result.module
         ir_validation = IRVerifier().verify(module)
         if not ir_validation.is_valid:
             raise ValueError(

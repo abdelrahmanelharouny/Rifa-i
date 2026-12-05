@@ -236,7 +236,12 @@ def test_v3_debug_metadata_remains_readable_and_executable() -> None:
 
     compiled = Compiler().compile('print("legacy debug");', source_name="v3.rif")
     assert compiled.is_success and compiled.module is not None
-    v3 = replace(compiled.module, format_version=3)
+    v3 = replace(
+        compiled.module,
+        format_version=3,
+        functions=tuple(replace(function, effects=()) for function in compiled.module.functions),
+        required_effects=(),
+    )
     decoded = BytecodeSerializer.from_bytes(BytecodeSerializer.to_bytes(v3))
     assert decoded.format_version == 3
     assert decoded.debug_info == v3.debug_info

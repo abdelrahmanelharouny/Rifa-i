@@ -9,8 +9,9 @@ package and the VS Code extension.
   `pyproject.toml` and mirrored by `rifai.__version__`.
 - Git tags use the exact prefix form `vX.Y.Z`, for example `v0.43.0`.
 - The Python package version and bytecode format version are independent.
-  The 1.0 candidate compiler emits bytecode v8; the serializer, verifier, and
-  VM retain support for v1–v8. A package release must not bump the bytecode
+  Phase 54 adds bytecode v9 effect metadata; the 1.0 candidate compiler emits v9,
+  while the serializer, verifier, and VM retain support for v1–v9. Versions 1–8
+  keep their original schemas. A package release must not bump the bytecode
   format unless the serialized contract actually changes.
 - The VS Code extension has its own version in
   `editors/vscode/package.json`. Bump it only when the extension itself

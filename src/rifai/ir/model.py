@@ -122,12 +122,14 @@ class IRFunction:
     return_type: str = "void"
     local_symbols: tuple[IRLocal, ...] = ()
     capture_types: tuple[str, ...] = ()
+    effects: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "blocks", tuple(self.blocks))
         object.__setattr__(self, "parameter_types", tuple(self.parameter_types))
         object.__setattr__(self, "local_symbols", tuple(self.local_symbols))
         object.__setattr__(self, "capture_types", tuple(self.capture_types))
+        object.__setattr__(self, "effects", tuple(sorted(set(self.effects))))
 
 
 @dataclass(frozen=True, slots=True)
@@ -142,10 +144,21 @@ class IRModule:
     debug_info: BytecodeDebugInfo | None = None
     ir_version: int = 1
     requires_materialized_values: bool = False
+    required_effects: tuple[str, ...] = ()
+    declared_effects: tuple[tuple[str, tuple[str, ...] | None], ...] = ()
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "constants", tuple(self.constants))
         object.__setattr__(self, "functions", tuple(self.functions))
+        object.__setattr__(self, "required_effects", tuple(sorted(set(self.required_effects))))
+        object.__setattr__(
+            self,
+            "declared_effects",
+            tuple(
+                (name, None if row is None else tuple(sorted(set(row))))
+                for name, row in self.declared_effects
+            ),
+        )
 
     def functions_by_name(self) -> dict[str, IRFunction]:
         return {function.name: function for function in self.functions}
@@ -215,6 +228,7 @@ class IRModule:
                 "local_count": function.local_count,
                 "arity": function.arity,
                 "capture_types": list(function.capture_types),
+                "effects": list(function.effects),
                 "locals": [
                     {"slot": item.slot, "name": item.name, "type": item.type_name}
                     for item in function.local_symbols
@@ -249,6 +263,7 @@ class IRModule:
             "requires_materialized_values": self.requires_materialized_values,
             "format_version": self.format_version,
             "source_name": self.source_name,
+            "required_effects": list(self.required_effects),
             "constants": [
                 {"index": index, "type": type(value).__name__, "value": value}
                 for index, value in enumerate(self.constants)

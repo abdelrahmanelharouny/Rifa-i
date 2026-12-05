@@ -36,7 +36,9 @@ class IRValidationResult:
         return not self.diagnostics
 
 
-def _parse_function_signature(value: str) -> tuple[tuple[str, ...], str] | None:
+def _parse_function_signature(
+    value: str,
+) -> tuple[tuple[str, ...], str, tuple[str, ...] | None] | None:
     if not isinstance(value, str) or not value.startswith("fn("):
         return None
     depth = 0
@@ -51,7 +53,23 @@ def _parse_function_signature(value: str) -> tuple[tuple[str, ...], str] | None:
                 break
     if close < 0 or not value.startswith("->", close + 1):
         return None
-    return _split_signature_types(value[3:close]), value[close + 3:]
+    result = value[close + 3:]
+    effects: tuple[str, ...] | None = None
+    # A nested function-valued result owns any row in its suffix. The current
+    # grammar has no separate delimiter for an outer row after a function result.
+    if result.startswith("fn("):
+        return _split_signature_types(value[3:close]), result, None
+    marker = result.find("!{")
+    if marker >= 0:
+        if not result.endswith("}") or result.find("!{", marker + 2) >= 0:
+            return None
+        row = result[marker + 2:-1]
+        effects = tuple(row.split(",")) if row else ()
+        allowed = {"ConsoleWrite", "FileRead", "FileWrite", "State"}
+        if effects != tuple(sorted(set(effects))) or set(effects) - allowed:
+            return None
+        result = result[:marker]
+    return _split_signature_types(value[3:close]), result, effects
 
 
 def _split_signature_types(raw: str) -> tuple[str, ...]:
@@ -59,7 +77,7 @@ def _split_signature_types(raw: str) -> tuple[str, ...]:
         return ()
     parts: list[str] = []
     start = 0
-    paren = square = angle = 0
+    paren = square = angle = curly = 0
     for index, character in enumerate(raw):
         if character == "(": paren += 1
         elif character == ")": paren -= 1
@@ -67,11 +85,42 @@ def _split_signature_types(raw: str) -> tuple[str, ...]:
         elif character == "]": square -= 1
         elif character == "<": angle += 1
         elif character == ">": angle -= 1
-        elif character == "," and paren == square == angle == 0:
+        elif character == "{": curly += 1
+        elif character == "}": curly -= 1
+        elif character == "," and paren == square == angle == curly == 0:
             parts.append(raw[start:index])
             start = index + 1
     parts.append(raw[start:])
     return tuple(parts)
+
+
+
+def _type_compatible(actual: str, expected: str) -> bool:
+    """Compare structural types while respecting closed callback effect bounds."""
+    if actual == expected:
+        return True
+    if actual.endswith("[]") and expected.endswith("[]"):
+        return _type_compatible(actual[:-2], expected[:-2])
+    actual_signature = _parse_function_signature(actual)
+    expected_signature = _parse_function_signature(expected)
+    if actual_signature is None or expected_signature is None:
+        return False
+    actual_parameters, actual_result, actual_effects = actual_signature
+    expected_parameters, expected_result, expected_effects = expected_signature
+    if len(actual_parameters) != len(expected_parameters):
+        return False
+    if any(
+        not _type_compatible(actual_item, expected_item)
+        for actual_item, expected_item in zip(actual_parameters, expected_parameters)
+    ):
+        return False
+    if not _type_compatible(actual_result, expected_result):
+        return False
+    # An omitted actual row is inferred at the source call graph, or remains
+    # runtime-guarded at indirect calls. It is not a claim of purity.
+    if expected_effects is None or actual_effects is None:
+        return True
+    return set(actual_effects).issubset(expected_effects)
 
 
 class IRVerifier:
@@ -245,7 +294,9 @@ class IRVerifier:
                 if term.value is not None:
                     record_use(term.value, block.block_id, len(block.operations))
                     actual_type = value_types.get(term.value)
-                    if actual_type is not None and actual_type != function.return_type:
+                    if actual_type is not None and not _type_compatible(
+                        actual_type, function.return_type
+                    ):
                         report(
                             f"return value has type {actual_type}, expected {function.return_type}."
                         )
@@ -379,7 +430,12 @@ class IRVerifier:
         }
 
         def check_output(expected: str | None) -> None:
-            if expected is not None and output_types and output_types[0] not in (None, expected):
+            if (
+                expected is not None
+                and output_types
+                and output_types[0] is not None
+                and not _type_compatible(output_types[0], expected)
+            ):
                 report(
                     f"{opcode.value} in block {block_id} produces {output_types[0]}, "
                     f"expected {expected}."
@@ -388,7 +444,7 @@ class IRVerifier:
         def check_input(index: int, expected: str | None) -> None:
             if expected is not None and index < len(input_types):
                 actual = input_types[index]
-                if actual is not None and actual != expected:
+                if actual is not None and not _type_compatible(actual, expected):
                     report(
                         f"{opcode.value} in block {block_id} expects {expected} input, "
                         f"found {actual}."
@@ -473,17 +529,57 @@ class IRVerifier:
         elif opcode is Opcode.MAKE_CLOSURE:
             target = functions.get(operation.operand)
             if target is not None:
-                expected = "fn(" + ",".join(target.parameter_types) + ")->" + target.return_type
-                check_output(expected)
+                actual_signature = output_types[0] if output_types else None
+                parsed = _parse_function_signature(actual_signature or "")
+                if parsed is None:
+                    report(f"MAKE_CLOSURE in block {block_id} produces an invalid function type.")
+                else:
+                    parameters, result, declared_effects = parsed
+                    if parameters != target.parameter_types or result != target.return_type:
+                        report(
+                            f"MAKE_CLOSURE in block {block_id} produces {actual_signature}, "
+                            "which does not match its target signature."
+                        )
+                    elif (
+                        declared_effects is not None
+                        and not set(target.effects).issubset(declared_effects)
+                    ):
+                        report(
+                            f"MAKE_CLOSURE in block {block_id} declares an effect row "
+                            "that excludes effects inferred for its target."
+                        )
                 for index, expected_capture in enumerate(target.capture_types):
                     check_input(index, expected_capture)
         elif opcode is Opcode.CALL_INDIRECT:
             signature = operation.operand
-            if input_types and input_types[0] is not None and input_types[0] != signature:
-                report(f"CALL_INDIRECT in block {block_id} callable signature does not match its operand.")
             parsed = _parse_function_signature(signature)
+            callable_type = input_types[0] if input_types else None
+            if callable_type is not None:
+                actual_signature = _parse_function_signature(callable_type)
+                if actual_signature is None or parsed is None:
+                    report(f"CALL_INDIRECT in block {block_id} callable signature is malformed.")
+                else:
+                    actual_params, actual_result, actual_effects = actual_signature
+                    params_for_call, result_for_call, call_effects = parsed
+                    if (
+                        len(actual_params) != len(params_for_call)
+                        or any(
+                            not _type_compatible(actual, expected)
+                            for actual, expected in zip(actual_params, params_for_call)
+                        )
+                        or not _type_compatible(actual_result, result_for_call)
+                        or (
+                            actual_effects is not None
+                            and call_effects is not None
+                            and not set(actual_effects).issubset(call_effects)
+                        )
+                    ):
+                        report(
+                            f"CALL_INDIRECT in block {block_id} callable signature "
+                            "does not satisfy its operand effect bound."
+                        )
             if parsed is not None:
-                params, result_type = parsed
+                params, result_type, _declared_effects = parsed
                 if len(params) + 1 != len(input_types):
                     report(f"CALL_INDIRECT in block {block_id} has an argument count mismatch.")
                 else:
@@ -515,7 +611,7 @@ class IRVerifier:
                 report(f"ENUM_NEW_PAYLOAD in block {block_id} has payload arity mismatch.")
             else:
                 for expected, actual in zip(payload_types, input_types):
-                    if actual is not None and actual != expected:
+                    if actual is not None and not _type_compatible(actual, expected):
                         report(
                             f"ENUM_NEW_PAYLOAD in block {block_id} expects payload type "
                             f"{expected}, found {actual}."
@@ -600,7 +696,7 @@ class IRVerifier:
             if parsed is None:
                 report("CALL_INDIRECT requires a canonical function type operand.")
                 return None, None
-            parameters, return_type = parsed
+            parameters, return_type, _declared_effects = parsed
             if not return_type or any(not item or item == "void" for item in parameters):
                 report("CALL_INDIRECT has an invalid function signature.")
                 return None, None

@@ -86,7 +86,7 @@ def test_workspace_build_compiles_every_member_and_runs_bytecode(tmp_path: Path)
     assert all(item["artifact"].is_file() for item in built)
     app_artifact = app / "build" / "rifai" / "workspace-app.rbc"
     module = BytecodeSerializer.read(app_artifact)
-    assert module.format_version == FORMAT_VERSION == 8
+    assert module.format_version == FORMAT_VERSION == 9
     assert VirtualMachine().execute(module).output == ("42",)
     assert (shared / "build" / "rifai" / "shared-math.rbc").is_file()
     assert (root / "build" / "rifai" / "sample-workspace.rbc").is_file()

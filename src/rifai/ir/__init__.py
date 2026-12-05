@@ -8,9 +8,11 @@ from rifai.ir.advanced_passes import (
     IRLoopInvariantCodeMotionPass,
 )
 from rifai.ir.effects import (
+    IRCapabilityEffectResult,
     IROperationEffects,
     IRSideEffectAnalysis,
     IRSideEffectSummary,
+    infer_ir_effects,
 )
 from rifai.ir.ast_to_ir import ASTToIR
 from rifai.ir.builder import BytecodeToIR
@@ -45,9 +47,11 @@ __all__ = [
     "IRDeadCodeEliminationPass",
     "IRGlobalCommonSubexpressionEliminationPass",
     "IRLoopInvariantCodeMotionPass",
+    "IRCapabilityEffectResult",
     "IROperationEffects",
     "IRSideEffectAnalysis",
     "IRSideEffectSummary",
+    "infer_ir_effects",
     "BytecodeToIR",
     "IRAnalysis",
     "IRAnalyzer",

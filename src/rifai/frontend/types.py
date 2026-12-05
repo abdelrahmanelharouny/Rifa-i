@@ -47,18 +47,24 @@ class ArrayType:
 
 @dataclass(frozen=True, slots=True)
 class FunctionType:
-    """A statically typed callable signature used by function values and closures."""
+    """A statically typed callable signature with an optional closed effect row."""
 
     parameter_types: tuple[StaticType, ...]
     return_type: StaticType
+    effects: tuple[str, ...] | None = None
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "parameter_types", tuple(self.parameter_types))
+        if self.effects is not None:
+            object.__setattr__(self, "effects", tuple(sorted(set(self.effects))))
 
     @property
     def value(self) -> str:
         parameters = ",".join(type_name(item) for item in self.parameter_types)
-        return f"fn({parameters})->{type_name(self.return_type)}"
+        result = f"fn({parameters})->{type_name(self.return_type)}"
+        if self.effects is not None:
+            result += "!{" + ",".join(self.effects) + "}"
+        return result
 
 
 StaticType: TypeAlias = RifaiType | UserDefinedType | ArrayType | FunctionType
@@ -92,7 +98,7 @@ def _split_function_parameters(value: str) -> tuple[str, ...] | None:
         return ()
     parts: list[str] = []
     start = 0
-    paren = square = angle = 0
+    paren = square = angle = curly = 0
     for index, character in enumerate(value):
         if character == "(":
             paren += 1
@@ -106,12 +112,16 @@ def _split_function_parameters(value: str) -> tuple[str, ...] | None:
             angle += 1
         elif character == ">":
             angle -= 1
-        elif character == "," and paren == square == angle == 0:
+        elif character == "{":
+            curly += 1
+        elif character == "}":
+            curly -= 1
+        elif character == "," and paren == square == angle == curly == 0:
             parts.append(value[start:index])
             start = index + 1
-        if min(paren, square, angle) < 0:
+        if min(paren, square, angle, curly) < 0:
             return None
-    if paren or square or angle:
+    if paren or square or angle or curly:
         return None
     parts.append(value[start:])
     return tuple(parts)
@@ -140,12 +150,26 @@ def type_from_name(name: str) -> StaticType | None:
         if parts is None:
             return None
         parameters = tuple(type_from_name(item) for item in parts)
-        result = type_from_name(name[close + 3:])
+        return_name = name[close + 3:]
+        effects: tuple[str, ...] | None = None
+        marker = return_name.find("!{")
+        if marker >= 0:
+            if not return_name.endswith("}") or return_name.find("!{", marker + 2) >= 0:
+                return None
+            row = return_name[marker + 2:-1]
+            effects = tuple(item for item in row.split(",") if item) if row else ()
+            allowed_effects = {"ConsoleWrite", "FileRead", "FileWrite", "State"}
+            if effects != tuple(sorted(set(effects))) or set(effects) - allowed_effects:
+                return None
+            return_name = return_name[:marker]
+        result = type_from_name(return_name)
         if result is None or any(
             item is None or item is RifaiType.VOID for item in parameters
         ):
             return None
-        return FunctionType(tuple(item for item in parameters if item is not None), result)
+        return FunctionType(
+            tuple(item for item in parameters if item is not None), result, effects
+        )
     if name.endswith("[]"):
         element_name = name[:-2]
         element = type_from_name(element_name)

@@ -14,6 +14,7 @@ from rifai.frontend.tokens import Token
 from rifai.frontend.lexer import Lexer
 from rifai.frontend.parser import Parser
 from rifai.frontend.semantic import SemanticAnalyzer
+from rifai.frontend.effect_system import EffectAnalyzer
 from rifai.frontend.generics import GenericSpecializer
 from rifai.frontend.modules import ModuleResolver
 from rifai.ir.analysis import IRAnalysis
@@ -136,6 +137,11 @@ class Compiler:
         semantic_result = SemanticAnalyzer().analyze(specialized_program)
         if not semantic_result.is_valid:
             return CompilationResult(None, semantic_result.diagnostics)
+
+        effect_analysis = EffectAnalyzer().analyze(specialized_program, semantic_result)
+        if effect_analysis.diagnostics:
+            return CompilationResult(None, effect_analysis.diagnostics)
+        semantic_result = replace(semantic_result, effect_analysis=effect_analysis)
 
         try:
             ir_result = IRPipeline().run_ast(

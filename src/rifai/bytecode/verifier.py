@@ -24,6 +24,7 @@ from rifai.bytecode.module import (
     ALGEBRAIC_TYPES_FORMAT_VERSION,
     GENERIC_TYPES_FORMAT_VERSION,
     CLOSURES_FORMAT_VERSION,
+    EFFECTS_FORMAT_VERSION,
     DEBUG_INFO_FORMAT_VERSION,
     FORMAT_VERSION,
     FUNCTIONS_FORMAT_VERSION,
@@ -62,18 +63,25 @@ def _valid_type_name(
     allow_nominal: bool,
     *,
     allow_closures: bool = False,
+    allow_effects: bool = False,
 ) -> bool:
     if not isinstance(value, str) or not value or len(value) > MAX_TYPE_NAME_CHARS:
         return False
     if value.endswith("[]"):
         return _valid_type_name(
-            value[:-2], allow_nominal, allow_closures=allow_closures
+            value[:-2],
+            allow_nominal,
+            allow_closures=allow_closures,
+            allow_effects=allow_effects,
         )
     if value in {"int", "float", "bool", "string"}:
         return True
     if value.startswith("fn("):
         return _valid_function_type_name(
-            value, allow_nominal=allow_nominal, allow_closures=allow_closures
+            value,
+            allow_nominal=allow_nominal,
+            allow_closures=allow_closures,
+            allow_effects=allow_effects,
         )
     return allow_nominal and _is_nominal_type_name(value)
 
@@ -83,6 +91,7 @@ def _valid_versioned_type_name(
     supports_nominal: bool,
     supports_generic: bool,
     supports_closures: bool = False,
+    supports_effects: bool = False,
 ) -> bool:
     if not isinstance(value, str) or not value or len(value) > MAX_TYPE_NAME_CHARS:
         return False
@@ -95,12 +104,14 @@ def _valid_versioned_type_name(
             value,
             allow_nominal=supports_nominal,
             allow_closures=True,
+            allow_effects=supports_effects,
         )
     if supports_generic and value.endswith("[]"):
         return _valid_type_name(
             value[:-2],
             allow_nominal=True,
             allow_closures=supports_closures,
+            allow_effects=supports_effects,
         )
     return supports_nominal and _is_nominal_type_name(value)
 
@@ -110,7 +121,7 @@ def _split_signature_types(raw: str) -> tuple[str, ...]:
         return ()
     parts: list[str] = []
     start = 0
-    paren = square = angle = 0
+    paren = square = angle = curly = 0
     for index, character in enumerate(raw):
         if character == "(": paren += 1
         elif character == ")": paren -= 1
@@ -118,14 +129,18 @@ def _split_signature_types(raw: str) -> tuple[str, ...]:
         elif character == "]": square -= 1
         elif character == "<": angle += 1
         elif character == ">": angle -= 1
-        elif character == "," and paren == square == angle == 0:
+        elif character == "{": curly += 1
+        elif character == "}": curly -= 1
+        elif character == "," and paren == square == angle == curly == 0:
             parts.append(raw[start:index])
             start = index + 1
     parts.append(raw[start:])
     return tuple(parts)
 
 
-def _parse_function_type_name(value: str) -> tuple[tuple[str, ...], str] | None:
+def _parse_function_type_name(
+    value: str,
+) -> tuple[tuple[str, ...], str, tuple[str, ...] | None] | None:
     if not isinstance(value, str) or not value.startswith("fn("):
         return None
     depth = 0
@@ -140,16 +155,46 @@ def _parse_function_type_name(value: str) -> tuple[tuple[str, ...], str] | None:
                 break
     if close < 0 or not value.startswith("->", close + 1):
         return None
-    return _split_signature_types(value[3:close]), value[close + 3:]
+    result = value[close + 3:]
+    effects: tuple[str, ...] | None = None
+    marker = result.find("!{")
+    if marker >= 0:
+        if not result.endswith("}") or result.find("!{", marker + 2) >= 0:
+            return None
+        raw_effects = result[marker + 2:-1]
+        effects = tuple(raw_effects.split(",")) if raw_effects else ()
+        allowed = {"ConsoleWrite", "FileRead", "FileWrite", "State"}
+        if effects != tuple(sorted(set(effects))) or set(effects) - allowed:
+            return None
+        result = result[:marker]
+    return _split_signature_types(value[3:close]), result, effects
 
 
-def _valid_function_type_name(value: str, *, allow_nominal: bool, allow_closures: bool) -> bool:
+def _valid_function_type_name(
+    value: str,
+    *,
+    allow_nominal: bool,
+    allow_closures: bool,
+    allow_effects: bool = False,
+) -> bool:
     if not allow_closures:
         return False
     parsed = _parse_function_type_name(value)
     if parsed is None:
         return False
-    parameters, result = parsed
+    marker = value.find("!{")
+    if marker >= 0:
+        if not allow_effects or not value.endswith("}") or value.find("!{", marker + 2) >= 0:
+            return False
+        row = value[marker + 2:-1]
+        effects = row.split(",") if row else []
+        allowed_effects = {"ConsoleWrite", "FileRead", "FileWrite", "State"}
+        if (
+            effects != sorted(set(effects))
+            or set(effects) - allowed_effects
+        ):
+            return False
+    parameters, result, _declared_effects = parsed
     return (
         all(
             item != "void"
@@ -158,6 +203,7 @@ def _valid_function_type_name(value: str, *, allow_nominal: bool, allow_closures
                 supports_nominal=allow_nominal,
                 supports_generic=True,
                 supports_closures=True,
+                supports_effects=allow_effects,
             )
             for item in parameters
         )
@@ -168,12 +214,19 @@ def _valid_function_type_name(value: str, *, allow_nominal: bool, allow_closures
                 supports_nominal=allow_nominal,
                 supports_generic=True,
                 supports_closures=True,
+                supports_effects=allow_effects,
             )
         )
     )
 
 
-def _valid_struct_schema(value: str, *, allow_generic_types: bool = False, allow_closures: bool = False) -> bool:
+def _valid_struct_schema(
+    value: str,
+    *,
+    allow_generic_types: bool = False,
+    allow_closures: bool = False,
+    allow_effects: bool = False,
+) -> bool:
     if len(value) > 4096 or "|" not in value:
         return False
     type_name, fields = value.split("|", 1)
@@ -191,6 +244,7 @@ def _valid_struct_schema(value: str, *, allow_generic_types: bool = False, allow
             supports_nominal=True,
             supports_generic=allow_generic_types,
             supports_closures=allow_closures,
+            supports_effects=allow_effects,
         ):
             return False
         seen.add(name)
@@ -212,7 +266,13 @@ def _valid_enum_variant(value: str) -> bool:
     )
 
 
-def _valid_enum_payload_schema(value: str, *, allow_generic_types: bool = False, allow_closures: bool = False) -> bool:
+def _valid_enum_payload_schema(
+    value: str,
+    *,
+    allow_generic_types: bool = False,
+    allow_closures: bool = False,
+    allow_effects: bool = False,
+) -> bool:
     if len(value) > 4096 or value.count("|") != 2:
         return False
     enum_name, variant, payload_text = value.split("|", 2)
@@ -225,6 +285,7 @@ def _valid_enum_payload_schema(value: str, *, allow_generic_types: bool = False,
             supports_nominal=True,
             supports_generic=allow_generic_types,
             supports_closures=allow_closures,
+            supports_effects=allow_effects,
         )
         for item in payload_types
     )
@@ -239,7 +300,13 @@ def _valid_enum_test(value: str) -> bool:
     )
 
 
-def _valid_enum_payload_access(value: str, *, allow_generic_types: bool = False, allow_closures: bool = False) -> bool:
+def _valid_enum_payload_access(
+    value: str,
+    *,
+    allow_generic_types: bool = False,
+    allow_closures: bool = False,
+    allow_effects: bool = False,
+) -> bool:
     if len(value) > 1024 or value.count("|") != 3:
         return False
     enum_name, variant, index_text, expected = value.split("|", 3)
@@ -248,7 +315,13 @@ def _valid_enum_payload_access(value: str, *, allow_generic_types: bool = False,
         and _is_identifier(variant)
         and index_text.isdigit()
         and int(index_text) <= 255
-        and _valid_versioned_type_name(expected, supports_nominal=True, supports_generic=allow_generic_types, supports_closures=allow_closures)
+        and _valid_versioned_type_name(
+            expected,
+            supports_nominal=True,
+            supports_generic=allow_generic_types,
+            supports_closures=allow_closures,
+            supports_effects=allow_effects,
+        )
     )
 
 
@@ -299,6 +372,7 @@ class BytecodeVerifier:
             ALGEBRAIC_TYPES_FORMAT_VERSION,
             GENERIC_TYPES_FORMAT_VERSION,
             CLOSURES_FORMAT_VERSION,
+            EFFECTS_FORMAT_VERSION,
         ):
             report(f"Unsupported bytecode version {module.format_version!r}.")
         if module.source_name is not None and not isinstance(module.source_name, str):
@@ -355,6 +429,22 @@ class BytecodeVerifier:
             type(module.format_version) is int
             and module.format_version >= CLOSURES_FORMAT_VERSION
         )
+        supports_effects = (
+            type(module.format_version) is int
+            and module.format_version >= EFFECTS_FORMAT_VERSION
+        )
+        allowed_effects = {"ConsoleWrite", "FileRead", "FileWrite", "State"}
+        if not isinstance(module.required_effects, tuple):
+            report("Module required_effects must be an immutable tuple.")
+        elif (
+            not supports_effects and module.required_effects
+        ):
+            report("Module effect metadata requires bytecode version 9.")
+        elif (
+            tuple(sorted(set(module.required_effects))) != module.required_effects
+            or set(module.required_effects) - allowed_effects
+        ):
+            report("Module required_effects contains unknown, duplicate, or unsorted effects.")
         if not supports_functions and module.functions:
             report("Version 1 bytecode cannot contain function chunks.")
         if not supports_debug_info and module.debug_info is not None:
@@ -422,10 +512,21 @@ class BytecodeVerifier:
                             if not isinstance(symbol.name, str) or not symbol.name:
                                 report(f"Debug local in '{chunk_name}' has an invalid name.")
                             if not isinstance(symbol.type_name, str) or not (
-                    _valid_function_type_name(symbol.type_name, allow_nominal=supports_nominal_types, allow_closures=supports_closures)
-                    if symbol.type_name.startswith("fn(")
-                    else _valid_versioned_type_name(symbol.type_name, supports_nominal_types, supports_generic_types)
-                ):
+                                _valid_function_type_name(
+                                    symbol.type_name,
+                                    allow_nominal=supports_nominal_types,
+                                    allow_closures=supports_closures,
+                                    allow_effects=supports_effects,
+                                )
+                                if symbol.type_name.startswith("fn(")
+                                else _valid_versioned_type_name(
+                                    symbol.type_name,
+                                    supports_nominal_types,
+                                    supports_generic_types,
+                                    supports_closures,
+                                    supports_effects,
+                                )
+                            ):
                                 report(f"Debug local in '{chunk_name}' has an invalid type.")
                             elif not supports_collections and symbol.type_name.endswith("[]"):
                                 report(
@@ -455,9 +556,12 @@ class BytecodeVerifier:
                 isinstance(function.parameter_types, tuple)
                 and all(
                     isinstance(item, str) and (
-                        _valid_function_type_name(item, allow_nominal=supports_nominal_types, allow_closures=supports_closures)
+                        _valid_function_type_name(item, allow_nominal=supports_nominal_types, allow_closures=supports_closures, allow_effects=supports_effects)
                         if item.startswith("fn(")
-                        else _valid_versioned_type_name(item, supports_nominal_types, supports_generic_types, supports_closures)
+                        else _valid_versioned_type_name(
+                            item, supports_nominal_types, supports_generic_types,
+                            supports_closures, supports_effects
+                        )
                     )
                     for item in function.parameter_types
                 )
@@ -467,15 +571,27 @@ class BytecodeVerifier:
                 and (supports_closures or not function.capture_types)
                 and all(
                     isinstance(item, str) and (
-                        _valid_function_type_name(item, allow_nominal=True, allow_closures=True)
+                        _valid_function_type_name(item, allow_nominal=True, allow_closures=True, allow_effects=supports_effects)
                         if item.startswith("fn(")
-                        else _valid_versioned_type_name(item, supports_nominal_types, supports_generic_types, supports_closures)
+                        else _valid_versioned_type_name(
+                            item, supports_nominal_types, supports_generic_types,
+                            supports_closures, supports_effects
+                        )
                     )
                     for item in function.capture_types
                 )
             )
             if not captures_valid:
                 report(f"Function '{function.name}' has invalid capture types or requires bytecode v8.")
+            if not isinstance(function.effects, tuple):
+                report(f"Function '{function.name}' effects must be an immutable tuple.")
+            elif not supports_effects and function.effects:
+                report(f"Function '{function.name}' effect metadata requires bytecode version 9.")
+            elif (
+                tuple(sorted(set(function.effects))) != function.effects
+                or set(function.effects) - allowed_effects
+            ):
+                report(f"Function '{function.name}' has invalid effect metadata.")
             if not parameter_types_valid:
                 report(f"Function '{function.name}' has invalid parameter types.")
             return_type_valid = (
@@ -483,7 +599,7 @@ class BytecodeVerifier:
                 and (
                     function.return_type == "void"
                     or (
-                        _valid_function_type_name(function.return_type, allow_nominal=supports_nominal_types, allow_closures=supports_closures)
+                        _valid_function_type_name(function.return_type, allow_nominal=supports_nominal_types, allow_closures=supports_closures, allow_effects=supports_effects)
                         if function.return_type.startswith("fn(")
                         else _valid_versioned_type_name(
                             function.return_type, supports_nominal_types, supports_generic_types, supports_closures
@@ -664,7 +780,12 @@ class BytecodeVerifier:
                         continue
                     element_type, count_text = operand.rsplit("|", 1)
                     if (
-                        not _valid_type_name(element_type, allow_nominal=True, allow_closures=supports_closures)
+                        not _valid_type_name(
+                            element_type,
+                            allow_nominal=True,
+                            allow_closures=supports_closures,
+                            allow_effects=supports_effects,
+                        )
                         or not count_text.isdigit()
                         or int(count_text) > 1_000_000
                     ):
@@ -677,7 +798,12 @@ class BytecodeVerifier:
                     if not isinstance(operand, str) or not operand:
                         report(f"{opcode.value} requires a non-empty string operand.", instruction)
                         continue
-                    if opcode is Opcode.STRUCT_NEW and not _valid_struct_schema(operand, allow_generic_types=supports_generic_types, allow_closures=supports_closures):
+                    if opcode is Opcode.STRUCT_NEW and not _valid_struct_schema(
+                        operand,
+                        allow_generic_types=supports_generic_types,
+                        allow_closures=supports_closures,
+                        allow_effects=supports_effects,
+                    ):
                         report("STRUCT_NEW has an invalid or oversized field schema.", instruction)
                         continue
                     if opcode in (Opcode.FIELD_GET, Opcode.FIELD_SET) and not _is_identifier(operand):
@@ -694,9 +820,19 @@ class BytecodeVerifier:
                         report(f"{opcode.value} requires a non-empty string operand.", instruction)
                         continue
                     valid = (
-                        _valid_enum_payload_schema(operand, allow_generic_types=supports_generic_types, allow_closures=supports_closures) if opcode is Opcode.ENUM_NEW_PAYLOAD
+                        _valid_enum_payload_schema(
+                            operand,
+                            allow_generic_types=supports_generic_types,
+                            allow_closures=supports_closures,
+                            allow_effects=supports_effects,
+                        ) if opcode is Opcode.ENUM_NEW_PAYLOAD
                         else _valid_enum_test(operand) if opcode is Opcode.ENUM_IS
-                        else _valid_enum_payload_access(operand, allow_generic_types=supports_generic_types, allow_closures=supports_closures)
+                        else _valid_enum_payload_access(
+                            operand,
+                            allow_generic_types=supports_generic_types,
+                            allow_closures=supports_closures,
+                            allow_effects=supports_effects,
+                        )
                     )
                     if not valid:
                         report(f"{opcode.value} has an invalid enum payload or pattern operand.", instruction)
@@ -709,7 +845,10 @@ class BytecodeVerifier:
                         report(f"Closure target '{operand}' does not exist in this bytecode module.", instruction)
                         continue
                     if opcode is Opcode.CALL_INDIRECT and not _valid_function_type_name(
-                        operand, allow_nominal=True, allow_closures=True
+                        operand,
+                        allow_nominal=True,
+                        allow_closures=True,
+                        allow_effects=supports_effects,
                     ):
                         report("CALL_INDIRECT requires a valid function type operand.", instruction)
                         continue
@@ -767,7 +906,7 @@ class BytecodeVerifier:
                     if parsed_signature is None:
                         report("CALL_INDIRECT has a malformed function signature.", instruction)
                         continue
-                    parameter_types, return_type = parsed_signature
+                    parameter_types, return_type, _declared_effects = parsed_signature
                     required = len(parameter_types) + 1
                     delta = -required + (1 if return_type != "void" else 0)
                 elif opcode is Opcode.CALL:
@@ -837,5 +976,90 @@ class BytecodeVerifier:
                             f"instruction {successor}: {known} versus {after}.",
                             instructions[successor],
                         )
+
+        if module.format_version >= EFFECTS_FORMAT_VERSION:
+            # Independently reconstruct the minimum effect rows from bytecode.
+            # Metadata is descriptive, never an authority: editing a v9 JSON header
+            # cannot make an effectful function appear pure.
+            effect_targets: dict[str, set[str]] = {
+                name: set() for name in function_by_name
+            }
+            inferred_effects: dict[str, set[str]] = {
+                name: set() for name in function_by_name
+            }
+            dynamic_effects = {"ConsoleWrite", "FileRead", "FileWrite", "State"}
+
+            def collect_effects(chunk: CodeChunk, owner: str | None) -> tuple[set[str], set[str]]:
+                direct: set[str] = set()
+                calls: set[str] = set()
+                for instruction in chunk.instructions:
+                    if not isinstance(instruction, Instruction) or not isinstance(instruction.opcode, Opcode):
+                        continue
+                    opcode = instruction.opcode
+                    operand = instruction.operand
+                    if opcode is Opcode.PRINT:
+                        direct.add("ConsoleWrite")
+                    elif opcode in {
+                        Opcode.STORE_GLOBAL,
+                        Opcode.ARRAY_SET,
+                        Opcode.ARRAY_PUSH,
+                        Opcode.ARRAY_POP,
+                        Opcode.FIELD_SET,
+                    }:
+                        direct.add("State")
+                    elif opcode is Opcode.CALL and isinstance(operand, str):
+                        if operand in {"read_text", "file_exists"}:
+                            direct.add("FileRead")
+                        elif operand == "write_text":
+                            direct.add("FileWrite")
+                        elif operand in {"push", "pop"}:
+                            direct.add("State")
+                        elif operand in function_by_name:
+                            calls.add(operand)
+                    elif opcode is Opcode.CALL_INDIRECT and isinstance(operand, str):
+                        parsed = _parse_function_type_name(operand)
+                        if parsed is not None:
+                            _parameters, _result, row = parsed
+                            # A closed row contributes its declared bound here.
+                            # An omitted row is unresolved at the bytecode boundary,
+                            # so account for every core effect. Runtime guards still
+                            # enforce the actual operation against host grants.
+                            direct.update(dynamic_effects if row is None else row)
+                return direct, calls
+
+            for name, function in function_by_name.items():
+                direct, calls = collect_effects(function.chunk, name)
+                inferred_effects[name].update(direct)
+                effect_targets[name].update(calls)
+
+            main_direct, main_calls = collect_effects(module.main, None)
+            changed = True
+            while changed:
+                changed = False
+                for name in sorted(function_by_name):
+                    combined = set(inferred_effects[name])
+                    for target in effect_targets[name]:
+                        combined.update(inferred_effects.get(target, set()))
+                    if combined != inferred_effects[name]:
+                        inferred_effects[name] = combined
+                        changed = True
+
+            for name, function in function_by_name.items():
+                missing = sorted(inferred_effects[name] - set(function.effects))
+                if missing:
+                    report(
+                        f"Function '{name}' effect metadata under-reports its bytecode: "
+                        + ", ".join(missing) + "."
+                    )
+
+            entry_effects = set(main_direct)
+            for target in main_calls:
+                entry_effects.update(inferred_effects.get(target, set()))
+            missing_entry = sorted(entry_effects - set(module.required_effects))
+            if missing_entry:
+                report(
+                    "Module required_effects under-reports effects present in the main entry point: "
+                    + ", ".join(missing_entry) + "."
+                )
 
         return BytecodeValidationResult(tuple(diagnostics))

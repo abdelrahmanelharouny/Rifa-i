@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from rifai import Compiler, NativeBackendUnsupported, NativeCompiler, VirtualMachine
+from rifai import Compiler, NativeBackendError, NativeCompiler, VirtualMachine
 
 
 def _has_native_compiler() -> bool:
@@ -206,7 +206,7 @@ print(read_text("notes/data.txt"));
     (project / "notes").mkdir()
     compilation = Compiler(optimize=False).compile(source, source_name="file-io.rif")
     assert compilation.is_success and compilation.ir_module is not None
-    with pytest.raises(NativeBackendUnsupported, match="allow_file_io=True"):
+    with pytest.raises(NativeBackendError, match="FileRead.*FileWrite"):
         NativeCompiler().emit_c(compilation.ir_module)
 
     executable = project / "file-io"

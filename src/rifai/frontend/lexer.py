@@ -226,17 +226,8 @@ class Lexer:
             return
 
         if ch == "!":
-            if self._match("="):
-                self._emit_token(
-                    TokenType.BANG_EQUAL, start_offset, start_line, start_column
-                )
-            else:
-                self._emit_error(
-                    "Unexpected character '!' (use 'not' for logical negation or '!=' for inequality).",
-                    start_line,
-                    start_column,
-                    start_offset,
-                )
+            token_type = TokenType.BANG_EQUAL if self._match("=") else TokenType.BANG
+            self._emit_token(token_type, start_offset, start_line, start_column)
             return
 
         if ch == "/":

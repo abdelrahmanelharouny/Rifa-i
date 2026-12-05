@@ -13,7 +13,7 @@ def test_run_command_compiles_and_executes_typed_arrays(tmp_path, capsys) -> Non
     assert capsys.readouterr().out.strip() == "30"
 
 
-def test_compile_command_emits_current_bytecode_v8_with_collections(tmp_path, capsys) -> None:
+def test_compile_command_emits_current_bytecode_v9_with_collections(tmp_path, capsys) -> None:
     import json
     from rifai.bytecode import BytecodeSerializer
 
@@ -22,6 +22,6 @@ def test_compile_command_emits_current_bytecode_v8_with_collections(tmp_path, ca
     assert main(["compile", str(source)]) == 0
     capsys.readouterr()
     module = BytecodeSerializer.read(source.with_suffix(".rbc"))
-    assert module.format_version == 8
+    assert module.format_version == 9
     assert any(instruction.opcode.value == "ARRAY_NEW_INT" for instruction in module.main.instructions)
     assert any(instruction.opcode.value == "LENGTH" for instruction in module.main.instructions)

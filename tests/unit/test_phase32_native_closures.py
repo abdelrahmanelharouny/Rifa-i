@@ -20,10 +20,10 @@ def _has_native_compiler() -> bool:
         (
             """
 fn increment(value: int) -> int { return value + 1; }
-fn apply(operation: fn(int)->int, value: int) -> int {
+fn apply(operation: fn(int)->int!{}, value: int) -> int {
     return operation(value);
 }
-let callback: fn(int)->int = increment;
+let callback: fn(int)->int!{} = increment;
 print(apply(callback, 41));
 """,
             ("42",),

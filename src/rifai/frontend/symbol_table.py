@@ -41,6 +41,7 @@ class FunctionSymbol:
     params: tuple[VariableSymbol, ...]
     return_type: StaticType
     declaration_span: SourceSpan
+    effects: tuple[str, ...] | None = None
 
     @property
     def kind(self) -> SymbolKind:

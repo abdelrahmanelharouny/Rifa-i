@@ -68,7 +68,7 @@ print(fallback);
 @pytest.mark.parametrize("optimize", [False, True])
 def test_payload_enums_exhaustive_match_and_wildcard_execute(optimize: bool):
     result = _compile(PROGRAM, optimize=optimize)
-    assert result.module.format_version == FORMAT_VERSION == 8
+    assert result.module.format_version == FORMAT_VERSION == 9
     assert GENERIC_TYPES_FORMAT_VERSION == 7
     assert VirtualMachine().execute(result.module).output == (
         "value=42", "error=offline", "items7", "empty", "fallback"
@@ -192,7 +192,7 @@ def test_semantic_rejections_for_payloads_and_patterns(source: str, message: str
     assert any(message in item.message for item in result.diagnostics)
 
 
-def test_v8_bytecode_roundtrip_and_ir_lifting_preserve_match_behavior():
+def test_v9_bytecode_roundtrip_and_ir_lifting_preserve_match_behavior():
     result = _compile(PROGRAM)
     encoded = BytecodeSerializer.to_bytes(result.module)
     restored = BytecodeSerializer.from_bytes(encoded)
@@ -205,7 +205,7 @@ def test_v8_bytecode_roundtrip_and_ir_lifting_preserve_match_behavior():
     lifted = BytecodeToIR().build(restored)
     assert IRVerifier().verify(lifted).is_valid
     lowered = IRToBytecode().lower(lifted)
-    assert lowered.format_version == 8
+    assert lowered.format_version == 9
     assert VirtualMachine().execute(lowered).output == VirtualMachine().execute(restored).output
 
 

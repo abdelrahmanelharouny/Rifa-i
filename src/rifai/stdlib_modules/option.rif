@@ -10,26 +10,26 @@ pub fn is_none<T: Display>(value: Option<T>) -> bool {
 pub fn unwrap_or<T: Display>(value: Option<T>, fallback: T) -> T {
     return match (value) { Option.Some(item) => item, Option.None => fallback, };
 }
-pub fn map<T: Display, U: Display>(value: Option<T>, transform: fn(T) -> U) -> Option<U> {
+pub fn map<T: Display, U: Display>(value: Option<T>, transform: fn(T) -> U!{}) -> Option<U> {
     return match (value) {
         Option.Some(item) => Option<U>.Some(transform(item)),
         Option.None => Option<U>.None,
     };
 }
-pub fn and_then<T: Display, U: Display>(value: Option<T>, transform: fn(T) -> Option<U>) -> Option<U> {
+pub fn and_then<T: Display, U: Display>(value: Option<T>, transform: fn(T) -> Option<U>!{}) -> Option<U> {
     return match (value) { Option.Some(item) => transform(item), Option.None => Option<U>.None, };
 }
-pub fn or_else<T: Display>(value: Option<T>, fallback: fn() -> Option<T>) -> Option<T> {
+pub fn or_else<T: Display>(value: Option<T>, fallback: fn() -> Option<T>!{}) -> Option<T> {
     return match (value) { Option.Some(item) => Option<T>.Some(item), Option.None => fallback(), };
 }
-pub fn unwrap_or_else<T: Display>(value: Option<T>, fallback: fn() -> T) -> T {
+pub fn unwrap_or_else<T: Display>(value: Option<T>, fallback: fn() -> T!{}) -> T {
     return match (value) { Option.Some(item) => item, Option.None => fallback(), };
 }
-fn filter_some<T: Display>(item: T, predicate: fn(T) -> bool) -> Option<T> {
+fn filter_some<T: Display>(item: T, predicate: fn(T) -> bool!{}) -> Option<T> {
     if (predicate(item)) { return Option<T>.Some(item); }
     return Option<T>.None;
 }
-pub fn filter<T: Display>(value: Option<T>, predicate: fn(T) -> bool) -> Option<T> {
+pub fn filter<T: Display>(value: Option<T>, predicate: fn(T) -> bool!{}) -> Option<T> {
     return match (value) {
         Option.Some(item) => filter_some(item, predicate),
         Option.None => Option<T>.None,

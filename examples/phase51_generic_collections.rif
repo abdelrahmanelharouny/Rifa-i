@@ -1,0 +1,83 @@
+// Phase 51 — Advanced Generic Collections acceptance program.
+import "@std/collections" as collections;
+import "@std/option";
+
+fn is_even(value: int) -> bool { return value % 2 == 0; }
+fn is_three(value: int) -> bool { return value == 3; }
+fn is_small(value: int) -> bool { return value < 3; }
+fn expand(value: int) -> int[] { return [value, value * 10]; }
+
+let values: int[] = [4, 1, 4, 2, 3];
+print(collections::contains<int>(values, 2));
+print(collections::index_of(values, 4));
+print(unwrap_or<int>(collections::get(values, -1), -99));
+print(unwrap_or<int>(collections::first(values), -1));
+print(unwrap_or<int>(collections::last(values), -1));
+print(unwrap_or<int>(collections::find(values, is_even), -1));
+print(collections::find_index(values, is_three));
+print(collections::unique(values)[2]);
+
+let sorted: float[] = collections::sort<float>([2.5, -1.0, 3.0]);
+print(sorted[0]);
+print(collections::take(values, 3)[2]);
+print(collections::drop(values, 3)[0]);
+print(collections::slice(values, 1, 4)[1]);
+print(collections::take_while([1, 2, 3, 4], is_small)[1]);
+print(collections::drop_while([1, 2, 3, 4], is_small)[0]);
+print(collections::flat_map([1, 2], expand)[3]);
+print(collections::partition([1, 2, 3, 4], is_even)[0][1]);
+
+let pairs = collections::zip([1, 2, 3], ["one", "two"]);
+print(pairs[1].second);
+let indexed = collections::enumerate(["a", "b"]);
+print(indexed[1].index);
+print(len(collections::chunk([1, 2, 3, 4, 5], 2)));
+print(collections::chunk([1, 2, 3, 4, 5], 2)[2][0]);
+print(len(collections::windows([1, 2, 3, 4, 5], 3)));
+print(collections::windows([1, 2, 3, 4, 5], 3)[2][2]);
+
+let editable: int[] = [1, 3];
+print(collections::insert_at(editable, 1, 2));
+print(unwrap_or<int>(collections::remove_at(editable, 1), -1));
+print(editable[1]);
+let copied: int[] = collections::copy(values);
+copied[0] = 99;
+print(values[0]);
+print(unwrap_or<int>(collections::min_value(values), -1));
+print(unwrap_or<int>(collections::max_value(values), -1));
+
+let stack = collections::stack_new<int>();
+collections::stack_push(stack, 10);
+collections::stack_push(stack, 20);
+print(unwrap_or<int>(collections::stack_pop(stack), -1));
+print(unwrap_or<int>(collections::stack_peek(stack), -1));
+print(collections::stack_len(stack));
+
+let queue = collections::queue_new<string>();
+collections::queue_enqueue(queue, "first");
+collections::queue_enqueue(queue, "second");
+print(unwrap_or<string>(collections::queue_dequeue(queue), "empty"));
+print(unwrap_or<string>(collections::queue_peek(queue), "empty"));
+print(collections::queue_len(queue));
+
+let labels = collections::set_new<string>();
+print(collections::set_add(labels, "rifai"));
+print(collections::set_add(labels, "rifai"));
+print(collections::set_contains(labels, "rifai"));
+print(collections::set_remove(labels, "rifai"));
+print(collections::set_is_empty(labels));
+
+let scores = collections::map_new<string, int>();
+print(collections::map_set(scores, "core", 40));
+print(collections::map_set(scores, "core", 42));
+print(unwrap_or<int>(collections::map_get(scores, "core"), -1));
+print(collections::map_keys(scores)[0]);
+print(collections::map_values(scores)[0]);
+print(collections::map_remove(scores, "core"));
+print(collections::map_is_empty(scores));
+
+let empty_stack = collections::stack_new<int>();
+let empty_queue = collections::queue_new<int>();
+print(collections::stack_is_empty(empty_stack));
+print(collections::queue_is_empty(empty_queue));
+print(unwrap_or<int>(collections::map_get(scores, "missing"), -77));

@@ -81,5 +81,19 @@ Actions run match the workflow execution; Markdown contains check evidence;
 the stateful and contract TwinSpec reports are generated; and the JSON/Markdown/
 TwinSpec artifact upload step is configured.
 
-Final Python matrix, Windows Native, Assurance, extension packaging, and
-distribution results are recorded after the Phase 52 workflow completes.
+## Verified CI acceptance
+
+The Phase 52 pull-request workflow completed successfully on 5 December 2026:
+[workflow run #669](https://github.com/abdelrahmanelharouny/Rifa-i/actions/runs/47533349722).
+
+- **Python matrix:** 689 tests passed on each of CPython 3.11, 3.12, 3.13, and 3.14.
+- **Windows Native runtime:** 124 tests passed.
+- **Project Assurance:** 5/5 checks passed, 0 failed, 0 blocked, and 0 skipped. The generated report recorded a 3,495 ms run and was validated before publishing the Markdown job summary.
+- **VS Code extension:** VSIX packaging and inspection passed.
+- **Python distributions:** wheel and sdist built; license metadata/text checks passed; the wheel installed in an isolated virtual environment and passed CLI, resource, language, and runtime smoke checks.
+- **Production acceptance audit:** 15 automated checks passed with 0 failures and 5 owner-verification items still pending by design. These pending items are external release/ownership confirmations, not CI failures.
+
+The CI uploaded the JSON/Markdown Assurance reports and TwinSpec evidence as
+[artifact `rifai-assurance-reports-47533349722-1`](https://github.com/abdelrahmanelharouny/Rifa-i/actions/runs/47533349722/artifacts/15938248298).
+GitHub reports its 14-day expiration as 19 December 2026.
+

@@ -258,7 +258,7 @@ def _parse_generator(data: Any, property_name: str) -> GeneratorSpec:
         raise TwinSpecError(
             f"Unknown generator option(s) in {property_name!r}: {', '.join(unknown)}."
         )
-    if kind not in {"int", "float", "bool", "string"}:
+    if not isinstance(kind, str) or kind not in {"int", "float", "bool", "string"}:
         raise TwinSpecError(
             f"Generator {name!r} in {property_name!r} has unsupported kind {kind!r}; "
             "use int, float, bool, string, array, struct, or enum."
@@ -368,7 +368,7 @@ def load_suite(path: str | Path, *, cases_override: int | None = None) -> SuiteS
         if not isinstance(expression, str) or not expression.strip():
             raise TwinSpecError(f"Property {name!r} needs a non-empty boolean expression.")
         mode = raw.get("mode", "property")
-        if mode not in {"property", "stateful"}:
+        if not isinstance(mode, str) or mode not in {"property", "stateful"}:
             raise TwinSpecError(f"Property {name!r} mode must be 'property' or 'stateful'.")
         min_steps = raw.get("min_steps", 1)
         max_steps = raw.get("max_steps", 16)
@@ -612,7 +612,7 @@ def _inputs_to_json(values: Any) -> Any:
 
 def generate_inputs(
     property_spec: PropertySpec, *, seed: int
-) -> tuple[dict[str, int | float | bool | str], ...]:
+) -> tuple[dict[str, Any], ...]:
     """Generate stable inputs independent of Python's randomized hash seed."""
     digest = hashlib.sha256(property_spec.name.encode("utf-8")).digest()
     property_seed = seed ^ int.from_bytes(digest[:8], "big")
@@ -1636,7 +1636,7 @@ def run_twinspec(
                 f"out of {len(generated)}; first: {failures[0]['reason']}"
             )
             if minimized_inputs is not None:
-                output_fn(f"  minimized inputs: {json.dumps(minimized_inputs, ensure_ascii=False, sort_keys=True)}")
+                output_fn(f"  minimized inputs: {json.dumps(_inputs_to_json(minimized_inputs), ensure_ascii=False, sort_keys=True)}")
             if failure_artifact:
                 output_fn(f"  reproducer: {minimized_source}")
                 output_fn(f"  failure report: {failure_artifact}")

@@ -276,6 +276,39 @@ class EffectAnalyzer:
                     changed_callables = record_callable(
                         semantic.variable_bindings.get(id(node)), node.value
                     ) or changed_callables
+                elif isinstance(node, FunctionCallExpression):
+                    target = semantic.function_bindings.get(id(node))
+                    if target is not None:
+                        for index, argument in enumerate(node.arguments):
+                            if index >= len(target.params):
+                                continue
+                            parameter = target.params[index]
+                            if not isinstance(parameter.rifai_type, FunctionType):
+                                continue
+                            argument_targets, argument_row, _unknown = callable_info(argument)
+                            targets = variable_targets.setdefault(id(parameter), set())
+                            rows = variable_effects.setdefault(id(parameter), set())
+                            before = (len(targets), len(rows))
+                            targets.update(argument_targets)
+                            rows.update(argument_row)
+                            if before != (len(targets), len(rows)):
+                                changed_callables = True
+
+            # Callable values captured by lambdas keep the statically known target
+            # set of their source variables, including captures forwarded through
+            # nested closure environments.
+            for expression_id, captures in semantic.lambda_captures.items():
+                sources = semantic.lambda_capture_sources.get(expression_id, ())
+                for capture, source in zip(captures, sources):
+                    capture_targets = variable_targets.setdefault(id(capture), set())
+                    capture_rows = variable_effects.setdefault(id(capture), set())
+                    source_targets = variable_targets.get(id(source), set())
+                    source_rows = variable_effects.get(id(source), set())
+                    before = (len(capture_targets), len(capture_rows))
+                    capture_targets.update(source_targets)
+                    capture_rows.update(source_rows)
+                    if before != (len(capture_targets), len(capture_rows)):
+                        changed_callables = True
 
         direct_effects: dict[str, set[str]] = {name: set() for name in units}
         call_edges: dict[str, set[str]] = {name: set() for name in units}

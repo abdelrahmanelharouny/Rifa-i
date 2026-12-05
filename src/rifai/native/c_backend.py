@@ -989,7 +989,9 @@ class NativeCompiler:
         if not matching_targets:
             raise NativeBackendError("Indirect call has no matching compiled function target.")
         if result != "void":
-            if not operation.outputs or operation.outputs[0].type_name != result:
+            if not operation.outputs or not _native_type_compatible(
+                operation.outputs[0].type_name, result
+            ):
                 raise NativeBackendError("Indirect call result type does not match its signature.")
         elif operation.outputs:
             raise NativeBackendError("Void indirect call cannot define a result value.")

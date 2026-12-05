@@ -586,7 +586,12 @@ class IRVerifier:
                     for index, expected in enumerate(params, start=1):
                         check_input(index, expected)
                 if result_type != "void":
-                    check_output(result_type)
+                    if output_types and output_types[0] is not None and not _type_compatible(
+                        output_types[0], result_type
+                    ):
+                        report(
+                            f"CALL_INDIRECT in block {block_id} result type does not satisfy its effect bound."
+                        )
         elif opcode is Opcode.CALL:
             target = functions.get(operation.operand)
             if target is not None:

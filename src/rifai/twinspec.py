@@ -325,7 +325,7 @@ def load_suite(path: str | Path, *, cases_override: int | None = None) -> SuiteS
     for index, raw in enumerate(raw_properties, start=1):
         if not isinstance(raw, dict):
             raise TwinSpecError(f"Property #{index} must be a TOML table.")
-        allowed = {"name", "program", "source_file", "expression", "cases", "generator"}
+        allowed = {"name", "program", "source_file", "expression", "cases", "generator", "mode", "min_steps", "max_steps"}
         unknown = sorted(set(raw) - allowed)
         if unknown:
             raise TwinSpecError(
@@ -360,6 +360,15 @@ def load_suite(path: str | Path, *, cases_override: int | None = None) -> SuiteS
         expression = raw.get("expression")
         if not isinstance(expression, str) or not expression.strip():
             raise TwinSpecError(f"Property {name!r} needs a non-empty boolean expression.")
+        mode = raw.get("mode", "property")
+        if mode not in {"property", "stateful"}:
+            raise TwinSpecError(f"Property {name!r} mode must be 'property' or 'stateful'.")
+        min_steps = raw.get("min_steps", 1)
+        max_steps = raw.get("max_steps", 16)
+        if type(min_steps) is not int or type(max_steps) is not int:
+            raise TwinSpecError(f"Property {name!r} min_steps and max_steps must be integers.")
+        if not 1 <= min_steps <= max_steps <= 256:
+            raise TwinSpecError(f"Property {name!r} step bounds must satisfy 1 <= min_steps <= max_steps <= 256.")
 
         raw_generators = raw.get("generator")
         if not isinstance(raw_generators, list) or not raw_generators:
@@ -388,23 +397,70 @@ def load_suite(path: str | Path, *, cases_override: int | None = None) -> SuiteS
         )
         count = cases_override if cases_override is not None else configured_cases
         count = _positive_integer(count, f"case count for property {name!r}")
+        if mode == "stateful" and count > 1_000:
+            raise TwinSpecError(f"Stateful property {name!r} is limited to 1000 independent sequences per run.")
+        if mode == "property" and ("min_steps" in raw or "max_steps" in raw):
+            raise TwinSpecError(f"Property {name!r} step bounds are only valid when mode='stateful'.")
         properties.append(
-            PropertySpec(name, program, source_name, expression, count, generators)
+            PropertySpec(
+                name, program, source_name, expression, count, generators,
+                mode=mode, min_steps=min_steps, max_steps=max_steps,
+            )
         )
 
     return SuiteSpec(suite_path, suite_name, tuple(properties))
 
 
-def _generate_value(generator: GeneratorSpec, rng: random.Random) -> int | float | bool | str:
+def _generate_value(generator: GeneratorSpec, rng: random.Random) -> Any:
     if generator.kind == "int":
         return rng.randint(int(generator.minimum), int(generator.maximum))
     if generator.kind == "float":
         return rng.uniform(float(generator.minimum), float(generator.maximum))
     if generator.kind == "bool":
         return bool(rng.getrandbits(1))
-    length = rng.randint(generator.min_length, generator.max_length)
-    return "".join(rng.choice(generator.alphabet) for _ in range(length))
+    if generator.kind == "string":
+        length = rng.randint(generator.min_length, generator.max_length)
+        return "".join(rng.choice(generator.alphabet) for _ in range(length))
+    if generator.kind == "array":
+        if generator.element is None:
+            raise TwinSpecError(f"Array generator {generator.name!r} has no element domain.")
+        length = rng.randint(generator.min_length, generator.max_length)
+        return [_generate_value(generator.element, rng) for _ in range(length)]
+    if generator.kind == "struct":
+        return ConstructorValue(
+            generator.type_name,
+            tuple(_generate_value(field, rng) for field in generator.fields),
+        )
+    if generator.kind == "enum":
+        variant = rng.choice(generator.variants)
+        return ConstructorValue(
+            generator.type_name,
+            tuple(_generate_value(field, rng) for field in variant.fields),
+            variant=variant.name,
+        )
+    raise TwinSpecError(f"Unsupported generator kind {generator.kind!r}.")
 
+
+def _value_to_json(value: Any) -> Any:
+    if isinstance(value, ConstructorValue):
+        return {
+            "$type": value.type_name,
+            "$variant": value.variant,
+            "arguments": [_value_to_json(item) for item in value.arguments],
+        }
+    if isinstance(value, list):
+        return [_value_to_json(item) for item in value]
+    if isinstance(value, tuple):
+        return [_value_to_json(item) for item in value]
+    return value
+
+
+def _inputs_to_json(values: Any) -> Any:
+    if isinstance(values, dict):
+        return {name: _value_to_json(value) for name, value in values.items()}
+    if isinstance(values, (list, tuple)):
+        return [_inputs_to_json(item) if isinstance(item, (dict, list, tuple)) else _value_to_json(item) for item in values]
+    return _value_to_json(values)
 
 def generate_inputs(
     property_spec: PropertySpec, *, seed: int
@@ -413,6 +469,8 @@ def generate_inputs(
     digest = hashlib.sha256(property_spec.name.encode("utf-8")).digest()
     property_seed = seed ^ int.from_bytes(digest[:8], "big")
     rng = random.Random(property_seed)
+    if property_spec.mode != "property":
+        raise TwinSpecError("generate_inputs() only applies to stateless property specifications.")
     return tuple(
         {
             generator.name: _generate_value(generator, rng)
@@ -420,6 +478,28 @@ def generate_inputs(
         }
         for _ in range(property_spec.cases)
     )
+
+
+def generate_sequences(
+    property_spec: PropertySpec, *, seed: int
+) -> tuple[tuple[dict[str, Any], ...], ...]:
+    """Generate independent deterministic command sequences for stateful properties."""
+    if property_spec.mode != "stateful":
+        raise TwinSpecError("generate_sequences() requires mode='stateful'.")
+    digest = hashlib.sha256(property_spec.name.encode("utf-8")).digest()
+    property_seed = seed ^ int.from_bytes(digest[:8], "big")
+    rng = random.Random(property_seed)
+    sequences = []
+    for _ in range(property_spec.cases):
+        length = rng.randint(property_spec.min_steps, property_spec.max_steps)
+        sequences.append(tuple(
+            {
+                generator.name: _generate_value(generator, rng)
+                for generator in property_spec.generators
+            }
+            for _ in range(length)
+        ))
+    return tuple(sequences)
 
 
 def _rifai_string(value: str) -> str:
@@ -433,7 +513,7 @@ def _rifai_string(value: str) -> str:
     return '"' + "".join(replacements.get(char, char) for char in value) + '"'
 
 
-def _literal(value: int | float | bool | str) -> str:
+def _literal(value: Any) -> str:
     if type(value) is bool:
         return "true" if value else "false"
     if type(value) is int:
@@ -445,7 +525,18 @@ def _literal(value: int | float | bool | str) -> str:
         else:
             rendered += ".0"
         return rendered
-    return _rifai_string(value)
+    if isinstance(value, str):
+        return _rifai_string(value)
+    if isinstance(value, (list, tuple)):
+        return "[" + ", ".join(_literal(item) for item in value) + "]"
+    if isinstance(value, ConstructorValue):
+        name = value.type_name
+        if value.variant:
+            name += "." + value.variant
+        if value.arguments:
+            return name + "(" + ", ".join(_literal(item) for item in value.arguments) + ")"
+        return name
+    raise TwinSpecError(f"Cannot render generated value of type {type(value).__name__}.")
 
 
 def render_expression(

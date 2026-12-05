@@ -398,6 +398,24 @@ def load_suite(path: str | Path, *, cases_override: int | None = None) -> SuiteS
         if len(generator_names) != len(set(generator_names)):
             raise TwinSpecError(f"Property {name!r} has duplicate generator names.")
 
+        if mode == "stateful":
+            transition_names = _state_transition_names(state_transition)
+            unknown_transition_names = sorted(transition_names - {"state"} - set(generator_names))
+            if unknown_transition_names:
+                raise TwinSpecError(
+                    f"State transition in {name!r} references unknown generator(s): "
+                    + ", ".join(unknown_transition_names) + "."
+                )
+            non_numeric_names = sorted(
+                item for item in transition_names - {"state"}
+                if next(generator for generator in generators if generator.name == item).kind
+                not in {"int", "float"}
+            )
+            if non_numeric_names:
+                raise TwinSpecError(
+                    "Numeric state_transition cannot use non-numeric generator(s): "
+                    + ", ".join(non_numeric_names) + "."
+                )
         placeholders = set(_PLACEHOLDER.findall(expression))
         available_names = set(generator_names)
         if mode == "stateful":
@@ -434,6 +452,103 @@ def load_suite(path: str | Path, *, cases_override: int | None = None) -> SuiteS
         )
 
     return SuiteSpec(suite_path, suite_name, tuple(properties))
+
+
+
+def _state_transition_names(expression: str) -> set[str]:
+    """Validate a deliberately small arithmetic model language using Python's AST."""
+    try:
+        tree = ast.parse(expression, mode="eval")
+    except SyntaxError as exc:
+        raise TwinSpecError(f"Invalid state_transition expression: {exc.msg}.") from exc
+    allowed_nodes = (
+        ast.Expression, ast.BinOp, ast.UnaryOp, ast.Name, ast.Constant,
+        ast.Add, ast.Sub, ast.Mult, ast.Div, ast.FloorDiv, ast.Mod,
+        ast.UAdd, ast.USub, ast.Load,
+    )
+    for node in ast.walk(tree):
+        if not isinstance(node, allowed_nodes):
+            raise TwinSpecError(
+                "state_transition supports only numeric names, constants, unary signs, "
+                "and +, -, *, /, //, % operators."
+            )
+        if isinstance(node, ast.Constant) and (
+            type(node.value) not in {int, float}
+            or (isinstance(node.value, float) and not math.isfinite(node.value))
+        ):
+            raise TwinSpecError("state_transition constants must be finite numbers.")
+    return {node.id for node in ast.walk(tree) if isinstance(node, ast.Name)}
+
+
+def _evaluate_numeric_node(node: ast.AST, values: dict[str, int | float]) -> int | float:
+    if isinstance(node, ast.Expression):
+        return _evaluate_numeric_node(node.body, values)
+    if isinstance(node, ast.Constant):
+        return node.value
+    if isinstance(node, ast.Name):
+        return values[node.id]
+    if isinstance(node, ast.UnaryOp):
+        value = _evaluate_numeric_node(node.operand, values)
+        return value if isinstance(node.op, ast.UAdd) else -value
+    if isinstance(node, ast.BinOp):
+        left = _evaluate_numeric_node(node.left, values)
+        right = _evaluate_numeric_node(node.right, values)
+        try:
+            if isinstance(node.op, ast.Add):
+                result = left + right
+            elif isinstance(node.op, ast.Sub):
+                result = left - right
+            elif isinstance(node.op, ast.Mult):
+                result = left * right
+            elif isinstance(node.op, ast.Div):
+                result = left / right
+            elif isinstance(node.op, ast.FloorDiv):
+                result = left // right
+            elif isinstance(node.op, ast.Mod):
+                result = left % right
+            else:
+                raise TwinSpecError("Unsupported state_transition operator.")
+        except (ArithmeticError, OverflowError) as exc:
+            raise TwinSpecError(f"state_transition could not be evaluated: {exc}") from exc
+        return result
+    raise TwinSpecError("Unsupported node in state_transition expression.")
+
+
+def _apply_state_model(
+    property_spec: PropertySpec,
+    sequence: Sequence[dict[str, Any]],
+) -> tuple[dict[str, Any], ...]:
+    """Recompute expected model snapshots for every transition in order."""
+    if property_spec.state_initial is None or not property_spec.state_transition:
+        raise TwinSpecError(f"Stateful property {property_spec.name!r} has no numeric state model.")
+    tree = ast.parse(property_spec.state_transition, mode="eval")
+    state: int | float = property_spec.state_initial
+    result: list[dict[str, Any]] = []
+    for raw_step in sequence:
+        step = dict(raw_step)
+        step["model"] = state
+        environment: dict[str, int | float] = {"state": state}
+        for name, value in step.items():
+            if name == "model":
+                continue
+            if type(value) not in {int, float}:
+                # Non-numeric inputs may still be used by the Rifa'i program;
+                # they simply cannot participate in the numeric reference model.
+                continue
+            environment[name] = value
+        try:
+            state = _evaluate_numeric_node(tree, environment)
+        except KeyError as exc:
+            raise TwinSpecError(
+                f"state_transition references unavailable numeric value {exc.args[0]!r}."
+            ) from exc
+        if type(state) is int and state.bit_length() > 1_000_000:
+            raise TwinSpecError("state_transition exceeded the model integer bit limit.")
+        if type(state) is float and not math.isfinite(state):
+            raise TwinSpecError("state_transition produced a non-finite model state.")
+        result.append(step)
+    return tuple(result)
+
 
 
 def _generate_value(generator: GeneratorSpec, rng: random.Random) -> Any:
@@ -517,13 +632,14 @@ def generate_sequences(
     sequences = []
     for _ in range(property_spec.cases):
         length = rng.randint(property_spec.min_steps, property_spec.max_steps)
-        sequences.append(tuple(
+        raw_sequence = tuple(
             {
                 generator.name: _generate_value(generator, rng)
                 for generator in property_spec.generators
             }
             for _ in range(length)
-        ))
+        )
+        sequences.append(_apply_state_model(property_spec, raw_sequence))
     return tuple(sequences)
 
 

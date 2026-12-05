@@ -938,15 +938,15 @@ def render_markdown(document: Mapping[str, Any]) -> str:
         lines.extend(["", "## Findings", ""])
         for check, finding in findings:
             lines.append(
-                f"- **{finding['severity'].upper()} \`{finding['code']}\`** "
-                f"in \`{finding['path'] or check['path']}\`: {finding['message']}"
+                f"- **{finding['severity'].upper()} `{finding['code']}`** "
+                f"in `{finding['path'] or check['path']}`: {finding['message']}"
             )
     lines.extend(["", "## Reproducibility", ""])
     configuration = document["configuration"]
     lines.append(
-        f"- Seed: \`{configuration['seed']}\`; targets: \`{', '.join(configuration['targets'])}\`."
+        f"- Seed: `{configuration['seed']}`; targets: `{', '.join(configuration['targets'])}`."
     )
-    lines.append(f"- Python: \`{document['environment']['python_version']}\` on \`{document['environment']['platform']}\`.")
+    lines.append(f"- Python: `{document['environment']['python_version']}` on `{document['environment']['platform']}`.")
     return "\n".join(lines) + "\n"
 
 

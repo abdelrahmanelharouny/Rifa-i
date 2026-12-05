@@ -66,7 +66,7 @@ def test_phase51_generic_collection_bytecode_and_ir_round_trip():
     ("source", "message"),
     [
         (
-            'import "@std/collections"; let values = set_new<int[]>();',
+            'import "@std/collections"; let values = set_new<int[]>([]);',
             "does not satisfy constraint 'Equatable'",
         ),
         (
@@ -74,7 +74,7 @@ def test_phase51_generic_collection_bytecode_and_ir_round_trip():
             "does not satisfy constraint 'Ordered'",
         ),
         (
-            'import "@std/collections"; let values = map_new<int[], string>();',
+            'import "@std/collections"; let values = map_new<int[], string>([], []);',
             "does not satisfy constraint 'Equatable'",
         ),
     ],

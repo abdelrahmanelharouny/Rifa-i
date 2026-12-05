@@ -1,4 +1,27 @@
-// Common typed and generic operations for Rifa'i arrays.
+// Advanced generic algorithms and collection containers for typed Rifa'i arrays.
+import "@std/option";
+
+// Generic value shapes used by zip() and enumerate().
+pub struct Pair<T: Display, U: Display> {
+    first: T,
+    second: U,
+}
+pub struct Indexed<T: Display> {
+    index: int,
+    value: T,
+}
+
+// Mutable generic collection containers. Their backing arrays retain the
+// ordinary Rifa'i array ownership and runtime behavior.
+pub struct Stack<T: Display> { items: T[] }
+pub struct Queue<T: Display> { items: T[] }
+pub struct Set<T: Display + Equatable> { items: T[] }
+pub struct Map<K: Display + Equatable, V: Display> {
+    keys: K[],
+    values: V[],
+}
+
+// Existing Phase 39 API remains available.
 pub fn contains_int(values: int[], target: int) -> bool {
     let index: int = 0;
     while (index < len(values)) { if (values[index] == target) { return true; } index = index + 1; }
@@ -20,7 +43,8 @@ pub fn max_int(values: int[]) -> int {
     while (index < len(values)) { if (values[index] > maximum) { maximum = values[index]; } index = index + 1; }
     return maximum;
 }
-// Generic algorithms keep element types checked at compile time.
+
+// Generic array transformations.
 pub fn map<T: Display, U: Display>(values: T[], transform: fn(T) -> U) -> U[] {
     let mapped: U[] = []; let index: int = 0;
     while (index < len(values)) { push(mapped, transform(values[index])); index = index + 1; }
@@ -71,24 +95,405 @@ pub fn concat<T: Display>(left: T[], right: T[]) -> T[] {
     while (index < len(right)) { push(combined, right[index]); index = index + 1; }
     return combined;
 }
-pub fn unique_int(values: int[]) -> int[] {
-    let unique: int[] = []; let index: int = 0;
+
+// Generic lookup operations. Missing indexes are represented by Option<T>.
+pub fn get<T: Display>(values: T[], index: int) -> Option<T> {
+    if (index < 0 or index >= len(values)) { return Option<T>.None; }
+    return Option<T>.Some(values[index]);
+}
+pub fn first<T: Display>(values: T[]) -> Option<T> {
+    if (len(values) == 0) { return Option<T>.None; }
+    return Option<T>.Some(values[0]);
+}
+pub fn last<T: Display>(values: T[]) -> Option<T> {
+    if (len(values) == 0) { return Option<T>.None; }
+    return Option<T>.Some(values[len(values) - 1]);
+}
+pub fn find<T: Display>(values: T[], predicate: fn(T) -> bool) -> Option<T> {
+    let index: int = 0;
     while (index < len(values)) {
-        if (not contains_int(unique, values[index])) { push(unique, values[index]); }
+        let value: T = values[index];
+        if (predicate(value)) { return Option<T>.Some(value); }
         index = index + 1;
     }
-    return unique;
+    return Option<T>.None;
 }
-// Stable ascending insertion sort; input is never mutated.
-pub fn sort_int(values: int[]) -> int[] {
-    let sorted: int[] = []; let index: int = 0;
+pub fn find_index<T: Display>(values: T[], predicate: fn(T) -> bool) -> int {
+    let index: int = 0;
     while (index < len(values)) {
-        let value: int = values[index]; let insertion: int = len(sorted);
+        if (predicate(values[index])) { return index; }
+        index = index + 1;
+    }
+    return -1;
+}
+pub fn contains<T: Equatable>(values: T[], target: T) -> bool {
+    let index: int = 0;
+    while (index < len(values)) {
+        if (values[index] == target) { return true; }
+        index = index + 1;
+    }
+    return false;
+}
+pub fn index_of<T: Equatable>(values: T[], target: T) -> int {
+    let index: int = 0;
+    while (index < len(values)) {
+        if (values[index] == target) { return index; }
+        index = index + 1;
+    }
+    return -1;
+}
+pub fn unique<T: Equatable + Display>(values: T[]) -> T[] {
+    let result: T[] = []; let index: int = 0;
+    while (index < len(values)) {
+        if (not contains<T>(result, values[index])) { push(result, values[index]); }
+        index = index + 1;
+    }
+    return result;
+}
+pub fn unique_int(values: int[]) -> int[] { return unique<int>(values); }
+
+// Safe positional edits. insert_at returns false for an invalid insertion point;
+// remove_at returns None when the requested element does not exist.
+pub fn insert_at<T: Display>(values: T[], index: int, value: T) -> bool {
+    if (index < 0 or index > len(values)) { return false; }
+    let old_length: int = len(values);
+    push(values, value);
+    let cursor: int = old_length;
+    while (cursor > index) {
+        values[cursor] = values[cursor - 1];
+        cursor = cursor - 1;
+    }
+    values[index] = value;
+    return true;
+}
+pub fn remove_at<T: Display>(values: T[], index: int) -> Option<T> {
+    if (index < 0 or index >= len(values)) { return Option<T>.None; }
+    let removed: T = values[index];
+    let cursor: int = index + 1;
+    while (cursor < len(values)) {
+        values[cursor - 1] = values[cursor];
+        cursor = cursor + 1;
+    }
+    pop(values);
+    return Option<T>.Some(removed);
+}
+pub fn copy<T: Display>(values: T[]) -> T[] {
+    let result: T[] = []; let index: int = 0;
+    while (index < len(values)) { push(result, values[index]); index = index + 1; }
+    return result;
+}
+
+// Bounded array views are returned as new arrays and never mutate the input.
+pub fn take<T: Display>(values: T[], count: int) -> T[] {
+    let result: T[] = []; let limit: int = count;
+    if (limit < 0) { limit = 0; }
+    if (limit > len(values)) { limit = len(values); }
+    let index: int = 0;
+    while (index < limit) { push(result, values[index]); index = index + 1; }
+    return result;
+}
+pub fn drop<T: Display>(values: T[], count: int) -> T[] {
+    let result: T[] = []; let start: int = count;
+    if (start < 0) { start = 0; }
+    if (start > len(values)) { start = len(values); }
+    let index: int = start;
+    while (index < len(values)) { push(result, values[index]); index = index + 1; }
+    return result;
+}
+pub fn slice<T: Display>(values: T[], start: int, end: int) -> T[] {
+    let result: T[] = [];
+    let first_index: int = start;
+    let last_index: int = end;
+    if (first_index < 0) { first_index = 0; }
+    if (last_index < 0) { last_index = 0; }
+    if (first_index > len(values)) { first_index = len(values); }
+    if (last_index > len(values)) { last_index = len(values); }
+    let index: int = first_index;
+    while (index < last_index) {
+        push(result, values[index]);
+        index = index + 1;
+    }
+    return result;
+}
+pub fn take_while<T: Display>(values: T[], predicate: fn(T) -> bool) -> T[] {
+    let result: T[] = []; let index: int = 0;
+    while (index < len(values) and predicate(values[index])) {
+        push(result, values[index]); index = index + 1;
+    }
+    return result;
+}
+pub fn drop_while<T: Display>(values: T[], predicate: fn(T) -> bool) -> T[] {
+    let result: T[] = []; let index: int = 0;
+    while (index < len(values) and predicate(values[index])) { index = index + 1; }
+    while (index < len(values)) { push(result, values[index]); index = index + 1; }
+    return result;
+}
+pub fn flat_map<T: Display, U: Display>(values: T[], transform: fn(T) -> U[]) -> U[] {
+    let result: U[] = []; let index: int = 0;
+    while (index < len(values)) {
+        let expanded: U[] = transform(values[index]);
+        let inner: int = 0;
+        while (inner < len(expanded)) {
+            push(result, expanded[inner]);
+            inner = inner + 1;
+        }
+        index = index + 1;
+    }
+    return result;
+}
+pub fn partition<T: Display>(values: T[], predicate: fn(T) -> bool) -> T[][] {
+    let matched: T[] = []; let unmatched: T[] = [];
+    let result: T[][] = [];
+    let index: int = 0;
+    while (index < len(values)) {
+        let value: T = values[index];
+        if (predicate(value)) { push(matched, value); }
+        else { push(unmatched, value); }
+        index = index + 1;
+    }
+    push(result, matched);
+    push(result, unmatched);
+    return result;
+}
+
+// Stable ascending sort and bounds; Ordered is currently numeric (int/float).
+pub fn sort<T: Ordered>(values: T[]) -> T[] {
+    let sorted: T[] = []; let index: int = 0;
+    while (index < len(values)) {
+        let value: T = values[index];
+        let insertion: int = len(sorted);
         push(sorted, value);
         while (insertion > 0 and sorted[insertion - 1] > value) {
-            sorted[insertion] = sorted[insertion - 1]; insertion = insertion - 1;
+            sorted[insertion] = sorted[insertion - 1];
+            insertion = insertion - 1;
         }
-        sorted[insertion] = value; index = index + 1;
+        sorted[insertion] = value;
+        index = index + 1;
     }
     return sorted;
+}
+pub fn sort_int(values: int[]) -> int[] { return sort<int>(values); }
+pub fn min_value<T: Ordered + Display>(values: T[]) -> Option<T> {
+    if (len(values) == 0) { return Option<T>.None; }
+    let result: T = values[0]; let index: int = 1;
+    while (index < len(values)) {
+        if (values[index] < result) { result = values[index]; }
+        index = index + 1;
+    }
+    return Option<T>.Some(result);
+}
+pub fn max_value<T: Ordered + Display>(values: T[]) -> Option<T> {
+    if (len(values) == 0) { return Option<T>.None; }
+    let result: T = values[0]; let index: int = 1;
+    while (index < len(values)) {
+        if (values[index] > result) { result = values[index]; }
+        index = index + 1;
+    }
+    return Option<T>.Some(result);
+}
+
+// Shape-changing transforms.
+pub fn zip<T: Display, U: Display>(left: T[], right: U[]) -> Pair<T, U>[] {
+    let result: Pair<T, U>[] = [];
+    let count: int = len(left);
+    if (len(right) < count) { count = len(right); }
+    let index: int = 0;
+    while (index < count) {
+        push(result, Pair<T, U>(left[index], right[index]));
+        index = index + 1;
+    }
+    return result;
+}
+pub fn zip_with<T: Display, U: Display, R: Display>(
+    left: T[], right: U[], combine: fn(T, U) -> R
+) -> R[] {
+    let result: R[] = [];
+    let count: int = len(left);
+    if (len(right) < count) { count = len(right); }
+    let index: int = 0;
+    while (index < count) {
+        push(result, combine(left[index], right[index]));
+        index = index + 1;
+    }
+    return result;
+}
+pub fn enumerate<T: Display>(values: T[]) -> Indexed<T>[] {
+    let result: Indexed<T>[] = []; let index: int = 0;
+    while (index < len(values)) {
+        push(result, Indexed<T>(index, values[index]));
+        index = index + 1;
+    }
+    return result;
+}
+pub fn chunk<T: Display>(values: T[], size: int) -> T[][] {
+    let result: T[][] = [];
+    if (size <= 0) { return result; }
+    let start: int = 0;
+    while (start < len(values)) {
+        let group: T[] = []; let index: int = start;
+        while (index < len(values) and index < start + size) {
+            push(group, values[index]); index = index + 1;
+        }
+        push(result, group);
+        start = start + size;
+    }
+    return result;
+}
+pub fn windows<T: Display>(values: T[], size: int) -> T[][] {
+    let result: T[][] = [];
+    if (size <= 0 or size > len(values)) { return result; }
+    let start: int = 0;
+    while (start + size <= len(values)) {
+        let group: T[] = []; let index: int = start;
+        while (index < start + size) {
+            push(group, values[index]); index = index + 1;
+        }
+        push(result, group);
+        start = start + 1;
+    }
+    return result;
+}
+
+// Generic stack.
+pub fn stack_new<T: Display>(initial: T[]) -> Stack<T> {
+    return Stack<T>(copy<T>(initial));
+}
+pub fn stack_push<T: Display>(stack: Stack<T>, value: T) -> void {
+    push(stack.items, value);
+}
+pub fn stack_pop<T: Display>(stack: Stack<T>) -> Option<T> {
+    if (len(stack.items) == 0) { return Option<T>.None; }
+    return Option<T>.Some(pop(stack.items));
+}
+pub fn stack_peek<T: Display>(stack: Stack<T>) -> Option<T> {
+    if (len(stack.items) == 0) { return Option<T>.None; }
+    return Option<T>.Some(stack.items[len(stack.items) - 1]);
+}
+pub fn stack_len<T: Display>(stack: Stack<T>) -> int { return len(stack.items); }
+pub fn stack_is_empty<T: Display>(stack: Stack<T>) -> bool { return len(stack.items) == 0; }
+pub fn stack_to_array<T: Display>(stack: Stack<T>) -> T[] { return copy<T>(stack.items); }
+
+// Generic FIFO queue. Dequeue shifts the backing array to preserve bounded storage.
+pub fn queue_new<T: Display>(initial: T[]) -> Queue<T> {
+    return Queue<T>(copy<T>(initial));
+}
+pub fn queue_enqueue<T: Display>(queue: Queue<T>, value: T) -> void {
+    push(queue.items, value);
+}
+pub fn queue_dequeue<T: Display>(queue: Queue<T>) -> Option<T> {
+    if (len(queue.items) == 0) { return Option<T>.None; }
+    let value: T = queue.items[0];
+    let index: int = 1;
+    while (index < len(queue.items)) {
+        queue.items[index - 1] = queue.items[index];
+        index = index + 1;
+    }
+    pop(queue.items);
+    return Option<T>.Some(value);
+}
+pub fn queue_peek<T: Display>(queue: Queue<T>) -> Option<T> {
+    if (len(queue.items) == 0) { return Option<T>.None; }
+    return Option<T>.Some(queue.items[0]);
+}
+pub fn queue_len<T: Display>(queue: Queue<T>) -> int { return len(queue.items); }
+pub fn queue_is_empty<T: Display>(queue: Queue<T>) -> bool { return len(queue.items) == 0; }
+pub fn queue_to_array<T: Display>(queue: Queue<T>) -> T[] { return copy<T>(queue.items); }
+
+// Generic set preserves first-insertion order.
+pub fn set_new<T: Display + Equatable>(initial: T[]) -> Set<T> {
+    return Set<T>(unique<T>(initial));
+}
+pub fn set_add<T: Display + Equatable>(set: Set<T>, value: T) -> bool {
+    if (contains<T>(set.items, value)) { return false; }
+    push(set.items, value);
+    return true;
+}
+pub fn set_contains<T: Display + Equatable>(set: Set<T>, value: T) -> bool {
+    return contains<T>(set.items, value);
+}
+pub fn set_remove<T: Display + Equatable>(set: Set<T>, value: T) -> bool {
+    let index: int = index_of<T>(set.items, value);
+    if (index < 0) { return false; }
+    let cursor: int = index + 1;
+    while (cursor < len(set.items)) {
+        set.items[cursor - 1] = set.items[cursor];
+        cursor = cursor + 1;
+    }
+    pop(set.items);
+    return true;
+}
+pub fn set_len<T: Display + Equatable>(set: Set<T>) -> int { return len(set.items); }
+pub fn set_is_empty<T: Display + Equatable>(set: Set<T>) -> bool { return len(set.items) == 0; }
+pub fn set_to_array<T: Display + Equatable>(set: Set<T>) -> T[] { return copy<T>(set.items); }
+
+// Generic insertion-ordered map backed by aligned key and value arrays.
+pub fn map_new<K: Display + Equatable, V: Display>(
+    initial_keys: K[], initial_values: V[]
+) -> Map<K, V> {
+    let result: Map<K, V> = Map<K, V>([], []);
+    let count: int = len(initial_keys);
+    if (len(initial_values) < count) { count = len(initial_values); }
+    let index: int = 0;
+    while (index < count) {
+        let existing: int = index_of<K>(result.keys, initial_keys[index]);
+        if (existing < 0) {
+            push(result.keys, initial_keys[index]);
+            push(result.values, initial_values[index]);
+        } else {
+            result.values[existing] = initial_values[index];
+        }
+        index = index + 1;
+    }
+    return result;
+}
+pub fn map_set<K: Display + Equatable, V: Display>(
+    entries: Map<K, V>, key: K, value: V
+) -> bool {
+    let index: int = index_of<K>(entries.keys, key);
+    if (index >= 0) {
+        entries.values[index] = value;
+        return false;
+    }
+    push(entries.keys, key);
+    push(entries.values, value);
+    return true;
+}
+pub fn map_get<K: Display + Equatable, V: Display>(
+    entries: Map<K, V>, key: K
+) -> Option<V> {
+    let index: int = index_of<K>(entries.keys, key);
+    if (index < 0) { return Option<V>.None; }
+    return Option<V>.Some(entries.values[index]);
+}
+pub fn map_contains_key<K: Display + Equatable, V: Display>(
+    entries: Map<K, V>, key: K
+) -> bool {
+    return index_of<K>(entries.keys, key) >= 0;
+}
+pub fn map_remove<K: Display + Equatable, V: Display>(
+    entries: Map<K, V>, key: K
+) -> bool {
+    let index: int = index_of<K>(entries.keys, key);
+    if (index < 0) { return false; }
+    let cursor: int = index + 1;
+    while (cursor < len(entries.keys)) {
+        entries.keys[cursor - 1] = entries.keys[cursor];
+        entries.values[cursor - 1] = entries.values[cursor];
+        cursor = cursor + 1;
+    }
+    pop(entries.keys);
+    pop(entries.values);
+    return true;
+}
+pub fn map_len<K: Display + Equatable, V: Display>(entries: Map<K, V>) -> int {
+    return len(entries.keys);
+}
+pub fn map_is_empty<K: Display + Equatable, V: Display>(entries: Map<K, V>) -> bool {
+    return len(entries.keys) == 0;
+}
+pub fn map_keys<K: Display + Equatable, V: Display>(entries: Map<K, V>) -> K[] {
+    return copy<K>(entries.keys);
+}
+pub fn map_values<K: Display + Equatable, V: Display>(entries: Map<K, V>) -> V[] {
+    return copy<V>(entries.values);
 }

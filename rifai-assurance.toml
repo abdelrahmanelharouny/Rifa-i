@@ -25,3 +25,8 @@ path = "examples/twinspec/advanced-values.twinspec.toml"
 name = "model-based contracts and invariants"
 kind = "twinspec"
 path = "examples/twinspec/model-contracts.twinspec.toml"
+
+[[checks]]
+name = "Phase 51 advanced generic collections"
+kind = "source"
+path = "examples/phase51_generic_collections.rif"

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.52.0 — Phase 51
+
+- Expanded `@std/collections` with generic safe lookup, equality-based search and de-duplication, insertion/removal, copying, bounded slicing, predicate slicing, flat-map, partition, zip/zip-with, enumerate, chunk, windows, and stable numeric sort/min/max operations.
+- Added generic `Pair<T,U>` and `Indexed<T>` result shapes plus mutable Stack, Queue, Set, and insertion-ordered Map containers backed by the existing typed-array runtime.
+- Added VM/Native parity, bytecode/IR round-trip, generic-bound rejection, and full acceptance-example coverage.
+- Preserved all Phase 39 collection function names and behavior; no source grammar, compiler, bytecode v8, runtime/ABI, package protocol, or mandatory dependency changes.
+
 ## 0.51.0 — Phase 50
 
 - Added named precondition, postcondition, and invariant contracts to TwinSpec while retaining suite format v1 compatibility.

@@ -52,10 +52,11 @@ Rifa'i (.rif) is a custom statically typed programming language with a Python-ho
 - **Phase 45 — Runtime Observability & Diagnostics (Complete):** Adds opt-in VM profiling, bounded per-instruction traces, per-opcode/function/source-line counters, Chrome Trace export, and source-aware runtime call stacks with partial failure profiles. No language syntax, runtime semantics, bytecode v8, or native ABI changes. See [the observability guide](docs/runtime-observability.md) and [Phase 45 report](docs/phase45-report.md).
 - **Phase 46 — Performance Analysis & Optimization Intelligence (Complete):** Adds profile-driven hotspot ranking, evidence-labeled optimization leads, robust timing dispersion (median absolute deviation), and environment-aware benchmark comparison for VM/compiler and native measurements. No automatic code rewriting or machine-dependent performance claims. See [the performance guide](docs/performance-intelligence.md) and [Phase 46 report](docs/phase46-report.md).
 - **Phase 47 — Release Candidate & Production Acceptance (Implementation complete; owner release gates remain):** Adds an executable release audit, strict published-release preflight, explicit legal/publisher/branch-protection/local acceptance gates, and a clean-machine checklist. No language or runtime compatibility changes. See [the production acceptance guide](docs/production-acceptance.md) and [Phase 47 report](docs/phase47-report.md).
+- **Phase 48 — Assurance Engine Architecture & TwinSpec Integration (Complete):** Adds `rifai assure` and `rifai-assure`, a strict project assurance manifest, safe discovery, compiler/bytecode/VM and optional Native checks, unified TwinSpec and golden-test results, and versioned JSON/Markdown reports. Tooling-only: no source syntax, bytecode v8, runtime semantics, Native ABI, or package protocol changes. See the [Assurance Engine guide](docs/assurance-engine.md) and [Phase 48 report](docs/phase48-report.md).
 
 ## Releases
 
-The current development version is **0.48.0**. Release tags use the form `vX.Y.Z`; see [the release process](docs/release-process.md) for building, verifying, and publishing Python distributions and the VS Code extension. The package requires Python 3.11 or newer. The 1.0 candidate language surface remains feature-frozen; TwinSpec, Phase 44 security checks, and Phase 45/46 profiling and performance analysis are tooling-only layers.
+The current development version is **0.49.0**. Release tags use the form `vX.Y.Z`; see [the release process](docs/release-process.md) for building, verifying, and publishing Python distributions and the VS Code extension. The package requires Python 3.11 or newer. The 1.0 candidate language surface remains feature-frozen; TwinSpec, Phase 44 security checks, Phase 45/46 profiling, and Phase 48 Assurance Engine are tooling-only layers.
 
 ## License
 
@@ -67,6 +68,9 @@ The Rifa'i Python distribution is licensed under the **MIT License**. The SPDX l
 python -m venv .venv
 # Activate the environment, then:
 pip install -e ".[dev]"
+
+# Run the project Assurance Engine (uses rifai-assurance.toml when present)
+rifai assure .
 
 # Scaffold a new Rifa'i project (see docs/package-manager.md for the full workflow)
 rifai pkg new weather-app
@@ -193,6 +197,7 @@ python -m pytest -v
 | rifai format file.rif [--write] [--check] [-o output] | Format or validate source formatting |
 | rifai test [path] [-v] | Run Rifa'i language smoke/golden tests |
 | rifai twinspec suite.toml [--targets vm,native] [--seed N] [--cases N] | Run deterministic properties and compare selected execution backends |
+| rifai assure [path] [--targets vm,native] [--format text,json,markdown] [-o report] | Run configured language, source, and TwinSpec checks with one versioned assurance report |
 | rifai pkg init / new / add / remove / install / update / build / publish / search / info / verify; rifai pkg workspace list / graph / check / build | Manage packages, build artifacts, dependencies, lockfiles, workspaces, and registries |
 
 ## Package Manager and Standard Library

@@ -260,8 +260,8 @@ class SemanticAnalyzer:
             return set(actual.effects).issubset(expected.effects)
         return False
 
-    def _error(self, span: SourceSpan, message: str) -> None
-:        self._diagnostics.append(
+    def _error(self, span: SourceSpan, message: str) -> None:
+        self._diagnostics.append(
             Diagnostic(
                 phase=DiagnosticPhase.SEMANTIC,
                 message=message,

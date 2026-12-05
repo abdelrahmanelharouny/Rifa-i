@@ -179,6 +179,10 @@ class EffectAnalyzer:
             for node in _walk_nodes(root, skip_lambdas=True):
                 if isinstance(node, PrintStatement):
                     effects.add("ConsoleWrite")
+                elif isinstance(node, VariableDeclaration):
+                    symbol = semantic.variable_bindings.get(id(node))
+                    if symbol is not None and symbol.is_global:
+                        effects.add("State")
                 elif isinstance(node, (IndexAssignmentStatement, MemberAssignmentStatement)):
                     effects.add("State")
                 elif isinstance(node, AssignmentStatement):

@@ -196,8 +196,10 @@ The repository Assurance job runs the project checks once, validates the
 resulting JSON report, appends its Markdown rendering to the GitHub Actions
 job summary, and uploads the JSON/Markdown report together with TwinSpec
 reports and failure reproducers. The downloadable artifact is retained for
-14 days. The validator uses only the Python standard library and the installed
-Rifa'i package; no new runtime or development dependency is required.
+14 days. The validator's semantic checks use the Python standard library and the
+installed Rifa'i package. CI additionally validates emitted documents against
+the published Draft 2020-12 JSON Schema using the `jsonschema` package from
+the optional `dev` extra; it is not a runtime dependency.
 
 ## Scope and limitations
 
@@ -211,3 +213,25 @@ The source-check runner currently uses the documented VM and Native execution
 paths with file I/O disabled. Projects requiring file-system integration should
 exercise that capability in dedicated tests with an explicit test sandbox.
 Native and VM resource counters are not treated as numerically interchangeable.
+
+
+## Phase 53 compatibility and dual-backend evidence
+
+The repository manifest now requests both `vm` and `native`. Source checks
+run against both backends when a supported C11 compiler is available, compare
+program output, and retain backend-specific evidence. The existing Windows
+Native runtime job remains an independent platform check.
+
+The v1 report reader accepts pre-Phase-52 documents (without provenance
+metadata), Phase-52 metadata documents, and current reports. The format ID
+remains `rifai.assurance.report.v1`; new optional metadata does not make older
+v1 documents unreadable. Reports that include metadata are validated against
+its timestamp, configuration and manifest digests, CI/Git identity, and
+effective parameters. When Native is selected, the effective parameters also
+record the resolved compiler executable, path, and version when available;
+this identity participates in the configuration fingerprint.
+
+The JSON Schema intentionally leaves the provenance metadata property
+optional for v1 compatibility. New Phase 53 CI output is expected to include
+it, and CI validates each emitted report against the schema as well as the
+semantic validator.

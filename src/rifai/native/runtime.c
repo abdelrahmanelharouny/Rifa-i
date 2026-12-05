@@ -69,6 +69,9 @@
 #ifndef RIF_NATIVE_GC_ENABLED
 #define RIF_NATIVE_GC_ENABLED 1
 #endif
+#ifndef RIF_NATIVE_PROFILE
+#define RIF_NATIVE_PROFILE 0
+#endif
 #define RIF_NATIVE_BIG_BASE UINT64_C(4294967296)
 
 typedef struct {
@@ -203,6 +206,129 @@ static size_t rif_integer_constant_capacity = 0;
 
 static void rif_gc_collect(void);
 static size_t rif_utf8_length(const char *text);
+static void rif_profile_write(void);
+
+
+#define RIF_PROFILE_TABLE_SIZE 8192U
+typedef struct {
+    const char *function;
+    size_t line;
+    size_t count;
+} rif_profile_entry;
+
+static rif_profile_entry rif_profile_table[RIF_PROFILE_TABLE_SIZE];
+static size_t rif_profile_event_count = 0;
+static size_t rif_profile_instruction_count = 0;
+static size_t rif_profile_dropped_events = 0;
+static size_t rif_profile_allocation_events = 0;
+static size_t rif_profile_gc_runs = 0;
+static size_t rif_peak_allocated_bytes = 0;
+static size_t rif_peak_call_depth = 0;
+
+static void rif_profile_record(const char *function, size_t line) {
+#if RIF_NATIVE_PROFILE
+    if (function == NULL) return;
+    uint64_t hash = UINT64_C(1469598103934665603);
+    for (const unsigned char *cursor = (const unsigned char *)function; *cursor; ++cursor) {
+        hash ^= (uint64_t)*cursor;
+        hash *= UINT64_C(1099511628211);
+    }
+    hash ^= (uint64_t)line;
+    hash *= UINT64_C(1099511628211);
+    size_t index = (size_t)(hash & (RIF_PROFILE_TABLE_SIZE - 1U));
+    for (size_t probe = 0; probe < RIF_PROFILE_TABLE_SIZE; ++probe) {
+        rif_profile_entry *entry = &rif_profile_table[index];
+        if (entry->function == NULL) {
+            entry->function = function;
+            entry->line = line;
+            entry->count = 1;
+            ++rif_profile_event_count;
+            if (line != 0) ++rif_profile_instruction_count;
+            return;
+        }
+        if (entry->line == line && strcmp(entry->function, function) == 0) {
+            ++entry->count;
+            ++rif_profile_event_count;
+            if (line != 0) ++rif_profile_instruction_count;
+            return;
+        }
+        index = (index + 1U) & (RIF_PROFILE_TABLE_SIZE - 1U);
+    }
+    ++rif_profile_dropped_events;
+#else
+    (void)function;
+    (void)line;
+#endif
+}
+
+static void rif_profile_write_string(FILE *stream, const char *value) {
+    fputc('"', stream);
+    for (const unsigned char *cursor = (const unsigned char *)value; *cursor; ++cursor) {
+        switch (*cursor) {
+            case '"': fputs("\\\"", stream); break;
+            case '\\': fputs("\\\\", stream); break;
+            case '\b': fputs("\\b", stream); break;
+            case '\f': fputs("\\f", stream); break;
+            case '\n': fputs("\\n", stream); break;
+            case '\r': fputs("\\r", stream); break;
+            case '\t': fputs("\\t", stream); break;
+            default:
+                if (*cursor < 0x20) fprintf(stream, "\\u%04x", (unsigned)*cursor);
+                else fputc(*cursor, stream);
+        }
+    }
+    fputc('"', stream);
+}
+
+static void rif_profile_write(void) {
+#if RIF_NATIVE_PROFILE
+    const char *path = getenv("RIFAI_NATIVE_PROFILE");
+    if (path == NULL || *path == '\0') return;
+    FILE *stream = fopen(path, "wb");
+    if (stream == NULL) return;
+    fprintf(stream,
+        "{\n  \"schema\": \"rifai.native.profile.v1\",\n"
+        "  \"status\": \"complete\",\n"
+        "  \"summary\": {\n"
+        "    \"profile_events\": %zu,\n"
+        "    \"source_line_events\": %zu,\n"
+        "    \"executed_steps\": %zu,\n"
+        "    \"max_call_depth\": %zu,\n"
+        "    \"allocation_events\": %zu,\n"
+        "    \"live_allocated_bytes\": %zu,\n"
+        "    \"peak_allocated_bytes\": %zu,\n"
+        "    \"garbage_collection_runs\": %zu,\n"
+        "    \"dropped_profile_events\": %zu\n"
+        "  },\n  \"functions\": [",
+        rif_profile_event_count, rif_profile_instruction_count,
+        rif_executed_steps, rif_peak_call_depth, rif_profile_allocation_events,
+        rif_allocated_bytes, rif_peak_allocated_bytes, rif_profile_gc_runs,
+        rif_profile_dropped_events);
+    bool first = true;
+    for (size_t index = 0; index < RIF_PROFILE_TABLE_SIZE; ++index) {
+        rif_profile_entry *entry = &rif_profile_table[index];
+        if (entry->function == NULL || entry->line != 0) continue;
+        fprintf(stream, "%s{\"name\":", first ? "" : ",");
+        rif_profile_write_string(stream, entry->function);
+        fprintf(stream, ",\"calls\":%zu}", entry->count);
+        first = false;
+    }
+    fputs("],\n  \"source_lines\": [", stream);
+    first = true;
+    for (size_t index = 0; index < RIF_PROFILE_TABLE_SIZE; ++index) {
+        rif_profile_entry *entry = &rif_profile_table[index];
+        if (entry->function == NULL || entry->line == 0) continue;
+        fprintf(stream, "%s{\"function\":", first ? "" : ",");
+        rif_profile_write_string(stream, entry->function);
+        fprintf(stream, ",\"line\":%zu,\"executions\":%zu}",
+                entry->line, entry->count);
+        first = false;
+    }
+    fputs("]\n}\n", stream);
+    fclose(stream);
+#endif
+}
+
 static void rif_validate_string(const char *text);
 
 static void rif_fail(const char *message) {
@@ -395,6 +521,7 @@ static void rif_gc_collect(void) {
     rif_allocation_count = write_index;
     rif_allocated_bytes = live_bytes;
     rif_allocations_since_gc = 0;
+    ++rif_profile_gc_runs;
 #endif
 }
 
@@ -457,6 +584,7 @@ static void rif_enter_function(
     rif_root_top = frame;
     rif_active_stack_slots += slot_count;
     ++rif_call_depth;
+    if (rif_call_depth > rif_peak_call_depth) rif_peak_call_depth = rif_call_depth;
 }
 
 static void rif_leave_function(rif_root_frame *frame) {
@@ -508,6 +636,10 @@ static void *rif_alloc(size_t size) {
     }
     rif_allocations[rif_allocation_count++] = (rif_allocation){memory, size, false, SIZE_MAX};
     rif_allocated_bytes += size;
+    if (rif_allocated_bytes > rif_peak_allocated_bytes) {
+        rif_peak_allocated_bytes = rif_allocated_bytes;
+    }
+    ++rif_profile_allocation_events;
     ++rif_allocations_since_gc;
     return memory;
 }

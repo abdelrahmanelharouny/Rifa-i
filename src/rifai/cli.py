@@ -4,7 +4,10 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
+import subprocess
 import sys
+import tempfile
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -461,6 +464,88 @@ def _run_inspect_command(file_path: Path, output_path: Path | None, *, optimize:
 
 
 
+def _run_native_profile_command(
+    file_path: Path,
+    output_path: Path | None,
+    *,
+    output_format: str,
+    optimize: bool,
+    compiler: str | None,
+) -> int:
+    """Build an instrumented Native executable and export its runtime profile."""
+    if output_format != "json":
+        print("[profile] Native profiling currently supports versioned JSON output only.", file=sys.stderr)
+        return 2
+    if file_path.suffix.lower() != ".rif":
+        print("[profile] Native profiling requires a .rif source file.", file=sys.stderr)
+        return 2
+    source = _read_source(file_path)
+    if source is None:
+        return 1
+    compilation = Compiler(optimize=optimize).compile(
+        source, source_name=str(file_path)
+    )
+    if not compilation.is_success or compilation.ir_module is None:
+        _print_diagnostics(compilation.diagnostics, file_path)
+        return 1
+
+    try:
+        with tempfile.TemporaryDirectory(prefix="rifai-native-profile-") as temp_dir:
+            root = Path(temp_dir)
+            executable = root / ("profile.exe" if os.name == "nt" else "profile")
+            profile_path = root / "native-profile.json"
+            native = NativeCompiler(profile_runtime=True).compile(
+                compilation.ir_module,
+                executable,
+                compiler=compiler,
+                optimization=2,
+            )
+            environment = os.environ.copy()
+            environment["RIFAI_NATIVE_PROFILE"] = str(profile_path)
+            try:
+                process = subprocess.run(
+                    [str(native.executable_path)],
+                    cwd=file_path.resolve().parent,
+                    env=environment,
+                    check=False,
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    timeout=120,
+                )
+                status = "success" if process.returncode == 0 else "error"
+                program_output = process.stdout.replace("\r\n", "\n").replace("\r", "\n").splitlines()
+                diagnostic = process.stderr[-4000:] if process.stderr else ""
+            except subprocess.TimeoutExpired as exc:
+                status = "timeout"
+                program_output = []
+                diagnostic = f"Native execution exceeded 120 seconds: {exc}"
+            if not profile_path.is_file():
+                print("[profile] Native runtime did not emit its profile report.", file=sys.stderr)
+                return 1
+            profile = json.loads(profile_path.read_text(encoding="utf-8"))
+            document = {
+                "schema_version": 1,
+                "backend": "native",
+                "status": status,
+                "program_output": program_output,
+                "profile": profile,
+            }
+            if diagnostic:
+                document["diagnostic"] = diagnostic
+            rendered = json.dumps(document, ensure_ascii=False, indent=2) + "\n"
+            if output_path is None:
+                sys.stdout.write(rendered)
+            else:
+                output_path.parent.mkdir(parents=True, exist_ok=True)
+                output_path.write_text(rendered, encoding="utf-8", newline="\n")
+            return 0 if status == "success" else 1
+    except (NativeBackendError, OSError, ValueError, json.JSONDecodeError) as exc:
+        print(f"[profile] Native profiling failed: {exc}", file=sys.stderr)
+        return 1
+
+
 def _run_profile_command(
     file_path: Path,
     output_path: Path | None,
@@ -468,8 +553,18 @@ def _run_profile_command(
     output_format: str,
     max_trace_events: int,
     optimize: bool,
+    backend: str = "vm",
+    compiler: str | None = None,
 ) -> int:
     """Execute one program and export a bounded aggregate profile/timeline."""
+    if backend == "native":
+        return _run_native_profile_command(
+            file_path,
+            output_path,
+            output_format=output_format,
+            optimize=optimize,
+            compiler=compiler,
+        )
     if file_path.suffix.lower() == ".rif":
         module, _, _ = _compile_source_file(file_path, optimize=optimize)
         if module is None:
@@ -794,10 +889,18 @@ def build_parser() -> argparse.ArgumentParser:
 
     profile_parser = subparsers.add_parser(
         "profile",
-        help="Profile VM execution and export a bounded instruction trace.",
+        help="Profile VM or Native execution and export versioned runtime evidence.",
     )
     profile_parser.add_argument("file", type=Path, help="Path to a .rif source or .rbc bytecode file.")
     profile_parser.add_argument("-o", "--output", type=Path, help="Write the profile document to this path.")
+    profile_parser.add_argument(
+        "--backend", choices=("vm", "native"), default="vm",
+        help="Execution backend to profile (default: vm).",
+    )
+    profile_parser.add_argument(
+        "--compiler", type=str,
+        help="C compiler command for --backend native (defaults to CC, then clang/gcc/cc).",
+    )
     profile_parser.add_argument(
         "--format", choices=("json", "chrome-trace"), default="json",
         help="Output format: versioned JSON or Chrome Trace Event JSON (default: json).",
@@ -1047,6 +1150,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             output_format=args.format,
             max_trace_events=args.max_trace_events,
             optimize=not args.no_optimize,
+            backend=args.backend,
+            compiler=args.compiler,
         )
     if args.command == "analyze-profile":
         return _run_analyze_profile_command(

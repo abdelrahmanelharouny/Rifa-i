@@ -58,3 +58,27 @@ The profiler instance is single-use. A completed execution returns the immutable
 ## Compatibility
 
 The observability API is opt-in and tooling-only. It does not change Rifa'i source syntax, type checking, execution semantics, serialized bytecode v8, the Native C11 ABI, package protocol, or runtime dependencies.
+
+
+## Native C11 profiling (Phase 53)
+
+The Native backend has an opt-in function/source-line profiler. Use:
+
+```powershell
+rifai profile .\examples\hello.rif --backend native --output native-profile.json
+```
+
+A C11 compiler is required. This command builds a profiling-instrumented
+executable in a temporary directory, runs it, and writes a versioned
+`rifai.native.profile.v1` document. The report contains function call counts,
+source-line execution counts, Native instruction-step totals, allocation
+events, managed-heap live/peak byte counts, garbage-collection runs, maximum
+call depth, and the number of dropped profiling entries.
+
+Profiling uses a bounded 8192-entry counter table. If the program touches
+more distinct function/line pairs, the report increments
+`dropped_profile_events`. The profiler counts emitted IR safe-point/source
+events; it is not a machine-instruction sampler or a wall-clock hotspot
+profiler. Profiling adds instrumentation overhead and is deliberately disabled
+for ordinary Native builds. Native currently exports versioned JSON only;
+Chrome Trace output remains a VM capability.

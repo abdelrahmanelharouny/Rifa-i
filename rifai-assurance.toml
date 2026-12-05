@@ -2,7 +2,7 @@
 version = 1
 name = "Rifa'i repository assurance"
 seed = 42
-targets = ["vm"]
+targets = ["vm", "native"]
 minimize = true
 minimize_budget = 64
 

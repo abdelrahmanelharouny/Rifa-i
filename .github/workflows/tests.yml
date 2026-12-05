@@ -477,7 +477,7 @@ jobs:
           assert report["summary"]["total"] == 3, report["summary"]
           assert report["summary"]["pass"] == 3, report["summary"]
           assert {item["kind"] for item in report["checks"]} == {"language-tests", "twinspec"}
-          advanced = next(item for item in report["checks"] if item["name"] == "Advanced composite and stateful TwinSpec")
+          advanced = next(item for item in report["checks"] if item["name"] == "advanced composite and stateful twinspec")
           assert advanced["evidence"]["property_count"] == 2
           assert advanced["evidence"]["total_cases"] == 56
           suite_report = Path(".rifai/assurance/twinspec/advanced-composite-and-stateful-twinspec.json")

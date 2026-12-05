@@ -530,3 +530,113 @@ def test_native_file_write_does_not_require_or_grant_file_read(tmp_path: Path) -
     )
     assert completed.returncode == 0, completed.stderr
     assert (tmp_path / "created.txt").read_text(encoding="utf-8") == "native write"
+
+
+def test_nested_factory_effect_row_does_not_leak_into_returned_curried_closures(
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "factory.txt").write_text("factory input", encoding="utf-8")
+    compiled = _compile(
+        """
+fn make_composer(path: string) -> fn(int)->fn(int)->int {
+    let contents: string = read_text(path);
+    return fn(first: int) -> fn(int)->int {
+        return fn(second: int) -> int {
+            return first + second;
+        };
+    };
+}
+let compose = make_composer("factory.txt");
+let add_ten = compose(10);
+print(add_ten(32));
+"""
+    )
+
+    # Only the factory performs FileRead. Both returned closures are pure.
+    assert compiled.module.required_effects == ("ConsoleWrite", "FileRead")
+    functions = {item.name: item.effects for item in compiled.module.functions}
+    assert functions["make_composer"] == ("FileRead",)
+    assert all(
+        not effects
+        for name, effects in functions.items()
+        if name.startswith("__rifai_lambda_")
+    )
+
+    with pytest.raises(VMRuntimeError, match="FileRead"):
+        VirtualMachine().execute(compiled.module)
+    result = VirtualMachine(capabilities=_read_policy(tmp_path)).execute(compiled.module)
+    assert result.output == ("42",)
+
+    if _native_available():
+        output = tmp_path / (
+            "nested-factory-native.exe"
+            if __import__("os").name == "nt"
+            else "nested-factory-native"
+        )
+        built = NativeCompiler(capabilities=_read_policy(tmp_path)).compile(
+            compiled.ir_module, output, optimization=0
+        )
+        completed = subprocess.run(
+            [str(built.executable_path)],
+            cwd=tmp_path,
+            check=False,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+        )
+        assert completed.returncode == 0, completed.stderr
+        assert completed.stdout.splitlines() == ["42"]
+
+
+def test_effects_on_innermost_returned_closure_survive_curried_factory_calls(
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "secret.txt").write_text("nested read", encoding="utf-8")
+    compiled = _compile(
+        """
+fn make_reader() -> fn(int)->fn(string)->string {
+    return fn(seed: int) -> fn(string)->string {
+        return fn(path: string) -> string {
+            return read_text(path);
+        };
+    };
+}
+let factory = make_reader();
+let reader = factory(1);
+print(reader("secret.txt"));
+"""
+    )
+
+    assert compiled.module.required_effects == ("ConsoleWrite", "FileRead")
+    lambda_effects = [
+        item.effects
+        for item in compiled.module.functions
+        if item.name.startswith("__rifai_lambda_")
+    ]
+    assert () in lambda_effects
+    assert ("FileRead",) in lambda_effects
+
+    with pytest.raises(VMRuntimeError, match="FileRead"):
+        VirtualMachine().execute(compiled.module)
+    result = VirtualMachine(capabilities=_read_policy(tmp_path)).execute(compiled.module)
+    assert result.output == ("nested read",)
+
+    if _native_available():
+        output = tmp_path / (
+            "nested-reader-native.exe"
+            if __import__("os").name == "nt"
+            else "nested-reader-native"
+        )
+        built = NativeCompiler(capabilities=_read_policy(tmp_path)).compile(
+            compiled.ir_module, output, optimization=0
+        )
+        completed = subprocess.run(
+            [str(built.executable_path)],
+            cwd=tmp_path,
+            check=False,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+        )
+        assert completed.returncode == 0, completed.stderr
+        assert completed.stdout.splitlines() == ["nested read"]

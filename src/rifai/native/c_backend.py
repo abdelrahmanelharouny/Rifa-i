@@ -909,8 +909,23 @@ class NativeCompiler:
         if len(operation.inputs) != len(parameters) + 1:
             raise NativeBackendError("Indirect call has an invalid argument count.")
         callable_type = value_types.get(operation.inputs[0])
-        if callable_type is not None and callable_type != operation.operand:
-            raise NativeBackendError("Indirect call operand type does not match its function signature.")
+        if callable_type is not None:
+            actual_signature = _parse_function_type(callable_type)
+            if actual_signature is None:
+                raise NativeBackendError("Indirect call value has a malformed function type.")
+            actual_parameters, actual_result, actual_effects = actual_signature
+            if (
+                actual_parameters != parameters
+                or actual_result != result
+                or (
+                    actual_effects is not None
+                    and declared_effects is not None
+                    and not set(actual_effects).issubset(declared_effects)
+                )
+            ):
+                raise NativeBackendError(
+                    "Indirect call operand type does not satisfy its function effect bound."
+                )
         for index, (value_id, expected) in enumerate(zip(operation.inputs[1:], parameters), start=1):
             actual = value_types.get(value_id)
             if actual is not None and actual != expected:

@@ -512,9 +512,28 @@ class IRVerifier:
                     check_input(index, expected_capture)
         elif opcode is Opcode.CALL_INDIRECT:
             signature = operation.operand
-            if input_types and input_types[0] is not None and input_types[0] != signature:
-                report(f"CALL_INDIRECT in block {block_id} callable signature does not match its operand.")
             parsed = _parse_function_signature(signature)
+            callable_type = input_types[0] if input_types else None
+            if callable_type is not None:
+                actual_signature = _parse_function_signature(callable_type)
+                if actual_signature is None or parsed is None:
+                    report(f"CALL_INDIRECT in block {block_id} callable signature is malformed.")
+                else:
+                    actual_params, actual_result, actual_effects = actual_signature
+                    params_for_call, result_for_call, call_effects = parsed
+                    if (
+                        actual_params != params_for_call
+                        or actual_result != result_for_call
+                        or (
+                            actual_effects is not None
+                            and call_effects is not None
+                            and not set(actual_effects).issubset(call_effects)
+                        )
+                    ):
+                        report(
+                            f"CALL_INDIRECT in block {block_id} callable signature "
+                            "does not satisfy its operand effect bound."
+                        )
             if parsed is not None:
                 params, result_type, _declared_effects = parsed
                 if len(params) + 1 != len(input_types):

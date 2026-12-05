@@ -42,6 +42,11 @@ class EffectAnalysis:
     declared_effects: tuple[tuple[str, tuple[str, ...] | None], ...]
     entry_effects: tuple[str, ...]
     diagnostics: tuple[Diagnostic, ...]
+    indirect_call_effects: tuple[tuple[int, tuple[str, ...]], ...] = ()
+
+    def effects_for_indirect_call(self, expression: ASTNode) -> tuple[str, ...]:
+        """Return the inferred effect row for one indirect call expression."""
+        return dict(self.indirect_call_effects).get(id(expression), ())
 
     def effects_for(self, function_name: str) -> tuple[str, ...]:
         """Return the inferred closed effect row for one function."""
@@ -235,6 +240,9 @@ class EffectAnalyzer:
 
         direct_effects: dict[str, set[str]] = {name: set() for name in units}
         call_edges: dict[str, set[str]] = {name: set() for name in units}
+        indirect_call_targets: dict[
+            int, tuple[tuple[str, ...], tuple[str, ...], bool]
+        ] = {}
         diagnostics: list[Diagnostic] = []
 
         def add_diagnostic(span: SourceSpan, message: str) -> None:
@@ -297,13 +305,30 @@ class EffectAnalyzer:
                                     effects.update(callback_row)
                     indirect = semantic.indirect_call_bindings.get(id(node))
                     if indirect is not None:
-                        indirect_targets = variable_targets.get(id(indirect), set())
+                        indirect_targets = set(variable_targets.get(id(indirect), set()))
                         calls.update(name for name in indirect_targets if name in units)
-                        effects.update(variable_effects.get(id(indirect), set()))
+                        stated = set(variable_effects.get(id(indirect), set()))
                         signature = indirect.rifai_type
-                        if isinstance(signature, FunctionType):
-                            if signature.effects is not None:
-                                effects.update(signature.effects)
+                        if isinstance(signature, FunctionType) and signature.effects is not None:
+                            stated.update(signature.effects)
+                        unresolved = any(name not in units for name in indirect_targets)
+                        has_explicit_row = (
+                            isinstance(signature, FunctionType)
+                            and signature.effects is not None
+                        )
+                        unknown = (
+                            not indirect_targets
+                            and not has_explicit_row
+                            and not stated
+                        ) or unresolved
+                        indirect_call_targets[id(node)] = (
+                            tuple(sorted(indirect_targets)),
+                            tuple(sorted(stated)),
+                            unknown,
+                        )
+                        effects.update(stated)
+                        if unknown:
+                            effects.update(_DYNAMIC_EFFECTS)
                 elif isinstance(node, MethodCallExpression):
                     # Trait dispatch can hide the concrete implementation at this
                     # layer; conservatively expose shared-state behavior.
@@ -349,6 +374,20 @@ class EffectAnalyzer:
         entry_effects = set(entry_direct)
         for target in entry_calls:
             entry_effects.update(inferred.get(target, set()))
+
+        resolved_indirect_effects: list[tuple[int, tuple[str, ...]]] = []
+        for expression_id, (targets, stated, unknown) in indirect_call_targets.items():
+            required = set(stated)
+            for target in targets:
+                if target in inferred:
+                    required.update(inferred[target])
+                else:
+                    required.update(_DYNAMIC_EFFECTS)
+            if unknown:
+                required.update(_DYNAMIC_EFFECTS)
+            resolved_indirect_effects.append(
+                (expression_id, tuple(sorted(required)))
+            )
 
         for span, label, targets, stated, allowed, unknown in effect_constraints:
             required = set(stated)
@@ -400,4 +439,5 @@ class EffectAnalyzer:
             ),
             entry_effects=tuple(sorted(entry_effects)),
             diagnostics=tuple(diagnostics),
+            indirect_call_effects=tuple(sorted(resolved_indirect_effects)),
         )

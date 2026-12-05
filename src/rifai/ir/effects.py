@@ -207,6 +207,8 @@ class IRSideEffectAnalysis:
             cls().effects(operation.opcode).removable_if_dead
             and cls.is_speculatable(operation, value_types)
         )
+
+
     def analyze(self, module: IRModule) -> IRSideEffectSummary:
         """Aggregate effect information across all functions in a module."""
         operations = [
@@ -224,3 +226,181 @@ class IRSideEffectAnalysis:
             potentially_trapping_operations=sum(item.may_trap for item in classified),
             speculatable_operations=sum(item.speculatable for item in classified),
         )
+
+
+@dataclass(frozen=True, slots=True)
+class IRCapabilityEffectResult:
+    """Effect rows reconstructed from optimized IR, plus contract diagnostics."""
+
+    module: IRModule
+    diagnostics: tuple[str, ...]
+
+    @property
+    def is_valid(self) -> bool:
+        return not self.diagnostics
+
+
+_CORE_CAPABILITIES = frozenset({
+    "ConsoleWrite",
+    "FileRead",
+    "FileWrite",
+    "State",
+})
+
+
+def _function_effect_row(signature: object) -> tuple[str, ...] | None:
+    """Extract the outer callable effect row without confusing nested parameters."""
+    if not isinstance(signature, str) or not signature.startswith("fn("):
+        return None
+    depth = 0
+    close = -1
+    for index, character in enumerate(signature[2:], start=2):
+        if character == "(":
+            depth += 1
+        elif character == ")":
+            depth -= 1
+            if depth == 0:
+                close = index
+                break
+    if close < 0 or not signature.startswith("->", close + 1):
+        return None
+    result_type = signature[close + 3:]
+    # A function-valued return type owns its own row. Do not accidentally
+    # reinterpret that nested row as the outer function's effect annotation.
+    if result_type.startswith("fn("):
+        return None
+    marker = result_type.find("!{")
+    if marker < 0:
+        return None
+    if not result_type.endswith("}") or result_type.find("!{", marker + 2) >= 0:
+        return None
+    raw = result_type[marker + 2:-1]
+    effects = tuple(raw.split(",")) if raw else ()
+    if effects != tuple(sorted(set(effects))) or set(effects) - _CORE_CAPABILITIES:
+        return None
+    return effects
+
+
+def infer_ir_effects(module: IRModule) -> IRCapabilityEffectResult:
+    """Rebuild function and entry effect rows from verified, optimized IR.
+
+    The source analyzer provides closed declared contracts. This pass reconstructs
+    actual effects after IR transformations so that lowering never trusts stale
+    pre-optimization summaries. Legacy IR versions retain their original
+    metadata-free behavior.
+    """
+    if not isinstance(module, IRModule):
+        raise TypeError("module must be an IRModule.")
+    from rifai.bytecode.module import EFFECTS_FORMAT_VERSION
+    from rifai.stdlib import BUILTIN_FUNCTIONS, FILE_IO_FUNCTIONS
+
+    if module.format_version < EFFECTS_FORMAT_VERSION:
+        return IRCapabilityEffectResult(module, ())
+
+    functions = {item.name: item for item in module.functions}
+    direct_effects: dict[str, set[str]] = {
+        name: set() for name in functions
+    }
+    call_edges: dict[str, set[str]] = {
+        name: set() for name in functions
+    }
+    diagnostics: list[str] = []
+
+    def scan(function: IRFunction) -> tuple[set[str], set[str]]:
+        effects: set[str] = set()
+        calls: set[str] = set()
+        for block in function.blocks:
+            for operation in block.operations:
+                opcode = operation.opcode
+                operand = operation.operand
+                if opcode is Opcode.PRINT:
+                    effects.add("ConsoleWrite")
+                elif opcode in {
+                    Opcode.STORE_GLOBAL,
+                    Opcode.ARRAY_SET,
+                    Opcode.ARRAY_PUSH,
+                    Opcode.ARRAY_POP,
+                    Opcode.FIELD_SET,
+                }:
+                    effects.add("State")
+                elif opcode is Opcode.CALL:
+                    if not isinstance(operand, str):
+                        effects.update(_CORE_CAPABILITIES)
+                    elif operand in FILE_IO_FUNCTIONS:
+                        effects.add(
+                            "FileWrite" if operand == "write_text" else "FileRead"
+                        )
+                    elif operand in {"push", "pop"}:
+                        effects.add("State")
+                    elif operand in functions:
+                        calls.add(operand)
+                    elif operand in BUILTIN_FUNCTIONS:
+                        # The remaining standard-library intrinsics are pure.
+                        pass
+                    else:
+                        # Unknown host/FFI targets are not allowed to silently
+                        # disappear from the inferred capability set.
+                        effects.update(_CORE_CAPABILITIES)
+                elif opcode is Opcode.CALL_INDIRECT:
+                    row = _function_effect_row(operand)
+                    if row is None:
+                        # An unresolved callback must be treated as maximally
+                        # effectful; source lowering normally supplies an inferred
+                        # row even when its source-level type omitted one.
+                        effects.update(_CORE_CAPABILITIES)
+                    else:
+                        effects.update(row)
+        return effects, calls
+
+    for name, function in functions.items():
+        effects, calls = scan(function)
+        direct_effects[name].update(effects)
+        call_edges[name].update(calls)
+
+    entry_direct, entry_calls = scan(module.main)
+    inferred = {
+        name: set(effects) for name, effects in direct_effects.items()
+    }
+    changed = True
+    while changed:
+        changed = False
+        for name in sorted(functions):
+            combined = set(direct_effects[name])
+            for target in sorted(call_edges[name]):
+                combined.update(inferred.get(target, _CORE_CAPABILITIES))
+            if combined != inferred[name]:
+                inferred[name] = combined
+                changed = True
+
+    declared_rows = dict(module.declared_effects)
+    for name, effects in inferred.items():
+        declared = declared_rows.get(name)
+        if declared is None:
+            continue
+        unknown = sorted(set(declared) - _CORE_CAPABILITIES)
+        if unknown:
+            diagnostics.append(
+                f"IR function '{name}' declares unknown effect(s): {', '.join(unknown)}."
+            )
+        excess = sorted(effects - set(declared))
+        if excess:
+            diagnostics.append(
+                f"IR effect contract violation in '{name}': optimized IR requires "
+                f"{{{', '.join(sorted(effects))}}}, but the declared row is "
+                f"{{{', '.join(declared)}}}; excess effect(s): {', '.join(excess)}."
+            )
+
+    entry_effects = set(entry_direct)
+    for target in entry_calls:
+        entry_effects.update(inferred.get(target, _CORE_CAPABILITIES))
+
+    updated_functions = tuple(
+        replace(function, effects=tuple(sorted(inferred[function.name])))
+        for function in module.functions
+    )
+    updated_module = replace(
+        module,
+        functions=updated_functions,
+        required_effects=tuple(sorted(entry_effects)),
+    )
+    return IRCapabilityEffectResult(updated_module, tuple(diagnostics))

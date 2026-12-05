@@ -49,7 +49,7 @@ from rifai.frontend.ast_nodes import (
 from rifai.frontend.semantic import SemanticResult
 from rifai.frontend.symbol_table import FunctionSymbol, VariableSymbol
 from rifai.frontend.tokens import TokenType
-from rifai.frontend.types import type_name
+from rifai.frontend.types import FunctionType, type_name
 from rifai.ir.model import (
     IRBlock,
     IRBranch,
@@ -249,6 +249,7 @@ class ASTToIR:
         self._constants: list[int | float | bool | str] = []
         self._constant_indices: dict[tuple[type, object], int] = {}
         self._semantic: SemanticResult | None = None
+        self._effect_analysis = None
         self._slots: dict[int, int] = {}
         self._blocks: dict[int, _MutableBlock] = {}
         self._block_order: list[int] = []
@@ -276,6 +277,16 @@ class ASTToIR:
         self._constants = []
         self._constant_indices = {}
         self._semantic = semantic
+        effect_analysis = semantic.effect_analysis
+        if effect_analysis is None:
+            # ASTToIR is a public entry point as well as a Compiler dependency.
+            from rifai.frontend.effect_system import EffectAnalyzer
+
+            effect_analysis = EffectAnalyzer().analyze(program, semantic)
+        if effect_analysis.diagnostics:
+            messages = "; ".join(item.message for item in effect_analysis.diagnostics[:5])
+            raise ValueError("Source effect analysis failed: " + messages)
+        self._effect_analysis = effect_analysis
 
         declarations = tuple(
             item for item in program.declarations
@@ -300,16 +311,6 @@ class ASTToIR:
         )
         main = self._build_main(main_statements, program.span, semantic)
 
-        effect_analysis = semantic.effect_analysis
-        if effect_analysis is None:
-            # ASTToIR is also a public API and may be called with a SemanticResult
-            # produced outside Compiler.compile(). Keep both paths consistent.
-            from rifai.frontend.effect_system import EffectAnalyzer
-
-            effect_analysis = EffectAnalyzer().analyze(program, semantic)
-        if effect_analysis.diagnostics:
-            messages = "; ".join(item.message for item in effect_analysis.diagnostics[:5])
-            raise ValueError("Source effect analysis failed: " + messages)
         functions = [
             replace(
                 function,
@@ -630,6 +631,17 @@ class ASTToIR:
             start_offset=span.start_offset,
             end_offset=span.end_offset,
         )
+
+    def _function_value_type(self, value_type, function_name: str) -> str:
+        """Render a function value with the inferred effects of its concrete target."""
+        if not isinstance(value_type, FunctionType):
+            raise ValueError("Function reference is missing a function type.")
+        if self._effect_analysis is None:
+            raise RuntimeError("ASTToIR has no active effect analysis.")
+        return replace(
+            value_type,
+            effects=self._effect_analysis.effects_for(function_name),
+        ).value
 
     def _type_of(self, expression: Expression) -> str:
         if self._semantic is None:
@@ -1117,6 +1129,10 @@ class ASTToIR:
                 raise RuntimeError("ASTToIR has no active semantic result.")
             referenced_function = self._semantic.function_reference_bindings.get(id(expression))
             if referenced_function is not None:
+                result_type = self._function_value_type(
+                    self._semantic.type_of(expression),
+                    referenced_function.name,
+                )
                 result = self._emit(
                     Opcode.MAKE_CLOSURE,
                     output_type=result_type,
@@ -1132,6 +1148,10 @@ class ASTToIR:
             sources = self._semantic.lambda_capture_sources.get(id(expression), ())
             if function is None:
                 raise ValueError("Missing lambda function metadata.")
+            result_type = self._function_value_type(
+                self._semantic.type_of(expression),
+                function.name,
+            )
             captures = tuple(self._load(item, expression.span) for item in sources)
             result = self._emit(
                 Opcode.MAKE_CLOSURE,
@@ -1278,11 +1298,22 @@ class ASTToIR:
                 if indirect_symbol is not None:
                     closure = self._load(indirect_symbol, SourceSpan.from_token(expression.callee_token))
                     arguments = tuple(self._compile_value(item) for item in expression.arguments)
+                    callable_type = indirect_symbol.rifai_type
+                    if isinstance(callable_type, FunctionType):
+                        indirect_effects = self._effect_analysis.effects_for_indirect_call(
+                            expression
+                        )
+                        callable_signature = replace(
+                            callable_type,
+                            effects=indirect_effects,
+                        ).value
+                    else:
+                        callable_signature = type_name(callable_type)
                     result = self._emit(
                         Opcode.CALL_INDIRECT,
                         (closure, *arguments),
                         output_type=None if result_type == "void" else result_type,
-                        operand=indirect_symbol.rifai_type.value,
+                        operand=callable_signature,
                         span=expression.span,
                     )
                     if result is None and result_type != "void":

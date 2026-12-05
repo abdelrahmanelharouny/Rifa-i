@@ -20,6 +20,7 @@ from rifai.bytecode.module import CLOSURES_FORMAT_VERSION, EFFECTS_FORMAT_VERSIO
 from rifai.capabilities import CapabilityPolicy
 from rifai.cli import main
 from rifai.native import NativeBackendError, NativeCompiler
+from rifai.ir.effects import infer_ir_effects
 from rifai.vm.runtime import BytecodeValidationError, VMRuntimeError
 
 
@@ -236,6 +237,46 @@ let value: string = apply(load_text, "secret.txt");
         and "FileRead" in diagnostic.message
         for diagnostic in result.diagnostics
     )
+
+
+def test_unannotated_pure_callback_does_not_acquire_dynamic_effects() -> None:
+    compiled = _compile(
+        """
+fn increment(value: int) -> int {
+    return value + 1;
+}
+let callback = increment;
+print(callback(41));
+"""
+    )
+    assert compiled.module.required_effects == ("ConsoleWrite",)
+    execution = VirtualMachine().execute(compiled.module)
+    assert execution.output == ("42",)
+
+
+def test_ir_effect_inference_rebuilds_function_and_entry_rows() -> None:
+    compiled = _compile(
+        """
+fn load_config(path: string) -> string!{FileRead} {
+    return read_text(path);
+}
+print(load_config("config.txt"));
+"""
+    )
+    tampered_ir = replace(
+        compiled.ir_module,
+        functions=tuple(
+            replace(function, effects=()) for function in compiled.ir_module.functions
+        ),
+        required_effects=(),
+    )
+    inferred = infer_ir_effects(tampered_ir)
+    assert inferred.is_valid, inferred.diagnostics
+    loader = next(
+        item for item in inferred.module.functions if item.name == "load_config"
+    )
+    assert loader.effects == ("FileRead",)
+    assert inferred.module.required_effects == ("ConsoleWrite", "FileRead")
 
 
 def test_vm_closure_accepts_effect_annotated_function_type_and_enforces_grant(

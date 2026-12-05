@@ -24,13 +24,13 @@ API and the frozen language/runtime contract.
 
 - Added Stack<T> with push, pop, peek, length, emptiness, and array snapshot.
 - Added Queue<T> with enqueue, dequeue, peek, length, emptiness, and snapshot.
-- Added insertion-ordered Set<T> with duplicate suppression and add/remove
+- Added insertion-ordered Set<T>, initialized from a typed array with stable duplicate suppression, and add/remove
   status values.
-- Added insertion-ordered Map<K, V> with key update, safe lookup, key/value
+- Added insertion-ordered Map<K, V>, initialized from parallel typed key/value arrays, with key update, safe lookup, key/value
   snapshots, and removal.
 - Added generic Pair<T, U> and Indexed<T> result structs.
 
-The containers use the existing typed array storage and generic struct
+The generic constructors receive typed initial arrays so existing generic inference rules can determine T, K, and V without language changes. Set and Map normalize their initial values on construction. The containers use the existing typed array storage and generic struct
 specialization. They are not new runtime value types and do not require new
 bytecode instructions.
 

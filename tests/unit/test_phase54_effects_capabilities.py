@@ -216,7 +216,7 @@ print(run());
     assert compiled.effect_analysis is not None
     evidence = compiled.effect_analysis.as_dict()
     assert not any(item["unknown"] for item in evidence["indirect_calls"]), evidence
-    assert compiled.module.required_effects == ("ConsoleWrite",)
+    assert compiled.module.required_effects == ("ConsoleWrite",), evidence
     assert VirtualMachine().execute(compiled.module).output == ("42",)
 
 

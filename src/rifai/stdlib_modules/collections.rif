@@ -355,7 +355,9 @@ pub fn windows<T: Display>(values: T[], size: int) -> T[][] {
 }
 
 // Generic stack.
-pub fn stack_new<T: Display>() -> Stack<T> { return Stack<T>([]); }
+pub fn stack_new<T: Display>(initial: T[]) -> Stack<T> {
+    return Stack<T>(copy<T>(initial));
+}
 pub fn stack_push<T: Display>(stack: Stack<T>, value: T) -> void {
     push(stack.items, value);
 }
@@ -372,7 +374,9 @@ pub fn stack_is_empty<T: Display>(stack: Stack<T>) -> bool { return len(stack.it
 pub fn stack_to_array<T: Display>(stack: Stack<T>) -> T[] { return copy<T>(stack.items); }
 
 // Generic FIFO queue. Dequeue shifts the backing array to preserve bounded storage.
-pub fn queue_new<T: Display>() -> Queue<T> { return Queue<T>([]); }
+pub fn queue_new<T: Display>(initial: T[]) -> Queue<T> {
+    return Queue<T>(copy<T>(initial));
+}
 pub fn queue_enqueue<T: Display>(queue: Queue<T>, value: T) -> void {
     push(queue.items, value);
 }
@@ -396,7 +400,9 @@ pub fn queue_is_empty<T: Display>(queue: Queue<T>) -> bool { return len(queue.it
 pub fn queue_to_array<T: Display>(queue: Queue<T>) -> T[] { return copy<T>(queue.items); }
 
 // Generic set preserves first-insertion order.
-pub fn set_new<T: Display + Equatable>() -> Set<T> { return Set<T>([]); }
+pub fn set_new<T: Display + Equatable>(initial: T[]) -> Set<T> {
+    return Set<T>(unique<T>(initial));
+}
 pub fn set_add<T: Display + Equatable>(set: Set<T>, value: T) -> bool {
     if (contains<T>(set.items, value)) { return false; }
     push(set.items, value);
@@ -421,8 +427,24 @@ pub fn set_is_empty<T: Display + Equatable>(set: Set<T>) -> bool { return len(se
 pub fn set_to_array<T: Display + Equatable>(set: Set<T>) -> T[] { return copy<T>(set.items); }
 
 // Generic insertion-ordered map backed by aligned key and value arrays.
-pub fn map_new<K: Display + Equatable, V: Display>() -> Map<K, V> {
-    return Map<K, V>([], []);
+pub fn map_new<K: Display + Equatable, V: Display>(
+    initial_keys: K[], initial_values: V[]
+) -> Map<K, V> {
+    let result: Map<K, V> = Map<K, V>([], []);
+    let count: int = len(initial_keys);
+    if (len(initial_values) < count) { count = len(initial_values); }
+    let index: int = 0;
+    while (index < count) {
+        let existing: int = index_of<K>(result.keys, initial_keys[index]);
+        if (existing < 0) {
+            push(result.keys, initial_keys[index]);
+            push(result.values, initial_values[index]);
+        } else {
+            result.values[existing] = initial_values[index];
+        }
+        index = index + 1;
+    }
+    return result;
 }
 pub fn map_set<K: Display + Equatable, V: Display>(
     entries: Map<K, V>, key: K, value: V

@@ -463,6 +463,8 @@ def load_suite(path: str | Path, *, cases_override: int | None = None) -> SuiteS
 
 def _state_transition_names(expression: str) -> set[str]:
     """Validate a deliberately small arithmetic model language using Python's AST."""
+    if len(expression) > 512:
+        raise TwinSpecError("state_transition expression is limited to 512 characters.")
     try:
         tree = ast.parse(expression, mode="eval")
     except SyntaxError as exc:
@@ -1128,6 +1130,18 @@ def _shrink_candidates(generator: GeneratorSpec, value: Any) -> tuple[Any, ...]:
             candidates.append(ConstructorValue(value.type_name, arguments, variant.name))
     result: list[Any] = []
     for candidate in candidates:
+        if generator.kind == "int" and not (
+            int(generator.minimum) <= candidate <= int(generator.maximum)
+        ):
+            continue
+        if generator.kind == "float" and not (
+            float(generator.minimum) <= candidate <= float(generator.maximum)
+        ):
+            continue
+        if generator.kind == "string" and not (
+            generator.min_length <= len(candidate) <= generator.max_length
+        ):
+            continue
         if candidate != value and candidate not in result:
             result.append(candidate)
     return tuple(result)

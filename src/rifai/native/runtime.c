@@ -1397,6 +1397,41 @@ static bool rif_type_is_array(const char *type_name) {
     return length >= 2 && type_name[length - 2] == '[' && type_name[length - 1] == ']';
 }
 
+static size_t rif_function_type_base_length(const char *type_name) {
+    if (type_name == NULL || strncmp(type_name, "fn(", 3) != 0) {
+        return type_name == NULL ? 0 : strlen(type_name);
+    }
+    int depth = 0;
+    size_t close = SIZE_MAX;
+    for (size_t index = 2; type_name[index] != '\0'; ++index) {
+        if (type_name[index] == '(') ++depth;
+        else if (type_name[index] == ')') {
+            --depth;
+            if (depth == 0) { close = index; break; }
+        }
+    }
+    if (close == SIZE_MAX || strncmp(type_name + close + 1, "->", 2) != 0) {
+        return strlen(type_name);
+    }
+    const char *result = type_name + close + 3;
+    /* A nested function-valued result owns any row after its own result. */
+    if (strncmp(result, "fn(", 3) == 0) return strlen(type_name);
+    const char *row = strstr(result, "!{");
+    size_t length = strlen(type_name);
+    if (row != NULL && length != 0 && type_name[length - 1] == '}') {
+        return (size_t)(row - type_name);
+    }
+    return length;
+}
+
+static bool rif_function_type_matches(const char *actual, const char *expected) {
+    if (actual == NULL || expected == NULL) return false;
+    size_t actual_length = rif_function_type_base_length(actual);
+    size_t expected_length = rif_function_type_base_length(expected);
+    return actual_length == expected_length &&
+        strncmp(actual, expected, actual_length) == 0;
+}
+
 static bool rif_value_matches(rif_value value, const char *expected) {
     if (strcmp(expected, "int") == 0) return value.kind == RIF_VALUE_INT;
     if (strcmp(expected, "float") == 0) return value.kind == RIF_VALUE_FLOAT;
@@ -1405,7 +1440,7 @@ static bool rif_value_matches(rif_value value, const char *expected) {
     if (strncmp(expected, "fn(", 3) == 0) {
         return value.kind == RIF_VALUE_OBJECT && value.as.object != NULL &&
             value.as.object->kind == RIF_OBJECT_CLOSURE &&
-            strcmp(value.as.object->type_name, expected) == 0;
+            rif_function_type_matches(value.as.object->type_name, expected);
     }
     if (value.kind != RIF_VALUE_OBJECT || value.as.object == NULL) return false;
     rif_object *object = value.as.object;
@@ -1553,7 +1588,7 @@ static rif_value rif_closure_call(
     const rif_value *arguments
 ) {
     if (object == NULL || object->kind != RIF_OBJECT_CLOSURE) rif_fail("indirect call requires a closure");
-    if (strcmp(object->type_name, signature) != 0) rif_fail("indirect closure signature mismatch");
+    if (!rif_function_type_matches(object->type_name, signature)) rif_fail("indirect closure signature mismatch");
     if (argument_count != object->as.closure.arity) rif_fail("indirect call argument count mismatch");
     return object->as.closure.entry(
         argument_count, arguments,

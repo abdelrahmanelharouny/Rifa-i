@@ -265,8 +265,11 @@ fn make_incrementer() -> fn(int)->int {
         return value + 1;
     };
 }
-let increment = make_incrementer();
-print(increment(41));
+fn run() -> int {
+    let increment = make_incrementer();
+    return increment(41);
+}
+print(run());
 """
     )
     assert compiled.module.required_effects == ("ConsoleWrite",)
@@ -284,8 +287,11 @@ fn make_reader() -> fn(string)->string {
         return read_text(path);
     };
 }
-let reader = make_reader();
-print(reader("secret.txt"));
+fn run() -> string {
+    let reader = make_reader();
+    return reader("secret.txt");
+}
+print(run());
 """
     )
     assert compiled.module.required_effects == ("ConsoleWrite", "FileRead")

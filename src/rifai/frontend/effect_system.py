@@ -178,6 +178,24 @@ class EffectAnalyzer:
                     ):
                         stated.update(called.return_type.effects)
                         has_known_row = True
+                invoked = semantic.indirect_call_bindings.get(id(expression))
+                if invoked is not None:
+                    # Calling a closure that itself came from a factory is also
+                    # a callable-producing expression. Follow the known closure
+                    # target(s), then inspect the callable targets they return.
+                    invoked_targets = variable_targets.get(id(invoked), set())
+                    for invoked_name in invoked_targets:
+                        targets.update(
+                            returned_callable_targets.get(invoked_name, set())
+                        )
+                    invoked_type = invoked.rifai_type
+                    if (
+                        isinstance(invoked_type, FunctionType)
+                        and isinstance(invoked_type.return_type, FunctionType)
+                        and invoked_type.return_type.effects is not None
+                    ):
+                        stated.update(invoked_type.return_type.effects)
+                        has_known_row = True
             expression_type = (
                 semantic.expression_types.get(id(expression))
                 if expression is not None else None

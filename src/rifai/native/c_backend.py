@@ -916,13 +916,21 @@ class NativeCompiler:
             raise NativeBackendError(f"Closure target '{target.name}' has an invalid capture count.")
         for index, (value_id, expected) in enumerate(zip(operation.inputs, target.capture_types), start=1):
             actual = value_types.get(value_id)
-            if actual is not None and actual != expected:
+            if actual is not None and not _native_type_compatible(actual, expected):
                 raise NativeBackendError(
                     f"Closure capture {index} for '{target.name}' has type '{actual}', expected '{expected}'."
                 )
         if operation.outputs:
             declared = _parse_function_type(str(operation.outputs[0].type_name))
-            if declared is None or declared[:2] != (target.parameter_types, target.return_type):
+            if (
+                declared is None
+                or len(declared[0]) != len(target.parameter_types)
+                or any(
+                    not _native_type_compatible(actual, expected)
+                    for actual, expected in zip(declared[0], target.parameter_types)
+                )
+                or not _native_type_compatible(target.return_type, declared[1])
+            ):
                 raise NativeBackendError(
                     f"Closure target '{target.name}' does not match its function type."
                 )
@@ -958,14 +966,18 @@ class NativeCompiler:
             )
         for index, (value_id, expected) in enumerate(zip(operation.inputs[1:], parameters), start=1):
             actual = value_types.get(value_id)
-            if actual is not None and actual != expected:
+            if actual is not None and not _native_type_compatible(actual, expected):
                 raise NativeBackendError(
                     f"Indirect call argument {index} has type '{actual}', expected '{expected}'."
                 )
         matching_targets = [
             item for item in module.functions
-            if item.parameter_types == parameters
-            and item.return_type == result
+            if len(item.parameter_types) == len(parameters)
+            and all(
+                _native_type_compatible(actual, expected)
+                for actual, expected in zip(item.parameter_types, parameters)
+            )
+            and _native_type_compatible(item.return_type, result)
             and not (
                 set(item.effects) - set(
                     declared_effects
@@ -1039,7 +1051,7 @@ class NativeCompiler:
                 zip(operation.inputs, target.parameter_types), start=1
             ):
                 actual = value_types.get(value_id)
-                if actual is not None and actual != expected:
+                if actual is not None and not _native_type_compatible(actual, expected):
                     raise NativeBackendError(
                         f"Argument {index} to '{name}' has type '{actual}', expected '{expected}'."
                     )
@@ -1814,7 +1826,7 @@ class NativeCompiler:
                 f"v{output_id} = rif_closure_new({_c_string(signature)}, {adapter}, {len(target_function.parameter_types)}, {len(inputs)}, {captures_expression});"
             ]
         if opcode is Opcode.CALL_INDIRECT:
-            signature = str(operation.operand)
+            signature = _native_canonical_type(str(operation.operand))
             closure_id, *argument_ids = inputs
             boxed_arguments = [
                 _box_expression(value_types[value_id], f"v{value_id}")

@@ -1,0 +1,25 @@
+struct Point { x: int, y: int }
+
+enum GeneratedOption<T: Display> {
+    Some(T),
+    None,
+}
+
+struct Counter {
+    value: int,
+}
+
+let counter = Counter(0);
+
+fn score(values: int[], point: Point, selected: GeneratedOption<int>) -> int {
+    let selected_value = match (selected) {
+        GeneratedOption.Some(value) => value,
+        GeneratedOption.None => 0,
+    };
+    return len(values) + point.x + point.y + selected_value;
+}
+
+fn advance(delta: int) -> int {
+    counter.value = counter.value + delta;
+    return counter.value;
+}

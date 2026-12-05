@@ -20,11 +20,11 @@ fn increment(value: int) -> int {
     return value + 1;
 }
 
-fn apply(operation: fn(int)->int, value: int) -> int {
+fn apply(operation: fn(int)->int!{}, value: int) -> int {
     return operation(value);
 }
 
-let callback: fn(int)->int = increment;
+let callback: fn(int)->int!{} = increment;
 print(callback(41));
 print(apply(increment, 20));
 """
@@ -216,7 +216,7 @@ print(read_string());
 
 def test_generic_function_can_infer_types_from_function_values():
     source = """
-fn apply<T>(operation: fn(T)->T, value: T) -> T {
+fn apply<T>(operation: fn(T)->T!{}, value: T) -> T {
     let invoke = fn(item: T) -> T {
         return operation(item);
     };

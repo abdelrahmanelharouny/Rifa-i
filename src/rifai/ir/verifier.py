@@ -55,6 +55,10 @@ def _parse_function_signature(
         return None
     result = value[close + 3:]
     effects: tuple[str, ...] | None = None
+    # A nested function-valued result owns any row in its suffix. The current
+    # grammar has no separate delimiter for an outer row after a function result.
+    if result.startswith("fn("):
+        return _split_signature_types(value[3:close]), result, None
     marker = result.find("!{")
     if marker >= 0:
         if not result.endswith("}") or result.find("!{", marker + 2) >= 0:
@@ -88,6 +92,35 @@ def _split_signature_types(raw: str) -> tuple[str, ...]:
             start = index + 1
     parts.append(raw[start:])
     return tuple(parts)
+
+
+
+def _type_compatible(actual: str, expected: str) -> bool:
+    """Compare structural types while respecting closed callback effect bounds."""
+    if actual == expected:
+        return True
+    if actual.endswith("[]") and expected.endswith("[]"):
+        return _type_compatible(actual[:-2], expected[:-2])
+    actual_signature = _parse_function_signature(actual)
+    expected_signature = _parse_function_signature(expected)
+    if actual_signature is None or expected_signature is None:
+        return False
+    actual_parameters, actual_result, actual_effects = actual_signature
+    expected_parameters, expected_result, expected_effects = expected_signature
+    if len(actual_parameters) != len(expected_parameters):
+        return False
+    if any(
+        not _type_compatible(actual_item, expected_item)
+        for actual_item, expected_item in zip(actual_parameters, expected_parameters)
+    ):
+        return False
+    if not _type_compatible(actual_result, expected_result):
+        return False
+    # An omitted actual row is inferred at the source call graph, or remains
+    # runtime-guarded at indirect calls. It is not a claim of purity.
+    if expected_effects is None or actual_effects is None:
+        return True
+    return set(actual_effects).issubset(expected_effects)
 
 
 class IRVerifier:
@@ -261,7 +294,9 @@ class IRVerifier:
                 if term.value is not None:
                     record_use(term.value, block.block_id, len(block.operations))
                     actual_type = value_types.get(term.value)
-                    if actual_type is not None and actual_type != function.return_type:
+                    if actual_type is not None and not _type_compatible(
+                        actual_type, function.return_type
+                    ):
                         report(
                             f"return value has type {actual_type}, expected {function.return_type}."
                         )
@@ -395,7 +430,12 @@ class IRVerifier:
         }
 
         def check_output(expected: str | None) -> None:
-            if expected is not None and output_types and output_types[0] not in (None, expected):
+            if (
+                expected is not None
+                and output_types
+                and output_types[0] is not None
+                and not _type_compatible(output_types[0], expected)
+            ):
                 report(
                     f"{opcode.value} in block {block_id} produces {output_types[0]}, "
                     f"expected {expected}."
@@ -404,7 +444,7 @@ class IRVerifier:
         def check_input(index: int, expected: str | None) -> None:
             if expected is not None and index < len(input_types):
                 actual = input_types[index]
-                if actual is not None and actual != expected:
+                if actual is not None and not _type_compatible(actual, expected):
                     report(
                         f"{opcode.value} in block {block_id} expects {expected} input, "
                         f"found {actual}."
@@ -567,7 +607,7 @@ class IRVerifier:
                 report(f"ENUM_NEW_PAYLOAD in block {block_id} has payload arity mismatch.")
             else:
                 for expected, actual in zip(payload_types, input_types):
-                    if actual is not None and actual != expected:
+                    if actual is not None and not _type_compatible(actual, expected):
                         report(
                             f"ENUM_NEW_PAYLOAD in block {block_id} expects payload type "
                             f"{expected}, found {actual}."

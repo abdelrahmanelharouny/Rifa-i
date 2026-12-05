@@ -638,10 +638,15 @@ class ASTToIR:
             raise ValueError("Function reference is missing a function type.")
         if self._effect_analysis is None:
             raise RuntimeError("ASTToIR has no active effect analysis.")
-        return replace(
-            value_type,
-            effects=self._effect_analysis.effects_for(function_name),
-        ).value
+        # The source grammar associates a suffix row with the innermost
+        # function-valued result. Preserve historical nested callable syntax;
+        # effect rows for nested returned closures are carried by that closure.
+        if isinstance(value_type.return_type, FunctionType):
+            return value_type.value
+        effects = self._effect_analysis.effects_for(function_name)
+        if not effects:
+            return value_type.value
+        return replace(value_type, effects=effects).value
 
     def _type_of(self, expression: Expression) -> str:
         if self._semantic is None:

@@ -290,7 +290,12 @@ print(point.x + point.y);
 """
     result = _compile(source)
     from dataclasses import replace
-    bytecode_v5 = replace(result.module, format_version=5)
+    bytecode_v5 = replace(
+        result.module,
+        format_version=5,
+        functions=tuple(replace(function, effects=()) for function in result.module.functions),
+        required_effects=(),
+    )
     restored = BytecodeSerializer.from_bytes(BytecodeSerializer.to_bytes(bytecode_v5))
     assert restored == bytecode_v5
     assert VirtualMachine().execute(restored).output == ("7",)

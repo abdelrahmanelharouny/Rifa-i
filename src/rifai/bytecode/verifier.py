@@ -1021,11 +1021,10 @@ class BytecodeVerifier:
                         if parsed is not None:
                             _parameters, _result, row = parsed
                             # A closed row contributes its declared bound here.
-                            # An omitted row is inferred from known source-level
-                            # closure targets; runtime guards still protect every
-                            # actual effect for untrusted bytecode.
-                            if row is not None:
-                                direct.update(row)
+                            # An omitted row is unresolved at the bytecode boundary,
+                            # so account for every core effect. Runtime guards still
+                            # enforce the actual operation against host grants.
+                            direct.update(dynamic_effects if row is None else row)
                 return direct, calls
 
             for name, function in function_by_name.items():

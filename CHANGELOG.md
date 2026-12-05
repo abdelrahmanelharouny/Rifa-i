@@ -9,6 +9,9 @@
 - Enforced capability requirements at VM entry and at effectful operations; added equivalent Native compiler and generated C runtime guards.
 - Changed CLI file access to deny-by-default; added --file-read-root and --file-write-root, retaining --allow-file-io as a compatibility convenience.
 - No Native ABI v1, FFI ABI v1, package protocol v1, standard-library surface, or runtime third-party dependency changes.
+- Fixed effect inference for nested/curried closure invocations so known pure closures do not acquire unrelated dynamic capabilities; added VM/Native regressions for factory and returned-closure effects.
+- Aligned Python VM and Native file-path validation, rejected dot/traversal/non-portable paths and symlink escapes, and covered independent CLI read/write root grants.
+- Added Phase 54 to the production-acceptance gate and re-established the pre-1.0 baseline at closed effect rows and Bytecode v9 emission with v1–v9 read compatibility.
 ## 0.54.0 — Phase 53
 
 - Added bounded recursive TwinSpec generators and multi-field numeric reference models.

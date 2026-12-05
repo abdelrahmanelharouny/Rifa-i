@@ -120,8 +120,9 @@ def _parse_function_type(
     parameters = _split_signature_types(type_name[3:close])
     result = type_name[close + 3:]
     effects: tuple[str, ...] | None = None
-    if result.startswith("fn("):
-        return parameters, result, None
+    # For a CALL_INDIRECT operand the final effect row bounds the invocation
+    # itself, including callables whose result is another function. Parse the
+    # row before interpreting the nested result signature.
     marker = result.find("!{")
     if marker >= 0:
         if not result.endswith("}") or result.find("!{", marker + 2) >= 0:

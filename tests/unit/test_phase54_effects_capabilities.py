@@ -14,6 +14,7 @@ from rifai.bytecode import (
     CodeChunk,
     Instruction,
     Opcode,
+    BytecodeVerifier,
 )
 from rifai.bytecode.module import CLOSURES_FORMAT_VERSION, EFFECTS_FORMAT_VERSION
 from rifai.capabilities import CapabilityPolicy
@@ -282,7 +283,12 @@ def test_bytecode_verifier_rejects_tampered_entry_effect_metadata(tmp_path: Path
 
     # Effect metadata is verified against the bytecode body; removing the
     # entry header cannot turn a file-reading program into a pure one.
-    with pytest.raises(BytecodeValidationError, match="required_effects under-reports"):
+    verification = BytecodeVerifier().verify(tampered)
+    assert any(
+        "required_effects under-reports" in diagnostic.message
+        for diagnostic in verification.diagnostics
+    )
+    with pytest.raises(BytecodeValidationError):
         VirtualMachine(capabilities=CapabilityPolicy.default()).execute(tampered)
 
 

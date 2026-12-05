@@ -36,7 +36,9 @@ class IRValidationResult:
         return not self.diagnostics
 
 
-def _parse_function_signature(value: str) -> tuple[tuple[str, ...], str] | None:
+def _parse_function_signature(
+    value: str,
+) -> tuple[tuple[str, ...], str, tuple[str, ...] | None] | None:
     if not isinstance(value, str) or not value.startswith("fn("):
         return None
     depth = 0
@@ -51,7 +53,19 @@ def _parse_function_signature(value: str) -> tuple[tuple[str, ...], str] | None:
                 break
     if close < 0 or not value.startswith("->", close + 1):
         return None
-    return _split_signature_types(value[3:close]), value[close + 3:]
+    result = value[close + 3:]
+    effects: tuple[str, ...] | None = None
+    marker = result.find("!{")
+    if marker >= 0:
+        if not result.endswith("}") or result.find("!{", marker + 2) >= 0:
+            return None
+        row = result[marker + 2:-1]
+        effects = tuple(row.split(",")) if row else ()
+        allowed = {"ConsoleWrite", "FileRead", "FileWrite", "State"}
+        if effects != tuple(sorted(set(effects))) or set(effects) - allowed:
+            return None
+        result = result[:marker]
+    return _split_signature_types(value[3:close]), result, effects
 
 
 def _split_signature_types(raw: str) -> tuple[str, ...]:
@@ -59,7 +73,7 @@ def _split_signature_types(raw: str) -> tuple[str, ...]:
         return ()
     parts: list[str] = []
     start = 0
-    paren = square = angle = 0
+    paren = square = angle = curly = 0
     for index, character in enumerate(raw):
         if character == "(": paren += 1
         elif character == ")": paren -= 1
@@ -67,7 +81,9 @@ def _split_signature_types(raw: str) -> tuple[str, ...]:
         elif character == "]": square -= 1
         elif character == "<": angle += 1
         elif character == ">": angle -= 1
-        elif character == "," and paren == square == angle == 0:
+        elif character == "{": curly += 1
+        elif character == "}": curly -= 1
+        elif character == "," and paren == square == angle == curly == 0:
             parts.append(raw[start:index])
             start = index + 1
     parts.append(raw[start:])
@@ -473,8 +489,25 @@ class IRVerifier:
         elif opcode is Opcode.MAKE_CLOSURE:
             target = functions.get(operation.operand)
             if target is not None:
-                expected = "fn(" + ",".join(target.parameter_types) + ")->" + target.return_type
-                check_output(expected)
+                actual_signature = output_types[0] if output_types else None
+                parsed = _parse_function_signature(actual_signature or "")
+                if parsed is None:
+                    report(f"MAKE_CLOSURE in block {block_id} produces an invalid function type.")
+                else:
+                    parameters, result, declared_effects = parsed
+                    if parameters != target.parameter_types or result != target.return_type:
+                        report(
+                            f"MAKE_CLOSURE in block {block_id} produces {actual_signature}, "
+                            "which does not match its target signature."
+                        )
+                    elif (
+                        declared_effects is not None
+                        and not set(target.effects).issubset(declared_effects)
+                    ):
+                        report(
+                            f"MAKE_CLOSURE in block {block_id} declares an effect row "
+                            "that excludes effects inferred for its target."
+                        )
                 for index, expected_capture in enumerate(target.capture_types):
                     check_input(index, expected_capture)
         elif opcode is Opcode.CALL_INDIRECT:
@@ -483,7 +516,7 @@ class IRVerifier:
                 report(f"CALL_INDIRECT in block {block_id} callable signature does not match its operand.")
             parsed = _parse_function_signature(signature)
             if parsed is not None:
-                params, result_type = parsed
+                params, result_type, _declared_effects = parsed
                 if len(params) + 1 != len(input_types):
                     report(f"CALL_INDIRECT in block {block_id} has an argument count mismatch.")
                 else:
@@ -600,7 +633,7 @@ class IRVerifier:
             if parsed is None:
                 report("CALL_INDIRECT requires a canonical function type operand.")
                 return None, None
-            parameters, return_type = parsed
+            parameters, return_type, _declared_effects = parsed
             if not return_type or any(not item or item == "void" for item in parameters):
                 report("CALL_INDIRECT has an invalid function signature.")
                 return None, None

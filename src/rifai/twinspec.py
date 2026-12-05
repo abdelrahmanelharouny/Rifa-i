@@ -21,6 +21,7 @@ import tempfile
 import tomllib
 from collections.abc import Callable, Sequence
 from decimal import Decimal
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -476,7 +477,10 @@ def load_suite(path: str | Path, *, cases_override: int | None = None) -> SuiteS
             contracts.append(ContractSpec(contract_name, contract_kind, contract_expression))
 
         if mode == "stateful":
-            reserved_names = sorted(set(generator_names) & {"state", "model"})
+            reserved_names = sorted(
+                set(generator_names)
+                & {"state", "model", "_twinspec_skipped", "_twinspec_preconditions"}
+            )
             if reserved_names:
                 raise TwinSpecError(
                     f"Stateful property {name!r} reserves generator name(s): "
@@ -552,7 +556,7 @@ def _precondition_python_source(expression: str) -> str:
     return source.strip()
 
 
-@__import__("functools").lru_cache(maxsize=256)
+@lru_cache(maxsize=256)
 def _precondition_tree(expression: str) -> ast.Expression:
     if len(expression) > 512:
         raise TwinSpecError("Precondition expression is limited to 512 characters.")
@@ -1682,6 +1686,21 @@ def _run_stateful_property(
             max_steps=max_steps,
         )
         step_failures = _find_failures(outcomes, len(sequence), check_names)
+        if not step_failures and sequence and all(
+            step.get("_twinspec_skipped", False) for step in sequence
+        ):
+            guard_names = [
+                f"precondition:{item.name}"
+                for item in property_spec.contracts if item.kind == "precondition"
+            ]
+            step_failures = ({
+                "index": 0,
+                "reason": "stateful sequence was vacuous: every generated command was skipped by its preconditions",
+                "contract_failures": [{
+                    "check": guard_names[0] if guard_names else "precondition",
+                    "reason": "no command was executed",
+                }],
+            },)
 
         # A runtime trap can stop execution before marker output is returned.
         # Replay prefixes on this exceptional path to identify the earliest
@@ -1726,7 +1745,13 @@ def _run_stateful_property(
         ):
             can_minimize = False
         else:
-            can_minimize = minimize and not isinstance(outcomes, str)
+            can_minimize = (
+                minimize
+                and not isinstance(outcomes, str)
+                and not (
+                    sequence and all(step.get("_twinspec_skipped", False) for step in sequence)
+                )
+            )
 
         minimized_sequence = (
             minimize_stateful_sequence(

@@ -1,0 +1,17 @@
+[assurance]
+version = 1
+name = "Rifa'i repository assurance"
+seed = 42
+targets = ["vm"]
+minimize = true
+minimize_budget = 64
+
+[[checks]]
+name = "Language golden suite"
+kind = "language-tests"
+path = "tests/language"
+
+[[checks]]
+name = "Integer arithmetic properties"
+kind = "twinspec"
+path = "examples/twinspec/arithmetic.twinspec.toml"

@@ -265,10 +265,10 @@ def _function_effect_row(signature: object) -> tuple[str, ...] | None:
     if close < 0 or not signature.startswith("->", close + 1):
         return None
     result_type = signature[close + 3:]
-    # A function-valued return type owns its own row. Do not accidentally
-    # reinterpret that nested row as the outer function's effect annotation.
-    if result_type.startswith("fn("):
-        return None
+    # CALL_INDIRECT operands carry the invocation's closed effect row as the
+    # final suffix, even when the callable returns another function. Strip
+    # that suffix before recursively interpreting the result type; otherwise
+    # a known curried closure is misclassified as an unresolved callback.
     marker = result_type.find("!{")
     if marker < 0:
         return None

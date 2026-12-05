@@ -4,6 +4,7 @@ import argparse
 import json
 import platform
 import statistics
+import tempfile
 import time
 from pathlib import Path
 
@@ -12,43 +13,43 @@ from rifai import Compiler, VirtualMachine
 
 def _program(workload: str, size: int) -> str:
     values = ", ".join(str(size - index) for index in range(size))
-    prefix = f'import "@std/collections";\nlet values: int[] = [{values}];\n'
+    prefix = f'import "@std/collections" as collections;\nlet values: int[] = [{values}];\n'
     if workload == "sort":
         body = """
-let sorted: int[] = sort_int(values);
+let sorted: int[] = collections::sort_int(values);
 print(len(sorted));
 print(sorted[0]);
 print(sorted[len(sorted) - 1]);
 """
     elif workload == "set":
         body = f"""
-let entries = set_new<int>(values);
+let entries = collections::set_new<int>(values);
 let hits: int = 0;
 let index: int = 1;
 while (index <= {size}) {{
-    if (set_contains<int>(entries, index)) {{ hits = hits + 1; }}
+    if (collections::set_contains<int>(entries, index)) {{ hits = hits + 1; }}
     index = index + 1;
 }}
 print(hits);
 """
     elif workload == "map":
         body = f"""
-let entries = map_new<int, int>(values, values);
+let entries = collections::map_new<int, int>(values, values);
 let hits: int = 0;
 let index: int = 1;
 while (index <= {size}) {{
-    if (map_contains_key<int, int>(entries, index)) {{ hits = hits + 1; }}
+    if (collections::map_contains_key<int, int>(entries, index)) {{ hits = hits + 1; }}
     index = index + 1;
 }}
 print(hits);
 """
     elif workload == "queue":
         body = """
-let entries = queue_new<int>(values);
-while (queue_len<int>(entries) > 0) {
-    let ignored = queue_dequeue<int>(entries);
+let entries = collections::queue_new<int>(values);
+while (collections::queue_len<int>(entries) > 0) {
+    let ignored = collections::queue_dequeue<int>(entries);
 }
-print(queue_len<int>(entries));
+print(collections::queue_len<int>(entries));
 """
     else:
         raise ValueError(f"Unsupported workload: {workload}")
@@ -60,16 +61,22 @@ def benchmark(workloads: list[str], sizes: list[int], repeat: int) -> dict[str, 
     for workload in workloads:
         for size in sizes:
             source = _program(workload, size)
-            compilation = Compiler().compile(source, source_name=f"<phase53-{workload}-{size}>")
-            if not compilation.is_success or compilation.module is None:
-                diagnostics = [item.message for item in compilation.diagnostics]
-                raise RuntimeError(
-                    f"Could not compile {workload} workload at size {size}: {diagnostics}"
+            with tempfile.TemporaryDirectory(prefix="rifai-collections-benchmark-") as temporary:
+                source_path = Path(temporary) / f"{workload}-{size}.rif"
+                source_path.write_text(source, encoding="utf-8", newline="\n")
+                compilation = Compiler().compile(
+                    source, source_name=str(source_path)
                 )
+                if not compilation.is_success or compilation.module is None:
+                    diagnostics = [item.message for item in compilation.diagnostics]
+                    raise RuntimeError(
+                        f"Could not compile {workload} workload at size {size}: {diagnostics}"
+                    )
+                module = compilation.module
             samples: list[int] = []
             for _ in range(repeat):
                 started = time.perf_counter_ns()
-                result = VirtualMachine(max_steps=10_000_000).execute(compilation.module)
+                result = VirtualMachine(max_steps=10_000_000).execute(module)
                 samples.append(time.perf_counter_ns() - started)
                 if not result.output:
                     raise RuntimeError(f"{workload} workload at size {size} emitted no evidence.")

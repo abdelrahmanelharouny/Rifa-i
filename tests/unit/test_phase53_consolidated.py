@@ -230,3 +230,54 @@ def test_native_profile_cli_is_explicit_and_default_profile_remains_vm() -> None
     assert vm_args.backend == "vm"
     assert native_args.backend == "native"
     assert native_args.compiler == "gcc"
+
+
+
+def test_legacy_scalar_model_preserves_generator_names_with_state_prefixes(tmp_path: Path) -> None:
+    path = tmp_path / "scalar-prefix-generators.twinspec.toml"
+    path.write_text(
+        '''[twinspec]
+version = 1
+name = "scalar prefix compatibility"
+
+[[properties]]
+name = "legacy scalar state keeps all generator values"
+mode = "stateful"
+state_initial = 0
+state_transition = "state + state_delta"
+min_steps = 1
+max_steps = 1
+program = """
+let total: int = 0;
+fn advance(delta: int) -> int {
+    total = total + delta;
+    return total;
+}
+"""
+expression = "advance({state_delta}) == {model} and {model_delta} >= 0"
+cases = 4
+
+[[properties.generator]]
+name = "state_delta"
+kind = "int"
+min = 1
+max = 4
+
+[[properties.generator]]
+name = "model_delta"
+kind = "int"
+min = 0
+max = 5
+''',
+        encoding="utf-8",
+    )
+    suite = load_suite(path)
+    sequences = generate_sequences(suite.properties[0], seed=5302)
+    first = sequences[0][0]
+    assert "state_delta" in first
+    assert "model_delta" in first
+    assert first["model"] == first["state"] + first["state_delta"]
+    assert run_twinspec(
+        path, targets="vm", seed=5302, minimize=False,
+        failures_dir=tmp_path / "failures", output_fn=lambda _: None,
+    ) == 0

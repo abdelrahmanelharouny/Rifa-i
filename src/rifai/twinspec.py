@@ -907,8 +907,10 @@ def _apply_state_model(
         step = {
             name: value for name, value in raw_step.items()
             if name not in {"state", "model", "_twinspec_skipped", "_twinspec_preconditions"}
-            and not name.startswith("state_")
-            and not name.startswith("model_")
+            and (
+                not structured
+                or not name.startswith(("state_", "model_"))
+            )
         }
         if structured:
             step.update({f"state_{field}": value for field, value in state.items()})
@@ -1852,13 +1854,18 @@ def _write_failure_artifacts(
                     if item == suite.path or item == source_origin:
                         continue
                     archive.write(item, Path("project") / item.relative_to(project_root))
-                archive.writestr(Path("project") / suite.path.relative_to(project_root)
-                                 if suite.path.is_relative_to(project_root)
-                                 else Path("project") / "suite" / suite.path.name,
-                                 suite.path.read_bytes())
-                archive.writestr(Path("project") / source_relative, source_path.read_bytes())
+                suite_archive_name = (
+                    Path("project") / suite.path.relative_to(project_root)
+                    if suite.path.is_relative_to(project_root)
+                    else Path("project") / "suite" / suite.path.name
+                )
+                archive.writestr(suite_archive_name.as_posix(), suite.path.read_bytes())
                 archive.writestr(
-                    Path("project") / ".rifai-replay" / json_path.name,
+                    (Path("project") / source_relative).as_posix(),
+                    source_path.read_bytes(),
+                )
+                archive.writestr(
+                    (Path("project") / ".rifai-replay" / json_path.name).as_posix(),
                     json_path.read_bytes(),
                 )
                 archive.writestr(

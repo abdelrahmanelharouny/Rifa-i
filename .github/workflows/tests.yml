@@ -462,7 +462,7 @@ jobs:
         run: python -m pytest tests/unit/test_phase25_native_runtime.py tests/unit/test_phase26_native_limits.py tests/unit/test_phase38_runtime_parity.py tests/unit/test_phase39_standard_library.py tests/unit/test_phase40_package_ecosystem.py tests/unit/test_phase41_advanced_language.py tests/unit/test_phase43_twinspec.py tests/unit/test_phase44_security.py tests/unit/test_phase45_observability.py tests/unit/test_phase46_performance_intelligence.py tests/unit/test_phase51_generic_collections.py tests/unit/test_phase53_consolidated.py -q
 
   assurance:
-    name: Phase 52 Assurance CI and project reports
+    name: Phase 53 VM and Native Assurance CI and project reports
     runs-on: ubuntu-latest
     steps:
       - name: Check out repository
@@ -538,7 +538,7 @@ jobs:
           assert {item["kind"] for item in contract_property["contracts"]} == {"precondition", "postcondition", "invariant"}
           assert contract_property["skipped_steps"] > 0
           assert contract_twin["summary"]["contract_checks"] > 0
-          print("Phase 52 Assurance reports passed:", report["summary"])
+          print("Project Assurance reports passed:", report["summary"])
           PY
 
       - name: Benchmark generic collection operations

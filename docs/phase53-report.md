@@ -22,7 +22,7 @@ The existing shrinking logic remains deterministic and budget-limited. It seeks 
 
 ### Security testing
 
-- Added `scripts/fuzz_toolchain.py`, an isolated deterministic mutation harness for lexer/parser/compiler handling, bytecode serialization/verifier mutation, runtime nested-value checks, and JSON nesting guards.
+- Added `scripts/fuzz_toolchain.py`, an isolated deterministic mutation harness for lexer/parser/compiler handling, bytecode serialization/verifier mutation, runtime nested-value checks, JSON nesting guards, and framed LSP/DAP request handling.
 - Pull requests run a 64-case smoke campaign. Weekly scheduled and manual workflows can run longer bounded campaigns.
 - Unexpected worker failures and timeouts preserve source inputs and structured JSON artifacts in a downloadable Actions artifact.
 

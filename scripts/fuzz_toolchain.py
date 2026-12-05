@@ -24,9 +24,12 @@ _WORKER = r'''
 import json
 import random
 import sys
+from io import BytesIO
 from pathlib import Path
 
 from rifai import ArrayValue, BytecodeSerializer, BytecodeVerifier, Compiler, VirtualMachine
+from rifai.lsp import read_message, serve
+from rifai.vm.dap import DAPProtocolError, RifaIDebugAdapter
 from rifai.bytecode.serializer import BytecodeFormatError
 from rifai.frontend.lexer import Lexer
 from rifai.frontend.parser import Parser
@@ -66,10 +69,49 @@ for case_index, case in enumerate(batch):
 
         value = 1
         type_name = "int"
-        for _ in range(depth_rng.randrange(0, 24)):
+        for _ in range(depth_rng.randrange(0, 180)):
             value = ArrayValue(element_type=type_name, items=[value])
             type_name += "[]"
-        VirtualMachine._matches_type(value, type_name)
+        assert isinstance(VirtualMachine._matches_type(value, type_name), bool)
+
+        nested_value = {"sample": "value"}
+        for _ in range(depth_rng.randrange(0, 150)):
+            nested_value = {"next": nested_value}
+        lsp_document = {
+            "jsonrpc": "2.0",
+            "id": case_index + 1,
+            "method": "unknown/fuzz-method",
+            "params": nested_value,
+        }
+        lsp_payload = json.dumps(lsp_document, separators=(",", ":")).encode("utf-8")
+        lsp_frame = (
+            f"Content-Length: {len(lsp_payload)}\r\n\r\n".encode("ascii")
+            + lsp_payload
+        )
+        lsp_output = BytesIO()
+        assert serve(BytesIO(lsp_frame), lsp_output) == 0
+        response_body = read_message(BytesIO(lsp_output.getvalue()))
+        if response_body is not None:
+            json.loads(response_body.decode("utf-8"))
+
+        dap_document = {
+            "seq": case_index + 1,
+            "type": "request",
+            "command": "initialize",
+            "arguments": nested_value,
+        }
+        dap_payload = json.dumps(dap_document, separators=(",", ":")).encode("utf-8")
+        dap_frame = (
+            f"Content-Length: {len(dap_payload)}\r\n\r\n".encode("ascii")
+            + dap_payload
+        )
+        adapter = RifaIDebugAdapter(BytesIO(dap_frame), BytesIO())
+        try:
+            message = adapter._read_message()
+            assert isinstance(message, dict)
+        except DAPProtocolError:
+            # Depth-limit rejections are expected outcomes for hostile payloads.
+            pass
     except Exception as exc:
         print(
             f"case_index={case_index} seed={case.get('seed')} "
@@ -124,7 +166,7 @@ def _run_batch(batch: list[dict[str, object]], timeout: float) -> tuple[bool, st
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        description="Run bounded deterministic mutation fuzzing over the Rifa'i front-end, bytecode verifier, and input guards."
+        description="Run isolated deterministic mutation fuzzing across the Rifa'i frontend, bytecode verifier, runtime values, and LSP/DAP framing."
     )
     parser.add_argument("--cases", type=int, default=64)
     parser.add_argument("--seed", type=int, default=5301)

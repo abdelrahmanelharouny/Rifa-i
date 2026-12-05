@@ -153,7 +153,8 @@ def test_report_schema_documents_the_versioned_contract() -> None:
 
     assert schema["$schema"].endswith("2020-12/schema")
     assert schema["properties"]["format"]["const"] == REPORT_FORMAT
-    assert "metadata" in schema["required"]
+    assert "metadata" not in schema["required"]
+    assert "metadata" in schema["properties"]
     assert "checks" in schema["required"]
 
 

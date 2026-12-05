@@ -273,7 +273,7 @@ pub fn sort<T: Ordered>(values: T[]) -> T[] {
             let right: int = middle;
             let output: int = start;
             while (left < middle and right < finish) {
-                if (source[left] <= source[right]) {
+                if (not (source[right] < source[left])) {
                     destination[output] = source[left];
                     left = left + 1;
                 } else {

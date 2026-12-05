@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.50.0 — Phase 49
+
+- Extended TwinSpec with deterministic primitive-array, struct-constructor, enum-variant, and generic nominal-value generators.
+- Added stateful property mode with independent generated operation sequences, shared per-sequence execution state, a restricted numeric reference-model transition language, and post-step model assertions.
+- Added recursive in-domain shrinking for arrays, structs, and enums plus stateful sequence chunk deletion and model-state recomputation.
+- Extended failure JSON and runnable Rifa'i reproducers with composite values, initial/minimized sequences, failing step indices, and replay metadata.
+- Added representative composite/stateful suites to the repository Assurance manifest and CI, with no source syntax, bytecode v8, VM/Native runtime, ABI, or package protocol changes.
+
+
 ## 0.49.0 — Phase 48
 
 - Added the project-level Rifa'i Assurance Engine with strict manifest validation and safe default discovery.

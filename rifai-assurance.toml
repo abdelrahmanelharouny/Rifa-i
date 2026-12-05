@@ -15,3 +15,8 @@ path = "tests/language"
 name = "Integer arithmetic properties"
 kind = "twinspec"
 path = "examples/twinspec/arithmetic.twinspec.toml"
+
+[[checks]]
+name = "advanced composite and stateful twinspec"
+kind = "twinspec"
+path = "examples/twinspec/advanced-values.twinspec.toml"

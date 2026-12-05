@@ -8,6 +8,7 @@ changing language syntax, bytecode, or runtime semantics.
 from __future__ import annotations
 
 import argparse
+import ast
 from dataclasses import asdict, dataclass
 import hashlib
 import json
@@ -41,6 +42,12 @@ class TwinSpecError(ValueError):
 
 
 @dataclass(frozen=True, slots=True)
+class VariantSpec:
+    name: str
+    fields: tuple["GeneratorSpec", ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
 class GeneratorSpec:
     name: str
     kind: str
@@ -49,6 +56,17 @@ class GeneratorSpec:
     min_length: int = 0
     max_length: int = 16
     alphabet: str = "abcdefghijklmnopqrstuvwxyz0123456789"
+    element: "GeneratorSpec | None" = None
+    fields: tuple["GeneratorSpec", ...] = ()
+    variants: tuple[VariantSpec, ...] = ()
+    type_name: str = ""
+
+
+@dataclass(frozen=True, slots=True)
+class ConstructorValue:
+    type_name: str
+    arguments: tuple[Any, ...] = ()
+    variant: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -59,6 +77,11 @@ class PropertySpec:
     expression: str
     cases: int
     generators: tuple[GeneratorSpec, ...]
+    mode: str = "property"
+    min_steps: int = 1
+    max_steps: int = 16
+    state_initial: int | float | None = None
+    state_transition: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -111,23 +134,145 @@ def _positive_integer(value: Any, label: str, *, maximum: int = _MAX_CASES) -> i
     return value
 
 
+def _valid_type_expression(value: Any) -> bool:
+    """Accept a conservative Rifa'i nominal/generic type spelling, never source code."""
+    if not isinstance(value, str) or not value or len(value) > 128:
+        return False
+    if any(not (char.isascii() and (char.isalnum() or char in "_<>[], ")) for char in value):
+        return False
+    if not re.match(r"^[A-Za-z_][A-Za-z0-9_]*", value):
+        return False
+    angle_depth = 0
+    square_depth = 0
+    for char in value:
+        if char == "<":
+            angle_depth += 1
+            if angle_depth > 8:
+                return False
+        elif char == ">":
+            angle_depth -= 1
+            if angle_depth < 0:
+                return False
+        elif char == "[":
+            square_depth += 1
+            if square_depth > 2:
+                return False
+        elif char == "]":
+            square_depth -= 1
+            if square_depth < 0:
+                return False
+    return angle_depth == 0 and square_depth == 0
+
+
 def _parse_generator(data: Any, property_name: str) -> GeneratorSpec:
     if not isinstance(data, dict):
         raise TwinSpecError(f"Every generator in property {property_name!r} must be a TOML table.")
+    name = data.get("name")
+    kind = data.get("kind")
+    if not isinstance(name, str) or not _IDENTIFIER.fullmatch(name):
+        raise TwinSpecError(f"Generator names in {property_name!r} must be Rifa'i identifiers.")
+
+    if kind == "array":
+        allowed = {"name", "kind", "element_kind", "min", "max", "min_items", "max_items", "element_min_length", "element_max_length", "alphabet"}
+        unknown = sorted(set(data) - allowed)
+        if unknown:
+            raise TwinSpecError(f"Unknown array generator option(s): {', '.join(unknown)}.")
+        element_kind = data.get("element_kind", "int")
+        if not isinstance(element_kind, str) or element_kind not in {"int", "float", "bool", "string"}:
+            raise TwinSpecError(f"Array generator {name!r} needs a primitive element_kind.")
+        element_data = {"name": "item", "kind": element_kind}
+        for option in ("min", "max", "alphabet"):
+            if option in data:
+                element_data[option] = data[option]
+        if "element_min_length" in data:
+            element_data["min_length"] = data["element_min_length"]
+        if "element_max_length" in data:
+            element_data["max_length"] = data["element_max_length"]
+        element = _parse_generator(element_data, property_name)
+        min_length = data.get("min_items", 0)
+        max_length = data.get("max_items", 8)
+        if type(min_length) is not int or type(max_length) is not int:
+            raise TwinSpecError(f"Array generator {name!r} length bounds must be integers.")
+        if not 0 <= min_length <= max_length <= 256:
+            raise TwinSpecError(f"Array generator {name!r} lengths must satisfy 0 <= min_length <= max_length <= 256.")
+        return GeneratorSpec(
+            name, "array", min_length=min_length, max_length=max_length, element=element
+        )
+
+    if kind == "struct":
+        allowed = {"name", "kind", "type", "fields"}
+        unknown = sorted(set(data) - allowed)
+        if unknown:
+            raise TwinSpecError(f"Unknown struct generator option(s): {', '.join(unknown)}.")
+        type_name = data.get("type")
+        if not _valid_type_expression(type_name):
+            raise TwinSpecError(f"Struct generator {name!r} needs a safe nominal or generic type expression.")
+        raw_fields = data.get("fields")
+        if not isinstance(raw_fields, list) or not raw_fields:
+            raise TwinSpecError(f"Struct generator {name!r} needs a non-empty fields array.")
+        fields: list[GeneratorSpec] = []
+        names: set[str] = set()
+        for index, field_data in enumerate(raw_fields, start=1):
+            if not isinstance(field_data, dict):
+                raise TwinSpecError(f"Struct generator {name!r} field #{index} must be an inline table.")
+            field_name = field_data.get("name")
+            if not isinstance(field_name, str) or not _IDENTIFIER.fullmatch(field_name):
+                raise TwinSpecError(f"Struct generator {name!r} fields need Rifa'i identifier names.")
+            if field_name in names:
+                raise TwinSpecError(f"Struct generator {name!r} has duplicate field {field_name!r}.")
+            names.add(field_name)
+            field_kind = field_data.get("kind")
+            if not isinstance(field_kind, str) or field_kind not in {"int", "float", "bool", "string"}:
+                raise TwinSpecError(f"Struct field {field_name!r} must use a primitive kind.")
+            fields.append(_parse_generator(field_data, property_name))
+        return GeneratorSpec(name, "struct", fields=tuple(fields), type_name=type_name)
+
+    if kind == "enum":
+        allowed = {"name", "kind", "type", "variants"}
+        unknown = sorted(set(data) - allowed)
+        if unknown:
+            raise TwinSpecError(f"Unknown enum generator option(s): {', '.join(unknown)}.")
+        type_name = data.get("type")
+        if not _valid_type_expression(type_name):
+            raise TwinSpecError(f"Enum generator {name!r} needs a safe nominal or generic type expression.")
+        raw_variants = data.get("variants")
+        if not isinstance(raw_variants, list) or not raw_variants:
+            raise TwinSpecError(f"Enum generator {name!r} needs a non-empty variants array.")
+        variants: list[VariantSpec] = []
+        variant_names: set[str] = set()
+        for index, variant_data in enumerate(raw_variants, start=1):
+            if not isinstance(variant_data, dict) or set(variant_data) - {"name", "fields"}:
+                raise TwinSpecError(f"Enum generator {name!r} variant #{index} must contain only name and fields.")
+            variant_name = variant_data.get("name")
+            if not isinstance(variant_name, str) or not _IDENTIFIER.fullmatch(variant_name):
+                raise TwinSpecError(f"Enum generator {name!r} variants need Rifa'i identifier names.")
+            if variant_name in variant_names:
+                raise TwinSpecError(f"Enum generator {name!r} has duplicate variant {variant_name!r}.")
+            variant_names.add(variant_name)
+            raw_fields = variant_data.get("fields", [])
+            if not isinstance(raw_fields, list):
+                raise TwinSpecError(f"Enum variant {variant_name!r} fields must be an array.")
+            parsed_fields: list[GeneratorSpec] = []
+            for field_index, field_data in enumerate(raw_fields, start=1):
+                field_kind = field_data.get("kind") if isinstance(field_data, dict) else None
+                if not isinstance(field_kind, str) or field_kind not in {"int", "float", "bool", "string"}:
+                    raise TwinSpecError(f"Enum variant {variant_name!r} field #{field_index} must use a primitive kind.")
+                parsed_fields.append(_parse_generator(
+                    {"name": f"arg{field_index}", **field_data}, property_name
+                ))
+            variants.append(VariantSpec(variant_name, tuple(parsed_fields)))
+        return GeneratorSpec(name, "enum", variants=tuple(variants), type_name=type_name)
+
     allowed = {"name", "kind", "min", "max", "min_length", "max_length", "alphabet"}
     unknown = sorted(set(data) - allowed)
     if unknown:
         raise TwinSpecError(
             f"Unknown generator option(s) in {property_name!r}: {', '.join(unknown)}."
         )
-    name = data.get("name")
-    kind = data.get("kind")
-    if not isinstance(name, str) or not _IDENTIFIER.fullmatch(name):
-        raise TwinSpecError(f"Generator names in {property_name!r} must be Rifa'i identifiers.")
-    if kind not in {"int", "float", "bool", "string"}:
+    if not isinstance(kind, str) or kind not in {"int", "float", "bool", "string"}:
         raise TwinSpecError(
             f"Generator {name!r} in {property_name!r} has unsupported kind {kind!r}; "
-            "use int, float, bool, or string."
+            "use int, float, bool, string, array, struct, or enum."
         )
 
     if kind in {"int", "float"}:
@@ -198,7 +343,7 @@ def load_suite(path: str | Path, *, cases_override: int | None = None) -> SuiteS
     for index, raw in enumerate(raw_properties, start=1):
         if not isinstance(raw, dict):
             raise TwinSpecError(f"Property #{index} must be a TOML table.")
-        allowed = {"name", "program", "source_file", "expression", "cases", "generator"}
+        allowed = {"name", "program", "source_file", "expression", "cases", "generator", "mode", "min_steps", "max_steps", "state_initial", "state_transition"}
         unknown = sorted(set(raw) - allowed)
         if unknown:
             raise TwinSpecError(
@@ -233,6 +378,26 @@ def load_suite(path: str | Path, *, cases_override: int | None = None) -> SuiteS
         expression = raw.get("expression")
         if not isinstance(expression, str) or not expression.strip():
             raise TwinSpecError(f"Property {name!r} needs a non-empty boolean expression.")
+        mode = raw.get("mode", "property")
+        if not isinstance(mode, str) or mode not in {"property", "stateful"}:
+            raise TwinSpecError(f"Property {name!r} mode must be 'property' or 'stateful'.")
+        min_steps = raw.get("min_steps", 1)
+        max_steps = raw.get("max_steps", 16)
+        if type(min_steps) is not int or type(max_steps) is not int:
+            raise TwinSpecError(f"Property {name!r} min_steps and max_steps must be integers.")
+        if not 1 <= min_steps <= max_steps <= 256:
+            raise TwinSpecError(f"Property {name!r} step bounds must satisfy 1 <= min_steps <= max_steps <= 256.")
+        state_initial = raw.get("state_initial")
+        state_transition = raw.get("state_transition", "")
+        if mode == "stateful":
+            if type(state_initial) not in {int, float} or isinstance(state_initial, bool):
+                raise TwinSpecError(f"Stateful property {name!r} needs a numeric state_initial.")
+            if isinstance(state_initial, float) and not math.isfinite(state_initial):
+                raise TwinSpecError(f"Stateful property {name!r} state_initial must be finite.")
+            if not isinstance(state_transition, str) or not state_transition.strip():
+                raise TwinSpecError(f"Stateful property {name!r} needs a safe state_transition expression.")
+        elif "state_initial" in raw or "state_transition" in raw:
+            raise TwinSpecError(f"Property {name!r} state model fields are only valid when mode='stateful'.")
 
         raw_generators = raw.get("generator")
         if not isinstance(raw_generators, list) or not raw_generators:
@@ -244,8 +409,37 @@ def load_suite(path: str | Path, *, cases_override: int | None = None) -> SuiteS
         if len(generator_names) != len(set(generator_names)):
             raise TwinSpecError(f"Property {name!r} has duplicate generator names.")
 
+        if mode == "stateful":
+            reserved_names = sorted(set(generator_names) & {"state", "model"})
+            if reserved_names:
+                raise TwinSpecError(
+                    f"Stateful property {name!r} reserves generator name(s): "
+                    + ", ".join(reserved_names) + "."
+                )
+            transition_names = _state_transition_names(state_transition)
+            unknown_transition_names = sorted(transition_names - {"state"} - set(generator_names))
+            if unknown_transition_names:
+                raise TwinSpecError(
+                    f"State transition in {name!r} references unknown generator(s): "
+                    + ", ".join(unknown_transition_names) + "."
+                )
+            non_numeric_names = sorted(
+                item for item in transition_names - {"state"}
+                if next(generator for generator in generators if generator.name == item).kind
+                not in {"int", "float"}
+            )
+            if non_numeric_names:
+                raise TwinSpecError(
+                    "Numeric state_transition cannot use non-numeric generator(s): "
+                    + ", ".join(non_numeric_names) + "."
+                )
         placeholders = set(_PLACEHOLDER.findall(expression))
-        missing = sorted(placeholders - set(generator_names))
+        available_names = set(generator_names)
+        if mode == "stateful":
+            available_names.add("model")
+            if "model" not in placeholders:
+                raise TwinSpecError(f"Stateful property {name!r} expression must assert against the generated {{model}} state.")
+        missing = sorted(placeholders - available_names)
         unused = sorted(set(generator_names) - placeholders)
         if missing:
             raise TwinSpecError(
@@ -261,31 +455,181 @@ def load_suite(path: str | Path, *, cases_override: int | None = None) -> SuiteS
         )
         count = cases_override if cases_override is not None else configured_cases
         count = _positive_integer(count, f"case count for property {name!r}")
+        if mode == "stateful" and count > 1_000:
+            raise TwinSpecError(f"Stateful property {name!r} is limited to 1000 independent sequences per run.")
+        if mode == "property" and ("min_steps" in raw or "max_steps" in raw):
+            raise TwinSpecError(f"Property {name!r} step bounds are only valid when mode='stateful'.")
         properties.append(
-            PropertySpec(name, program, source_name, expression, count, generators)
+            PropertySpec(
+                name, program, source_name, expression, count, generators,
+                mode=mode, min_steps=min_steps, max_steps=max_steps,
+                state_initial=state_initial,
+                state_transition=state_transition,
+            )
         )
 
     return SuiteSpec(suite_path, suite_name, tuple(properties))
 
 
-def _generate_value(generator: GeneratorSpec, rng: random.Random) -> int | float | bool | str:
+
+def _state_transition_names(expression: str) -> set[str]:
+    """Validate a deliberately small arithmetic model language using Python's AST."""
+    if len(expression) > 512:
+        raise TwinSpecError("state_transition expression is limited to 512 characters.")
+    try:
+        tree = ast.parse(expression, mode="eval")
+    except SyntaxError as exc:
+        raise TwinSpecError(f"Invalid state_transition expression: {exc.msg}.") from exc
+    allowed_nodes = (
+        ast.Expression, ast.BinOp, ast.UnaryOp, ast.Name, ast.Constant,
+        ast.Add, ast.Sub, ast.Mult, ast.Div, ast.FloorDiv, ast.Mod,
+        ast.UAdd, ast.USub, ast.Load,
+    )
+    for node in ast.walk(tree):
+        if not isinstance(node, allowed_nodes):
+            raise TwinSpecError(
+                "state_transition supports only numeric names, constants, unary signs, "
+                "and +, -, *, /, //, % operators."
+            )
+        if isinstance(node, ast.Constant) and (
+            type(node.value) not in {int, float}
+            or (isinstance(node.value, float) and not math.isfinite(node.value))
+        ):
+            raise TwinSpecError("state_transition constants must be finite numbers.")
+    return {node.id for node in ast.walk(tree) if isinstance(node, ast.Name)}
+
+
+def _evaluate_numeric_node(node: ast.AST, values: dict[str, int | float]) -> int | float:
+    if isinstance(node, ast.Expression):
+        return _evaluate_numeric_node(node.body, values)
+    if isinstance(node, ast.Constant):
+        return node.value
+    if isinstance(node, ast.Name):
+        return values[node.id]
+    if isinstance(node, ast.UnaryOp):
+        value = _evaluate_numeric_node(node.operand, values)
+        return value if isinstance(node.op, ast.UAdd) else -value
+    if isinstance(node, ast.BinOp):
+        left = _evaluate_numeric_node(node.left, values)
+        right = _evaluate_numeric_node(node.right, values)
+        try:
+            if isinstance(node.op, ast.Add):
+                result = left + right
+            elif isinstance(node.op, ast.Sub):
+                result = left - right
+            elif isinstance(node.op, ast.Mult):
+                result = left * right
+            elif isinstance(node.op, ast.Div):
+                result = left / right
+            elif isinstance(node.op, ast.FloorDiv):
+                result = left // right
+            elif isinstance(node.op, ast.Mod):
+                result = left % right
+            else:
+                raise TwinSpecError("Unsupported state_transition operator.")
+        except (ArithmeticError, OverflowError) as exc:
+            raise TwinSpecError(f"state_transition could not be evaluated: {exc}") from exc
+        return result
+    raise TwinSpecError("Unsupported node in state_transition expression.")
+
+
+def _apply_state_model(
+    property_spec: PropertySpec,
+    sequence: Sequence[dict[str, Any]],
+) -> tuple[dict[str, Any], ...]:
+    """Recompute expected model snapshots for every transition in order."""
+    if property_spec.state_initial is None or not property_spec.state_transition:
+        raise TwinSpecError(f"Stateful property {property_spec.name!r} has no numeric state model.")
+    tree = ast.parse(property_spec.state_transition, mode="eval")
+    state: int | float = property_spec.state_initial
+    result: list[dict[str, Any]] = []
+    for raw_step in sequence:
+        step = dict(raw_step)
+        environment: dict[str, int | float] = {"state": state}
+        for name, value in step.items():
+            if name == "model":
+                continue
+            if type(value) not in {int, float}:
+                # Non-numeric inputs may still be used by the Rifa'i program;
+                # they simply cannot participate in the numeric reference model.
+                continue
+            environment[name] = value
+        try:
+            state = _evaluate_numeric_node(tree, environment)
+        except KeyError as exc:
+            raise TwinSpecError(
+                f"state_transition references unavailable numeric value {exc.args[0]!r}."
+            ) from exc
+        if type(state) is int and state.bit_length() > 1_000_000:
+            raise TwinSpecError("state_transition exceeded the model integer bit limit.")
+        if type(state) is float and not math.isfinite(state):
+            raise TwinSpecError("state_transition produced a non-finite model state.")
+        step["model"] = state
+        result.append(step)
+    return tuple(result)
+
+
+
+def _generate_value(generator: GeneratorSpec, rng: random.Random) -> Any:
     if generator.kind == "int":
         return rng.randint(int(generator.minimum), int(generator.maximum))
     if generator.kind == "float":
         return rng.uniform(float(generator.minimum), float(generator.maximum))
     if generator.kind == "bool":
         return bool(rng.getrandbits(1))
-    length = rng.randint(generator.min_length, generator.max_length)
-    return "".join(rng.choice(generator.alphabet) for _ in range(length))
+    if generator.kind == "string":
+        length = rng.randint(generator.min_length, generator.max_length)
+        return "".join(rng.choice(generator.alphabet) for _ in range(length))
+    if generator.kind == "array":
+        if generator.element is None:
+            raise TwinSpecError(f"Array generator {generator.name!r} has no element domain.")
+        length = rng.randint(generator.min_length, generator.max_length)
+        return [_generate_value(generator.element, rng) for _ in range(length)]
+    if generator.kind == "struct":
+        return ConstructorValue(
+            generator.type_name,
+            tuple(_generate_value(field, rng) for field in generator.fields),
+        )
+    if generator.kind == "enum":
+        variant = rng.choice(generator.variants)
+        return ConstructorValue(
+            generator.type_name,
+            tuple(_generate_value(field, rng) for field in variant.fields),
+            variant=variant.name,
+        )
+    raise TwinSpecError(f"Unsupported generator kind {generator.kind!r}.")
 
+
+def _value_to_json(value: Any) -> Any:
+    if isinstance(value, ConstructorValue):
+        return {
+            "$type": value.type_name,
+            "$variant": value.variant,
+            "arguments": [_value_to_json(item) for item in value.arguments],
+        }
+    if isinstance(value, list):
+        return [_value_to_json(item) for item in value]
+    if isinstance(value, tuple):
+        return [_value_to_json(item) for item in value]
+    return value
+
+
+def _inputs_to_json(values: Any) -> Any:
+    if isinstance(values, dict):
+        return {name: _value_to_json(value) for name, value in values.items()}
+    if isinstance(values, (list, tuple)):
+        return [_inputs_to_json(item) if isinstance(item, (dict, list, tuple)) else _value_to_json(item) for item in values]
+    return _value_to_json(values)
 
 def generate_inputs(
     property_spec: PropertySpec, *, seed: int
-) -> tuple[dict[str, int | float | bool | str], ...]:
+) -> tuple[dict[str, Any], ...]:
     """Generate stable inputs independent of Python's randomized hash seed."""
     digest = hashlib.sha256(property_spec.name.encode("utf-8")).digest()
     property_seed = seed ^ int.from_bytes(digest[:8], "big")
     rng = random.Random(property_seed)
+    if property_spec.mode != "property":
+        raise TwinSpecError("generate_inputs() only applies to stateless property specifications.")
     return tuple(
         {
             generator.name: _generate_value(generator, rng)
@@ -293,6 +637,29 @@ def generate_inputs(
         }
         for _ in range(property_spec.cases)
     )
+
+
+def generate_sequences(
+    property_spec: PropertySpec, *, seed: int
+) -> tuple[tuple[dict[str, Any], ...], ...]:
+    """Generate independent deterministic command sequences for stateful properties."""
+    if property_spec.mode != "stateful":
+        raise TwinSpecError("generate_sequences() requires mode='stateful'.")
+    digest = hashlib.sha256(property_spec.name.encode("utf-8")).digest()
+    property_seed = seed ^ int.from_bytes(digest[:8], "big")
+    rng = random.Random(property_seed)
+    sequences = []
+    for _ in range(property_spec.cases):
+        length = rng.randint(property_spec.min_steps, property_spec.max_steps)
+        raw_sequence = tuple(
+            {
+                generator.name: _generate_value(generator, rng)
+                for generator in property_spec.generators
+            }
+            for _ in range(length)
+        )
+        sequences.append(_apply_state_model(property_spec, raw_sequence))
+    return tuple(sequences)
 
 
 def _rifai_string(value: str) -> str:
@@ -306,7 +673,7 @@ def _rifai_string(value: str) -> str:
     return '"' + "".join(replacements.get(char, char) for char in value) + '"'
 
 
-def _literal(value: int | float | bool | str) -> str:
+def _literal(value: Any) -> str:
     if type(value) is bool:
         return "true" if value else "false"
     if type(value) is int:
@@ -318,7 +685,18 @@ def _literal(value: int | float | bool | str) -> str:
         else:
             rendered += ".0"
         return rendered
-    return _rifai_string(value)
+    if isinstance(value, str):
+        return _rifai_string(value)
+    if isinstance(value, (list, tuple)):
+        return "[" + ", ".join(_literal(item) for item in value) + "]"
+    if isinstance(value, ConstructorValue):
+        name = value.type_name
+        if value.variant:
+            name += "." + value.variant
+        if value.arguments:
+            return name + "(" + ", ".join(_literal(item) for item in value.arguments) + ")"
+        return name
+    raise TwinSpecError(f"Cannot render generated value of type {type(value).__name__}.")
 
 
 def render_expression(
@@ -347,6 +725,34 @@ def render_program(
     for values in cases:
         expression = render_expression(property_spec, values)
         lines.extend((
+            f"if ({expression}) {{",
+            f"    print({_rifai_string(_PASS_MARKER)});",
+            "} else {",
+            f"    print({_rifai_string(_FAIL_MARKER)});",
+            "}",
+        ))
+    return "\n".join(lines) + "\n"
+
+
+def render_stateful_program(
+    property_spec: PropertySpec,
+    sequence: Sequence[dict[str, Any]],
+) -> str:
+    """Render a command sequence as ordered assertions in one fresh execution.
+
+    The property program is compiled once for the complete sequence. Its
+    globals and heap therefore persist between generated steps, while each
+    independent sequence starts with a fresh VM/native process.
+    """
+    if property_spec.mode != "stateful":
+        raise TwinSpecError("render_stateful_program() requires mode='stateful'.")
+    if not property_spec.min_steps <= len(sequence) <= property_spec.max_steps:
+        raise TwinSpecError("Stateful sequence length is outside the configured step bounds.")
+    lines = [property_spec.program.rstrip(), "", "// Generated by Rifa'i TwinSpec stateful runner."]
+    for index, values in enumerate(sequence):
+        expression = render_expression(property_spec, values)
+        lines.extend((
+            f"// Stateful sequence step {index + 1}.",
             f"if ({expression}) {{",
             f"    print({_rifai_string(_PASS_MARKER)});",
             "} else {",
@@ -573,6 +979,99 @@ def _single_case_fails(
     return bool(_find_failures(outcomes, 1))
 
 
+def _single_stateful_sequence_fails(
+    property_spec: PropertySpec,
+    sequence: Sequence[dict[str, Any]],
+    targets: tuple[str, ...],
+    *,
+    compiler: str | None,
+    compile_timeout: int,
+    run_timeout: float,
+    max_steps: int,
+) -> bool:
+    source = render_stateful_program(property_spec, sequence)
+    outcomes = _run_targets(
+        source, property_spec.source_name, targets,
+        compiler=compiler, compile_timeout=compile_timeout,
+        run_timeout=run_timeout, max_steps=max_steps,
+    )
+    return bool(_find_failures(outcomes, len(sequence)))
+
+
+def minimize_stateful_sequence(
+    property_spec: PropertySpec,
+    original: Sequence[dict[str, Any]],
+    targets: tuple[str, ...],
+    *,
+    compiler: str | None = None,
+    compile_timeout: int = 120,
+    run_timeout: float = 10.0,
+    max_steps: int = 1_000_000,
+    budget: int = 64,
+) -> tuple[dict[str, Any], ...]:
+    """Shrink a failing command sequence and its arguments within a fixed budget."""
+    if type(budget) is not int or budget < 0:
+        raise TwinSpecError("minimize budget must be a non-negative integer.")
+    current = list(_apply_state_model(property_spec, original))
+    attempts = 0
+    changed = True
+    while changed and attempts < budget:
+        changed = False
+
+        # First reduce sequence length using deterministic chunk deletion.
+        if len(current) > property_spec.min_steps:
+            widths = sorted({
+                max(1, len(current) // 2),
+                max(1, len(current) // 4),
+                1,
+            }, reverse=True)
+            for width in widths:
+                for start in range(0, len(current) - width + 1):
+                    if attempts >= budget:
+                        break
+                    candidate = current[:start] + current[start + width:]
+                    if len(candidate) < property_spec.min_steps:
+                        continue
+                    candidate = list(_apply_state_model(property_spec, candidate))
+                    attempts += 1
+                    if _single_stateful_sequence_fails(
+                        property_spec, candidate, targets,
+                        compiler=compiler, compile_timeout=compile_timeout,
+                        run_timeout=run_timeout, max_steps=max_steps,
+                    ):
+                        current = candidate
+                        changed = True
+                        break
+                if changed or attempts >= budget:
+                    break
+        if changed or attempts >= budget:
+            continue
+
+        # Then simplify operation arguments, including arrays and nominal values.
+        for step_index, step in enumerate(current):
+            for generator in property_spec.generators:
+                for smaller in _shrink_candidates(generator, step[generator.name]):
+                    if attempts >= budget:
+                        break
+                    candidate = [dict(item) for item in current]
+                    candidate[step_index][generator.name] = smaller
+                    candidate = list(_apply_state_model(property_spec, candidate))
+                    attempts += 1
+                    if _single_stateful_sequence_fails(
+                        property_spec, candidate, targets,
+                        compiler=compiler, compile_timeout=compile_timeout,
+                        run_timeout=run_timeout, max_steps=max_steps,
+                    ):
+                        current = candidate
+                        changed = True
+                        break
+                if changed or attempts >= budget:
+                    break
+            if changed or attempts >= budget:
+                break
+    return tuple(current)
+
+
 def _shrink_candidates(generator: GeneratorSpec, value: Any) -> tuple[Any, ...]:
     candidates: list[Any] = []
     if generator.kind == "int":
@@ -588,7 +1087,7 @@ def _shrink_candidates(generator: GeneratorSpec, value: Any) -> tuple[Any, ...]:
             candidates.append(round(float(value), precision))
     elif generator.kind == "bool":
         candidates.append(False)
-    else:
+    elif generator.kind == "string":
         text = str(value)
         candidates.append("")
         if text:
@@ -598,12 +1097,94 @@ def _shrink_candidates(generator: GeneratorSpec, value: Any) -> tuple[Any, ...]:
                 candidates.append(text[:start] + text[start + chunk :])
             for index in range(len(text)):
                 candidates.append(text[:index] + text[index + 1 :])
+    elif generator.kind == "array":
+        current = list(value)
+        minimum = generator.min_length
+        if len(current) > minimum:
+            candidates.append(current[:minimum])
+            if len(current) // 2 >= minimum:
+                candidates.append(current[: max(minimum, len(current) // 2)])
+            # Deterministic contiguous chunk removal (coarse-to-fine).
+            for width in sorted({max(1, len(current) // 2), max(1, len(current) // 4), 1}, reverse=True):
+                for start in range(0, len(current) - width + 1):
+                    reduced = current[:start] + current[start + width :]
+                    if len(reduced) >= minimum:
+                        candidates.append(reduced)
+        if generator.element is not None:
+            for index, item in enumerate(current):
+                for smaller in _shrink_candidates(generator.element, item):
+                    reduced = list(current)
+                    reduced[index] = smaller
+                    candidates.append(reduced)
+    elif generator.kind == "struct" and isinstance(value, ConstructorValue):
+        for index, field in enumerate(generator.fields):
+            for smaller in _shrink_candidates(field, value.arguments[index]):
+                arguments = list(value.arguments)
+                arguments[index] = smaller
+                candidates.append(ConstructorValue(value.type_name, tuple(arguments)))
+    elif generator.kind == "enum" and isinstance(value, ConstructorValue):
+        current_variant = next((item for item in generator.variants if item.name == value.variant), None)
+        if current_variant is not None:
+            for field_index, field in enumerate(current_variant.fields):
+                for smaller in _shrink_candidates(field, value.arguments[field_index]):
+                    arguments = list(value.arguments)
+                    arguments[field_index] = smaller
+                    candidates.append(ConstructorValue(value.type_name, tuple(arguments), value.variant))
+        for variant in generator.variants:
+            if variant.name == value.variant:
+                continue
+            # Use each alternate constructor's minimal deterministic payload.
+            minimal_rng = random.Random(0)
+            arguments = tuple(
+                _minimum_value(field, minimal_rng) for field in variant.fields
+            )
+            candidates.append(ConstructorValue(value.type_name, arguments, variant.name))
     result: list[Any] = []
     for candidate in candidates:
+        if generator.kind == "int" and not (
+            int(generator.minimum) <= candidate <= int(generator.maximum)
+        ):
+            continue
+        if generator.kind == "float" and not (
+            float(generator.minimum) <= candidate <= float(generator.maximum)
+        ):
+            continue
+        if generator.kind == "string" and not (
+            generator.min_length <= len(candidate) <= generator.max_length
+        ):
+            continue
         if candidate != value and candidate not in result:
             result.append(candidate)
     return tuple(result)
 
+
+def _minimum_value(generator: GeneratorSpec, rng: random.Random) -> Any:
+    if generator.kind == "int":
+        return 0 if int(generator.minimum) <= 0 <= int(generator.maximum) else generator.minimum
+    if generator.kind == "float":
+        return 0.0 if float(generator.minimum) <= 0 <= float(generator.maximum) else generator.minimum
+    if generator.kind == "bool":
+        return False
+    if generator.kind == "string":
+        return generator.alphabet[0] * generator.min_length
+    if generator.kind == "array":
+        return [] if generator.min_length == 0 else [
+            _minimum_value(generator.element, rng)
+            for _ in range(generator.min_length)
+        ]
+    if generator.kind == "struct":
+        return ConstructorValue(
+            generator.type_name,
+            tuple(_minimum_value(item, rng) for item in generator.fields),
+        )
+    if generator.kind == "enum":
+        variant = min(generator.variants, key=lambda item: (len(item.fields), item.name))
+        return ConstructorValue(
+            generator.type_name,
+            tuple(_minimum_value(item, rng) for item in variant.fields),
+            variant.name,
+        )
+    return None
 
 def minimize_failure(
     property_spec: PropertySpec,
@@ -655,14 +1236,21 @@ def _write_failure_artifacts(
     property_spec: PropertySpec,
     seed: int,
     failures: tuple[dict[str, Any], ...],
-    initial_inputs: dict[str, Any],
-    minimized_inputs: dict[str, Any] | None,
+    initial_inputs: Any,
+    minimized_inputs: Any | None,
+    *,
+    source_override: str | None = None,
 ) -> tuple[str, str]:
     directory.mkdir(parents=True, exist_ok=True)
     stem = f"{_safe_slug(property_spec.name)}-seed-{seed}-case-{failures[0]['index']:04d}"
     initial = initial_inputs
     minimized = minimized_inputs if minimized_inputs is not None else initial
-    source = render_program(property_spec, [minimized])
+    if source_override is not None:
+        source = source_override
+    elif property_spec.mode == "stateful":
+        source = render_stateful_program(property_spec, minimized)
+    else:
+        source = render_program(property_spec, [minimized])
     source_path = directory / f"{stem}.rif"
     json_path = directory / f"{stem}.json"
     source_path.write_text(source, encoding="utf-8", newline="\n")
@@ -671,20 +1259,214 @@ def _write_failure_artifacts(
         "suite": suite.name,
         "suite_path": str(suite.path),
         "property": property_spec.name,
+        "mode": property_spec.mode,
         "seed": seed,
         "first_failing_case": failures[0],
         "failing_cases": list(failures),
-        "initial_inputs": initial,
-        "minimized_inputs": minimized,
+        "initial_inputs": _inputs_to_json(initial),
+        "minimized_inputs": _inputs_to_json(minimized),
         "source_file": source_path.name,
         "reproduction": f"rifai run {source_path}",
     }
+    if property_spec.mode == "stateful":
+        payload["initial_sequence"] = _inputs_to_json(initial)
+        payload["minimized_sequence"] = _inputs_to_json(minimized)
     json_path.write_text(
         json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
         encoding="utf-8",
         newline="\n",
     )
     return str(json_path), str(source_path)
+
+
+
+def _run_stateful_property(
+    suite: SuiteSpec,
+    property_spec: PropertySpec,
+    *,
+    seed: int,
+    targets: tuple[str, ...],
+    compiler: str | None,
+    compile_timeout: int,
+    run_timeout: float,
+    max_steps: int,
+    minimize: bool,
+    minimize_budget: int,
+    failures_dir: Path,
+    output_fn: Callable[[str], None],
+) -> dict[str, Any]:
+    """Run independent stateful sequences, retaining state across every step."""
+    sequences = generate_sequences(property_spec, seed=seed)
+    sequence_results: list[dict[str, Any]] = []
+    failed_sequences: list[dict[str, Any]] = []
+    first_minimized_sequence: tuple[dict[str, Any], ...] | None = None
+    first_failure_artifact = ""
+    first_minimized_source = ""
+    total_steps = sum(len(sequence) for sequence in sequences)
+
+    for sequence_index, sequence in enumerate(sequences):
+        source = render_stateful_program(property_spec, sequence)
+        outcomes = _run_targets(
+            source,
+            property_spec.source_name,
+            targets,
+            compiler=compiler,
+            compile_timeout=compile_timeout,
+            run_timeout=run_timeout,
+            max_steps=max_steps,
+        )
+        step_failures = _find_failures(outcomes, len(sequence))
+
+        # A runtime trap can stop execution before marker output is returned.
+        # Replay prefixes on this exceptional path to identify the earliest
+        # command that makes the sequence fail.
+        if (
+            step_failures
+            and not isinstance(outcomes, str)
+            and any(not item.success for item in outcomes)
+        ):
+            for prefix_length in range(property_spec.min_steps, len(sequence) + 1):
+                prefix = sequence[:prefix_length]
+                prefix_outcomes = _run_targets(
+                    render_stateful_program(property_spec, prefix),
+                    property_spec.source_name,
+                    targets,
+                    compiler=compiler,
+                    compile_timeout=compile_timeout,
+                    run_timeout=run_timeout,
+                    max_steps=max_steps,
+                )
+                prefix_failures = _find_failures(prefix_outcomes, len(prefix))
+                if prefix_failures:
+                    step_failures = prefix_failures
+                    break
+
+        sequence_results.append({
+            "sequence_index": sequence_index,
+            "step_count": len(sequence),
+            "backend_results": (
+                [asdict(item) for item in outcomes]
+                if not isinstance(outcomes, str) else []
+            ),
+            "compile_error": outcomes if isinstance(outcomes, str) else "",
+            "passed": not step_failures,
+        })
+        if not step_failures:
+            continue
+
+        if step_failures[0].get("reason", "").startswith("Execution failed:") and any(
+            not item.success and item.error.startswith("native compilation failed:")
+            for item in outcomes if not isinstance(outcomes, str)
+        ):
+            can_minimize = False
+        else:
+            can_minimize = minimize and not isinstance(outcomes, str)
+
+        minimized_sequence = (
+            minimize_stateful_sequence(
+                property_spec,
+                sequence,
+                targets,
+                compiler=compiler,
+                compile_timeout=compile_timeout,
+                run_timeout=run_timeout,
+                max_steps=max_steps,
+                budget=minimize_budget,
+            )
+            if can_minimize else tuple(dict(item) for item in sequence)
+        )
+
+        failure = {
+            "index": sequence_index,
+            "sequence_index": sequence_index,
+            "reason": step_failures[0]["reason"],
+            "sequence_length": len(sequence),
+            "failed_steps": sorted({
+                min(len(sequence), int(item.get("index", 0)) + 1)
+                for item in step_failures
+            }),
+            "step_failures": list(step_failures),
+        }
+        failed_sequences.append(failure)
+
+        try:
+            json_path, source_path = _write_failure_artifacts(
+                failures_dir,
+                suite,
+                property_spec,
+                seed,
+                (failure,),
+                sequence,
+                minimized_sequence,
+                source_override=render_stateful_program(property_spec, minimized_sequence),
+            )
+        except OSError as exc:
+            output_fn(f"TwinSpec could not write stateful failure artifacts: {exc}")
+            failure["artifact_error"] = str(exc)
+            continue
+
+        failure["failure_artifact"] = json_path
+        failure["minimized_source"] = source_path
+        if not first_failure_artifact:
+            first_failure_artifact = json_path
+            first_minimized_source = source_path
+            first_minimized_sequence = minimized_sequence
+
+    for result in sequence_results:
+        if result["passed"]:
+            continue
+        failure = next(
+            item for item in failed_sequences
+            if item["sequence_index"] == result["sequence_index"]
+        )
+        result["failure"] = failure
+
+    if failed_sequences:
+        first = failed_sequences[0]
+        output_fn(
+            f"FAIL {property_spec.name}: {len(failed_sequences)} failing sequence(s) "
+            f"out of {len(sequences)}; first sequence #{first['sequence_index'] + 1}, "
+            f"step(s) {first['failed_steps']}."
+        )
+        if first_minimized_sequence is not None:
+            output_fn(
+                "  minimized sequence: "
+                + json.dumps(_inputs_to_json(first_minimized_sequence), ensure_ascii=False, sort_keys=True)
+            )
+        if first_failure_artifact:
+            output_fn(f"  reproducer: {first_minimized_source}")
+            output_fn(f"  failure report: {first_failure_artifact}")
+    else:
+        output_fn(
+            f"PASS {property_spec.name}: {len(sequences)} stateful sequence(s), "
+            f"{total_steps} transition step(s) on {', '.join(targets)}."
+        )
+
+    return {
+        "name": property_spec.name,
+        "mode": "stateful",
+        "passed": not failed_sequences,
+        "cases": len(sequences),
+        "sequences": len(sequences),
+        "total_steps": total_steps,
+        "failed_cases": failed_sequences,
+        "backend_results": sequence_results,
+        "compile_error": "",
+        "minimized_inputs": (
+            _inputs_to_json(first_minimized_sequence)
+            if first_minimized_sequence is not None else None
+        ),
+        "minimized_sequence": (
+            _inputs_to_json(first_minimized_sequence)
+            if first_minimized_sequence is not None else None
+        ),
+        "failure_artifact": first_failure_artifact,
+        "minimized_source": first_minimized_source,
+        "failure_artifacts": [
+            item.get("failure_artifact", "")
+            for item in failed_sequences if item.get("failure_artifact")
+        ],
+    }
 
 
 def run_twinspec(
@@ -739,6 +1521,26 @@ def run_twinspec(
     }
 
     for property_spec in suite.properties:
+        if property_spec.mode == "stateful":
+            property_report = _run_stateful_property(
+                suite,
+                property_spec,
+                seed=seed,
+                targets=selected_targets,
+                compiler=compiler,
+                compile_timeout=compile_timeout,
+                run_timeout=float(run_timeout),
+                max_steps=max_steps,
+                minimize=minimize,
+                minimize_budget=minimize_budget,
+                failures_dir=Path(failures_dir) / _safe_slug(property_spec.name),
+                output_fn=output_fn,
+            )
+            report["properties"].append(property_report)
+            if not property_report["passed"]:
+                report["passed"] = False
+            continue
+
         generated = generate_inputs(property_spec, seed=seed)
         source = render_program(property_spec, generated)
         outcomes = _run_targets(
@@ -828,12 +1630,13 @@ def run_twinspec(
 
         property_report = {
             "name": property_spec.name,
+            "mode": "property",
             "passed": not failures,
             "cases": len(generated),
             "failed_cases": list(failures),
             "backend_results": [asdict(item) for item in outcomes] if not isinstance(outcomes, str) else [],
             "compile_error": outcomes if isinstance(outcomes, str) else "",
-            "minimized_inputs": minimized_inputs,
+            "minimized_inputs": _inputs_to_json(minimized_inputs) if minimized_inputs is not None else None,
             "failure_artifact": failure_artifact,
             "minimized_source": minimized_source,
         }
@@ -844,7 +1647,7 @@ def run_twinspec(
                 f"out of {len(generated)}; first: {failures[0]['reason']}"
             )
             if minimized_inputs is not None:
-                output_fn(f"  minimized inputs: {json.dumps(minimized_inputs, ensure_ascii=False, sort_keys=True)}")
+                output_fn(f"  minimized inputs: {json.dumps(_inputs_to_json(minimized_inputs), ensure_ascii=False, sort_keys=True)}")
             if failure_artifact:
                 output_fn(f"  reproducer: {minimized_source}")
                 output_fn(f"  failure report: {failure_artifact}")
@@ -857,9 +1660,26 @@ def run_twinspec(
     passed = sum(1 for item in report["properties"] if item["passed"])
     failed = len(report["properties"]) - passed
     total_cases = sum(item["cases"] for item in report["properties"])
+    total_steps = sum(
+        item.get("total_steps", item.get("cases", 0))
+        for item in report["properties"]
+    )
+    stateful_sequences = sum(
+        item.get("sequences", 0)
+        for item in report["properties"]
+        if item.get("mode") == "stateful"
+    )
+    report["summary"] = {
+        "properties_passed": passed,
+        "properties_failed": failed,
+        "generated_cases": total_cases,
+        "stateful_sequences": stateful_sequences,
+        "executed_steps": total_steps,
+    }
     output_fn(
         f"TwinSpec: {passed} propert(y/ies) passed, {failed} failed; "
-        f"{total_cases} generated case(s), seed={seed}."
+        f"{total_cases} generated case(s), {stateful_sequences} stateful sequence(s), "
+        f"{total_steps} executed step(s), seed={seed}."
     )
 
     if json_output is not None:

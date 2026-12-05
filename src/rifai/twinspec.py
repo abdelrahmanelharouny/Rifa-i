@@ -138,21 +138,30 @@ def _valid_type_expression(value: Any) -> bool:
     """Accept a conservative Rifa'i nominal/generic type spelling, never source code."""
     if not isinstance(value, str) or not value or len(value) > 128:
         return False
-    if any(not (char.isalnum() or char in "_<>[], ") for char in value):
+    if any(not (char.isascii() and (char.isalnum() or char in "_<>[], ")) for char in value):
         return False
     if not re.match(r"^[A-Za-z_][A-Za-z0-9_]*", value):
         return False
-    depth = 0
+    angle_depth = 0
+    square_depth = 0
     for char in value:
         if char == "<":
-            depth += 1
-            if depth > 8:
+            angle_depth += 1
+            if angle_depth > 8:
                 return False
         elif char == ">":
-            depth -= 1
-            if depth < 0:
+            angle_depth -= 1
+            if angle_depth < 0:
                 return False
-    return depth == 0 and value.count("[") == value.count("]") and value.count("[") <= 2
+        elif char == "[":
+            square_depth += 1
+            if square_depth > 2:
+                return False
+        elif char == "]":
+            square_depth -= 1
+            if square_depth < 0:
+                return False
+    return angle_depth == 0 and square_depth == 0
 
 
 def _parse_generator(data: Any, property_name: str) -> GeneratorSpec:
@@ -169,7 +178,7 @@ def _parse_generator(data: Any, property_name: str) -> GeneratorSpec:
         if unknown:
             raise TwinSpecError(f"Unknown array generator option(s): {', '.join(unknown)}.")
         element_kind = data.get("element_kind", "int")
-        if element_kind not in {"int", "float", "bool", "string"}:
+        if not isinstance(element_kind, str) or element_kind not in {"int", "float", "bool", "string"}:
             raise TwinSpecError(f"Array generator {name!r} needs a primitive element_kind.")
         element_data = {"name": "item", "kind": element_kind}
         for option in ("min", "max", "alphabet"):
@@ -212,7 +221,8 @@ def _parse_generator(data: Any, property_name: str) -> GeneratorSpec:
             if field_name in names:
                 raise TwinSpecError(f"Struct generator {name!r} has duplicate field {field_name!r}.")
             names.add(field_name)
-            if field_data.get("kind") not in {"int", "float", "bool", "string"}:
+            field_kind = field_data.get("kind")
+            if not isinstance(field_kind, str) or field_kind not in {"int", "float", "bool", "string"}:
                 raise TwinSpecError(f"Struct field {field_name!r} must use a primitive kind.")
             fields.append(_parse_generator(field_data, property_name))
         return GeneratorSpec(name, "struct", fields=tuple(fields), type_name=type_name)
@@ -244,7 +254,8 @@ def _parse_generator(data: Any, property_name: str) -> GeneratorSpec:
                 raise TwinSpecError(f"Enum variant {variant_name!r} fields must be an array.")
             parsed_fields: list[GeneratorSpec] = []
             for field_index, field_data in enumerate(raw_fields, start=1):
-                if not isinstance(field_data, dict) or field_data.get("kind") not in {"int", "float", "bool", "string"}:
+                field_kind = field_data.get("kind") if isinstance(field_data, dict) else None
+                if not isinstance(field_kind, str) or field_kind not in {"int", "float", "bool", "string"}:
                     raise TwinSpecError(f"Enum variant {variant_name!r} field #{field_index} must use a primitive kind.")
                 parsed_fields.append(_parse_generator(
                     {"name": f"arg{field_index}", **field_data}, property_name

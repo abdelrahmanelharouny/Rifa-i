@@ -41,6 +41,12 @@ class TwinSpecError(ValueError):
 
 
 @dataclass(frozen=True, slots=True)
+class VariantSpec:
+    name: str
+    fields: tuple["GeneratorSpec", ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
 class GeneratorSpec:
     name: str
     kind: str
@@ -49,6 +55,17 @@ class GeneratorSpec:
     min_length: int = 0
     max_length: int = 16
     alphabet: str = "abcdefghijklmnopqrstuvwxyz0123456789"
+    element: "GeneratorSpec | None" = None
+    fields: tuple["GeneratorSpec", ...] = ()
+    variants: tuple[VariantSpec, ...] = ()
+    type_name: str = ""
+
+
+@dataclass(frozen=True, slots=True)
+class ConstructorValue:
+    type_name: str
+    arguments: tuple[Any, ...] = ()
+    variant: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -59,6 +76,9 @@ class PropertySpec:
     expression: str
     cases: int
     generators: tuple[GeneratorSpec, ...]
+    mode: str = "property"
+    min_steps: int = 1
+    max_steps: int = 16
 
 
 @dataclass(frozen=True, slots=True)
@@ -111,23 +131,130 @@ def _positive_integer(value: Any, label: str, *, maximum: int = _MAX_CASES) -> i
     return value
 
 
+def _valid_type_expression(value: Any) -> bool:
+    """Accept a conservative Rifa'i nominal/generic type spelling, never source code."""
+    if not isinstance(value, str) or not value or len(value) > 128:
+        return False
+    if any(not (char.isalnum() or char in "_<>[], ") for char in value):
+        return False
+    if not re.match(r"^[A-Za-z_][A-Za-z0-9_]*", value):
+        return False
+    depth = 0
+    for char in value:
+        if char == "<":
+            depth += 1
+            if depth > 8:
+                return False
+        elif char == ">":
+            depth -= 1
+            if depth < 0:
+                return False
+    return depth == 0 and value.count("[") == value.count("]") and value.count("[") <= 2
+
+
 def _parse_generator(data: Any, property_name: str) -> GeneratorSpec:
     if not isinstance(data, dict):
         raise TwinSpecError(f"Every generator in property {property_name!r} must be a TOML table.")
+    name = data.get("name")
+    kind = data.get("kind")
+    if not isinstance(name, str) or not _IDENTIFIER.fullmatch(name):
+        raise TwinSpecError(f"Generator names in {property_name!r} must be Rifa'i identifiers.")
+
+    if kind == "array":
+        allowed = {"name", "kind", "element_kind", "min", "max", "min_length", "max_length", "alphabet"}
+        unknown = sorted(set(data) - allowed)
+        if unknown:
+            raise TwinSpecError(f"Unknown array generator option(s): {', '.join(unknown)}.")
+        element_kind = data.get("element_kind", "int")
+        if element_kind not in {"int", "float", "bool", "string"}:
+            raise TwinSpecError(f"Array generator {name!r} needs a primitive element_kind.")
+        element_data = {"name": "item", "kind": element_kind}
+        for option in ("min", "max", "min_length", "max_length", "alphabet"):
+            if option in data:
+                element_data[option] = data[option]
+        element = _parse_generator(element_data, property_name)
+        min_length = data.get("min_length", 0)
+        max_length = data.get("max_length", 8)
+        if type(min_length) is not int or type(max_length) is not int:
+            raise TwinSpecError(f"Array generator {name!r} length bounds must be integers.")
+        if not 0 <= min_length <= max_length <= 256:
+            raise TwinSpecError(f"Array generator {name!r} lengths must satisfy 0 <= min_length <= max_length <= 256.")
+        return GeneratorSpec(
+            name, "array", min_length=min_length, max_length=max_length, element=element
+        )
+
+    if kind == "struct":
+        allowed = {"name", "kind", "type", "fields"}
+        unknown = sorted(set(data) - allowed)
+        if unknown:
+            raise TwinSpecError(f"Unknown struct generator option(s): {', '.join(unknown)}.")
+        type_name = data.get("type")
+        if not _valid_type_expression(type_name):
+            raise TwinSpecError(f"Struct generator {name!r} needs a safe nominal or generic type expression.")
+        raw_fields = data.get("fields")
+        if not isinstance(raw_fields, list) or not raw_fields:
+            raise TwinSpecError(f"Struct generator {name!r} needs a non-empty fields array.")
+        fields: list[GeneratorSpec] = []
+        names: set[str] = set()
+        for index, field_data in enumerate(raw_fields, start=1):
+            if not isinstance(field_data, dict):
+                raise TwinSpecError(f"Struct generator {name!r} field #{index} must be an inline table.")
+            field_name = field_data.get("name")
+            if not isinstance(field_name, str) or not _IDENTIFIER.fullmatch(field_name):
+                raise TwinSpecError(f"Struct generator {name!r} fields need Rifa'i identifier names.")
+            if field_name in names:
+                raise TwinSpecError(f"Struct generator {name!r} has duplicate field {field_name!r}.")
+            names.add(field_name)
+            if field_data.get("kind") not in {"int", "float", "bool", "string"}:
+                raise TwinSpecError(f"Struct field {field_name!r} must use a primitive kind.")
+            fields.append(_parse_generator(field_data, property_name))
+        return GeneratorSpec(name, "struct", fields=tuple(fields), type_name=type_name)
+
+    if kind == "enum":
+        allowed = {"name", "kind", "type", "variants"}
+        unknown = sorted(set(data) - allowed)
+        if unknown:
+            raise TwinSpecError(f"Unknown enum generator option(s): {', '.join(unknown)}.")
+        type_name = data.get("type")
+        if not _valid_type_expression(type_name):
+            raise TwinSpecError(f"Enum generator {name!r} needs a safe nominal or generic type expression.")
+        raw_variants = data.get("variants")
+        if not isinstance(raw_variants, list) or not raw_variants:
+            raise TwinSpecError(f"Enum generator {name!r} needs a non-empty variants array.")
+        variants: list[VariantSpec] = []
+        variant_names: set[str] = set()
+        for index, variant_data in enumerate(raw_variants, start=1):
+            if not isinstance(variant_data, dict) or set(variant_data) - {"name", "fields"}:
+                raise TwinSpecError(f"Enum generator {name!r} variant #{index} must contain only name and fields.")
+            variant_name = variant_data.get("name")
+            if not isinstance(variant_name, str) or not _IDENTIFIER.fullmatch(variant_name):
+                raise TwinSpecError(f"Enum generator {name!r} variants need Rifa'i identifier names.")
+            if variant_name in variant_names:
+                raise TwinSpecError(f"Enum generator {name!r} has duplicate variant {variant_name!r}.")
+            variant_names.add(variant_name)
+            raw_fields = variant_data.get("fields", [])
+            if not isinstance(raw_fields, list):
+                raise TwinSpecError(f"Enum variant {variant_name!r} fields must be an array.")
+            parsed_fields: list[GeneratorSpec] = []
+            for field_index, field_data in enumerate(raw_fields, start=1):
+                if not isinstance(field_data, dict) or field_data.get("kind") not in {"int", "float", "bool", "string"}:
+                    raise TwinSpecError(f"Enum variant {variant_name!r} field #{field_index} must use a primitive kind.")
+                parsed_fields.append(_parse_generator(
+                    {"name": f"arg{field_index}", **field_data}, property_name
+                ))
+            variants.append(VariantSpec(variant_name, tuple(parsed_fields)))
+        return GeneratorSpec(name, "enum", variants=tuple(variants), type_name=type_name)
+
     allowed = {"name", "kind", "min", "max", "min_length", "max_length", "alphabet"}
     unknown = sorted(set(data) - allowed)
     if unknown:
         raise TwinSpecError(
             f"Unknown generator option(s) in {property_name!r}: {', '.join(unknown)}."
         )
-    name = data.get("name")
-    kind = data.get("kind")
-    if not isinstance(name, str) or not _IDENTIFIER.fullmatch(name):
-        raise TwinSpecError(f"Generator names in {property_name!r} must be Rifa'i identifiers.")
     if kind not in {"int", "float", "bool", "string"}:
         raise TwinSpecError(
             f"Generator {name!r} in {property_name!r} has unsupported kind {kind!r}; "
-            "use int, float, bool, or string."
+            "use int, float, bool, string, array, struct, or enum."
         )
 
     if kind in {"int", "float"}:

@@ -61,17 +61,31 @@ Queue dequeue remains O(n) to preserve the existing backing-array layout. Set an
 - The JSON Schema metadata property stays optional for backward compatibility; Phase 53 CI requires and validates current report metadata.
 - Tests cover legacy/current report shapes, status values, schema validation, and fingerprint sensitivity to compiler identity.
 
-## Validation required on the candidate commit
+## Verified candidate evidence
 
-The candidate branch workflows must pass:
-- Python 3.11, 3.12, 3.13, and 3.14 suites.
-- Windows Native runtime tests, including Native profiling.
-- Dual-target VM/Native Project Assurance.
-- Phase 53 deterministic fuzz smoke and saved-artifact path.
-- Collection benchmark generation.
-- Python wheel/sdist and VSIX distribution checks.
+**Validated code commit:** `72c3ac14a0cc9a4f410d93c8b19fe55c6fc51ccf`  
+**Python + Windows + Assurance + distribution + VSIX workflow:** [Run #47538591406](https://github.com/abdelrahmanelharouny/Rifa-i/actions/runs/47538591406)  
+**Deterministic fuzz workflow:** [Run #47538591428](https://github.com/abdelrahmanelharouny/Rifa-i/actions/runs/47538591428)
 
-Final CI run IDs, commit SHA, and artifacts are recorded after Actions completes.
+| Validation | Result |
+|---|---:|
+| Python 3.11 | 701 passed |
+| Python 3.12 | 701 passed |
+| Python 3.13 | 701 passed |
+| Python 3.14 | 701 passed |
+| Windows Native | 131 passed |
+| Project Assurance (VM + Native) | 5/5 PASS |
+| Production Acceptance audit | 16 PASS, 0 FAIL, 0 BLOCKED, 5 PENDING |
+| Pull-request deterministic fuzz | 64 cases, 4 isolated batches, 0 failed batches |
+| Collections benchmark | 12 workload/size measurements emitted |
+| Python wheel/sdist, license metadata, isolated wheel install | PASS |
+| VS Code VSIX package and inspection | PASS |
+
+Downloaded CI evidence:
+- Assurance reports: `rifai-assurance-reports-47538591406-1` (Artifact ID `15940571475`)
+- Fuzz corpus/summary: `rifai-fuzz-artifacts-47538591428-1` (Artifact ID `15940023393`)
+
+These results verify the listed CI candidate commit. The final documentation-only update does not change compiler/runtime implementation; its checks are rerun by the PR workflow before merge.
 
 ## Owner-controlled release gates still pending
 

@@ -686,9 +686,14 @@ def _run_twinspec_check(
         output_fn=messages.append,
     )
     findings: list[AssuranceFinding] = []
+    try:
+        suite_hash = hashlib.sha256(path.read_bytes()).hexdigest()
+    except OSError:
+        suite_hash = ""
     evidence: dict[str, Any] = {
         "seed": seed,
         "targets": list(targets),
+        "suite_sha256": suite_hash,
         "console": messages[-20:],
         "suite_report": _relative(root, report_path),
     }
@@ -741,21 +746,29 @@ def _run_twinspec_check(
 
     blocked = False
     if result_code != 0 and "native" in targets and not _native_available(compiler):
-        blocked = True
-        findings = [
-            item for item in findings
-            if not (
-                item.code == "twinspec.property_failed"
-                and "native compilation failed" in str(item.details).lower()
-            )
+        failed_cases = [
+            case
+            for item in (suite_report or {}).get("properties", [])
+            if isinstance(item, dict) and not item.get("passed", False)
+            for case in item.get("failed_cases", [])
+            if isinstance(case, dict)
         ]
-        findings.append(AssuranceFinding(
-            "twinspec.native_unavailable",
-            "blocked",
-            "Native target was requested but no compatible C11 compiler is available.",
-            spec.path,
-            {},
-        ))
+        native_only_failure = bool(failed_cases) and all(
+            "native compilation failed" in str(case.get("reason", "")).lower()
+            for case in failed_cases
+        )
+        if native_only_failure:
+            blocked = True
+            findings = [
+                item for item in findings if item.code != "twinspec.property_failed"
+            ]
+            findings.append(AssuranceFinding(
+                "twinspec.native_unavailable",
+                "blocked",
+                "Native target was requested but no compatible C11 compiler is available.",
+                spec.path,
+                {},
+            ))
 
     passed = result_code == 0 and not findings
     has_errors = any(item.severity == "error" for item in findings)
@@ -833,7 +846,6 @@ def _report_document(
         status.lower(): sum(1 for item in results if item.status == status)
         for status in ("PASS", "FAIL", "BLOCKED", "SKIPPED")
     }
-    failed = counts["fail"] + counts["blocked"]
     return {
         "format": REPORT_FORMAT,
         "tool": "Rifa'i Assurance Engine",
@@ -856,7 +868,12 @@ def _report_document(
             "minimize_budget": config.minimize_budget,
         },
         "summary": {
-            "status": "PASS" if failed == 0 else "FAIL",
+            "status": (
+                "FAIL" if counts["fail"] > 0
+                else "BLOCKED" if counts["blocked"] > 0
+                else "SKIPPED" if results and counts["skipped"] == len(results)
+                else "PASS"
+            ),
             "total": len(results),
             **counts,
         },
@@ -1050,7 +1067,7 @@ def run_assurance(
     summary = document["summary"]
     if summary["fail"] > 0:
         return 1
-    if summary["blocked"] > 0:
+    if summary["blocked"] > 0 or summary["status"] == "SKIPPED":
         return 2
     return 0
 

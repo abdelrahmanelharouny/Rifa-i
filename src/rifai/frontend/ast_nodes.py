@@ -178,6 +178,14 @@ class BlockStatement(Statement):
 
 
 @dataclass(frozen=True, slots=True)
+class TaskScopeStatement(Statement):
+    """A lexical lifetime boundary that owns every spawned child task."""
+
+    body: BlockStatement
+    span: SourceSpan
+
+
+@dataclass(frozen=True, slots=True)
 class FunctionDeclaration(Statement):
     """Top-level function declaration."""
 
@@ -191,6 +199,7 @@ class FunctionDeclaration(Statement):
     type_parameter_bounds: tuple[tuple[str, ...], ...] = ()
     effect_annotation: tuple[str, ...] | None = None
     visibility: str = "public"
+    is_task: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -296,6 +305,15 @@ class ContinueStatement(Statement):
 
 
 @dataclass(frozen=True, slots=True)
+class CancelStatement(Statement):
+    """Request cancellation of a task owned by the current structured scope."""
+
+    keyword: Token
+    task: Expression
+    span: SourceSpan
+
+
+@dataclass(frozen=True, slots=True)
 class ReturnStatement(Statement):
     """Return statement with optional return expression."""
 
@@ -358,6 +376,22 @@ class TryExpression(Expression):
     output_result_type_name: str | None = None
     success_type_name: str | None = None
     error_type_name: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class SpawnExpression(Expression):
+    """Create a child task from a call to a task function."""
+
+    call: FunctionCallExpression
+    span: SourceSpan
+
+
+@dataclass(frozen=True, slots=True)
+class AwaitExpression(Expression):
+    """Join a task handle and obtain its declared result."""
+
+    task: Expression
+    span: SourceSpan
 
 
 @dataclass(frozen=True, slots=True)
@@ -530,6 +564,14 @@ def _node_label(node: ASTNode) -> str:
         return f"MemberExpression .{node.name}"
     if isinstance(node, BlockStatement):
         return "BlockStatement"
+    if isinstance(node, TaskScopeStatement):
+        return "TaskScopeStatement"
+    if isinstance(node, CancelStatement):
+        return "CancelStatement"
+    if isinstance(node, SpawnExpression):
+        return "SpawnExpression"
+    if isinstance(node, AwaitExpression):
+        return "AwaitExpression"
     if isinstance(node, IfStatement):
         return "IfStatement"
     if isinstance(node, WhileStatement):

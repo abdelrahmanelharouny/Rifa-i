@@ -42,6 +42,7 @@ class FunctionSymbol:
     return_type: StaticType
     declaration_span: SourceSpan
     effects: tuple[str, ...] | None = None
+    is_task: bool = False
 
     @property
     def kind(self) -> SymbolKind:

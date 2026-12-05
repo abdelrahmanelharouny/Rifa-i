@@ -46,6 +46,17 @@ class ArrayType:
 
 
 @dataclass(frozen=True, slots=True)
+class TaskType:
+    """A lexically scoped task handle whose payload is the task result type."""
+
+    result_type: StaticType
+
+    @property
+    def value(self) -> str:
+        return f"Task<{type_name(self.result_type)}>"
+
+
+@dataclass(frozen=True, slots=True)
 class FunctionType:
     """A statically typed callable signature with an optional closed effect row."""
 
@@ -67,7 +78,7 @@ class FunctionType:
         return result
 
 
-StaticType: TypeAlias = RifaiType | UserDefinedType | ArrayType | FunctionType
+StaticType: TypeAlias = RifaiType | UserDefinedType | ArrayType | FunctionType | TaskType
 
 
 _NAMED_TYPES: Final[dict[str, RifaiType]] = {
@@ -132,6 +143,11 @@ def type_from_name(name: str) -> StaticType | None:
     direct = _NAMED_TYPES.get(name)
     if direct is not None:
         return direct
+    if name.startswith("Task<") and name.endswith(">"):
+        inner = type_from_name(name[5:-1])
+        if inner is not None and inner not in (RifaiType.VOID, RifaiType.ERROR) and not isinstance(inner, TaskType):
+            return TaskType(inner)
+        return None
     if name.startswith("fn("):
         depth = 0
         close = -1

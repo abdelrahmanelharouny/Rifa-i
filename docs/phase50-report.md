@@ -67,13 +67,27 @@ Invalid withdrawals are skipped while preserving state.
 
 ## Validation
 
-- Added tests for deterministic guard traces, allowed and skipped operations,
-  postcondition attribution by stable contract name, and rejection of unsafe
-  precondition expressions.
-- Extended the Assurance workflow to run 24 model-based generated sequences,
-  assert that all three contract kinds are present, and verify report coverage.
-- The final multi-version Python, Windows Native, distribution, VS Code, and
-  Assurance CI results will be recorded here after the branch checks finish.
+The final Phase 50 pull-request workflow run
+[47462084762](https://github.com/abdelrahmanelharouny/Rifa-i/actions/runs/47462084762)
+completed successfully on December 5, 2026:
+
+- Python 3.11: **675 passed**
+- Python 3.12: **675 passed**
+- Python 3.13: **675 passed**
+- Python 3.14: **675 passed**
+- Windows Native runtime/parity suite: **116 passed**
+- Project Assurance: **4/4 checks passed**, including the 24-sequence model
+  contract suite. The run also verified 650 arithmetic cases and 56 advanced
+  composite/stateful cases.
+- VS Code extension: package build and inspection passed.
+- Python distributions: wheel and sdist built, Twine metadata check passed,
+  and the wheel installed successfully in an isolated environment.
+
+The focused Phase 50 regressions cover deterministic precondition guards,
+state snapshots across accepted and skipped operations, invariant checks,
+stable postcondition failure attribution, and rejection of unsafe Python
+expressions. The Assurance report records nonzero skipped steps and contract
+coverage for the model-based suite.
 
 ## Limitations
 

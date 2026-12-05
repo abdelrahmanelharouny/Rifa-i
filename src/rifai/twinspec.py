@@ -819,6 +819,97 @@ def _single_case_fails(
     return bool(_find_failures(outcomes, 1))
 
 
+def _single_stateful_sequence_fails(
+    property_spec: PropertySpec,
+    sequence: Sequence[dict[str, Any]],
+    targets: tuple[str, ...],
+    *,
+    compiler: str | None,
+    compile_timeout: int,
+    run_timeout: float,
+    max_steps: int,
+) -> bool:
+    source = render_stateful_program(property_spec, sequence)
+    outcomes = _run_targets(
+        source, property_spec.source_name, targets,
+        compiler=compiler, compile_timeout=compile_timeout,
+        run_timeout=run_timeout, max_steps=max_steps,
+    )
+    return bool(_find_failures(outcomes, len(sequence)))
+
+
+def minimize_stateful_sequence(
+    property_spec: PropertySpec,
+    original: Sequence[dict[str, Any]],
+    targets: tuple[str, ...],
+    *,
+    compiler: str | None = None,
+    compile_timeout: int = 120,
+    run_timeout: float = 10.0,
+    max_steps: int = 1_000_000,
+    budget: int = 64,
+) -> tuple[dict[str, Any], ...]:
+    """Shrink a failing command sequence and its arguments within a fixed budget."""
+    if type(budget) is not int or budget < 0:
+        raise TwinSpecError("minimize budget must be a non-negative integer.")
+    current = [dict(item) for item in original]
+    attempts = 0
+    changed = True
+    while changed and attempts < budget:
+        changed = False
+
+        # First reduce sequence length using deterministic chunk deletion.
+        if len(current) > property_spec.min_steps:
+            widths = sorted({
+                max(1, len(current) // 2),
+                max(1, len(current) // 4),
+                1,
+            }, reverse=True)
+            for width in widths:
+                for start in range(0, len(current) - width + 1):
+                    if attempts >= budget:
+                        break
+                    candidate = current[:start] + current[start + width:]
+                    if len(candidate) < property_spec.min_steps:
+                        continue
+                    attempts += 1
+                    if _single_stateful_sequence_fails(
+                        property_spec, candidate, targets,
+                        compiler=compiler, compile_timeout=compile_timeout,
+                        run_timeout=run_timeout, max_steps=max_steps,
+                    ):
+                        current = candidate
+                        changed = True
+                        break
+                if changed or attempts >= budget:
+                    break
+        if changed or attempts >= budget:
+            continue
+
+        # Then simplify operation arguments, including arrays and nominal values.
+        for step_index, step in enumerate(current):
+            for generator in property_spec.generators:
+                for smaller in _shrink_candidates(generator, step[generator.name]):
+                    if attempts >= budget:
+                        break
+                    candidate = [dict(item) for item in current]
+                    candidate[step_index][generator.name] = smaller
+                    attempts += 1
+                    if _single_stateful_sequence_fails(
+                        property_spec, candidate, targets,
+                        compiler=compiler, compile_timeout=compile_timeout,
+                        run_timeout=run_timeout, max_steps=max_steps,
+                    ):
+                        current = candidate
+                        changed = True
+                        break
+                if changed or attempts >= budget:
+                    break
+            if changed or attempts >= budget:
+                break
+    return tuple(current)
+
+
 def _shrink_candidates(generator: GeneratorSpec, value: Any) -> tuple[Any, ...]:
     candidates: list[Any] = []
     if generator.kind == "int":
@@ -971,14 +1062,21 @@ def _write_failure_artifacts(
     property_spec: PropertySpec,
     seed: int,
     failures: tuple[dict[str, Any], ...],
-    initial_inputs: dict[str, Any],
-    minimized_inputs: dict[str, Any] | None,
+    initial_inputs: Any,
+    minimized_inputs: Any | None,
+    *,
+    source_override: str | None = None,
 ) -> tuple[str, str]:
     directory.mkdir(parents=True, exist_ok=True)
     stem = f"{_safe_slug(property_spec.name)}-seed-{seed}-case-{failures[0]['index']:04d}"
     initial = initial_inputs
     minimized = minimized_inputs if minimized_inputs is not None else initial
-    source = render_program(property_spec, [minimized])
+    if source_override is not None:
+        source = source_override
+    elif property_spec.mode == "stateful":
+        source = render_stateful_program(property_spec, minimized)
+    else:
+        source = render_program(property_spec, [minimized])
     source_path = directory / f"{stem}.rif"
     json_path = directory / f"{stem}.json"
     source_path.write_text(source, encoding="utf-8", newline="\n")
@@ -987,14 +1085,18 @@ def _write_failure_artifacts(
         "suite": suite.name,
         "suite_path": str(suite.path),
         "property": property_spec.name,
+        "mode": property_spec.mode,
         "seed": seed,
         "first_failing_case": failures[0],
         "failing_cases": list(failures),
-        "initial_inputs": initial,
-        "minimized_inputs": minimized,
+        "initial_inputs": _inputs_to_json(initial),
+        "minimized_inputs": _inputs_to_json(minimized),
         "source_file": source_path.name,
         "reproduction": f"rifai run {source_path}",
     }
+    if property_spec.mode == "stateful":
+        payload["initial_sequence"] = _inputs_to_json(initial)
+        payload["minimized_sequence"] = _inputs_to_json(minimized)
     json_path.write_text(
         json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
         encoding="utf-8",

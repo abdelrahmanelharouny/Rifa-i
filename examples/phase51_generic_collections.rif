@@ -46,28 +46,28 @@ print(values[0]);
 print(unwrap_or<int>(collections::min_value(values), -1));
 print(unwrap_or<int>(collections::max_value(values), -1));
 
-let stack = collections::stack_new<int>();
+let stack = collections::stack_new<int>([]);
 collections::stack_push(stack, 10);
 collections::stack_push(stack, 20);
 print(unwrap_or<int>(collections::stack_pop(stack), -1));
 print(unwrap_or<int>(collections::stack_peek(stack), -1));
 print(collections::stack_len(stack));
 
-let queue = collections::queue_new<string>();
+let queue = collections::queue_new<string>([]);
 collections::queue_enqueue(queue, "first");
 collections::queue_enqueue(queue, "second");
 print(unwrap_or<string>(collections::queue_dequeue(queue), "empty"));
 print(unwrap_or<string>(collections::queue_peek(queue), "empty"));
 print(collections::queue_len(queue));
 
-let labels = collections::set_new<string>();
+let labels = collections::set_new<string>([]);
 print(collections::set_add(labels, "rifai"));
 print(collections::set_add(labels, "rifai"));
 print(collections::set_contains(labels, "rifai"));
 print(collections::set_remove(labels, "rifai"));
 print(collections::set_is_empty(labels));
 
-let scores = collections::map_new<string, int>();
+let scores = collections::map_new<string, int>([], []);
 print(collections::map_set(scores, "core", 40));
 print(collections::map_set(scores, "core", 42));
 print(unwrap_or<int>(collections::map_get(scores, "core"), -1));
@@ -76,8 +76,8 @@ print(collections::map_values(scores)[0]);
 print(collections::map_remove(scores, "core"));
 print(collections::map_is_empty(scores));
 
-let empty_stack = collections::stack_new<int>();
-let empty_queue = collections::queue_new<int>();
+let empty_stack = collections::stack_new<int>([]);
+let empty_queue = collections::queue_new<int>([]);
 print(collections::stack_is_empty(empty_stack));
 print(collections::queue_is_empty(empty_queue));
 print(unwrap_or<int>(collections::map_get(scores, "missing"), -77));

@@ -1158,7 +1158,7 @@ def validate_report_document(document: Any) -> tuple[str, ...]:
         if (
             not isinstance(targets, list)
             or not targets
-            or any(target not in SUPPORTED_TARGETS for target in targets)
+            or any(not isinstance(target, str) or target not in SUPPORTED_TARGETS for target in targets)
             or len(set(targets)) != len(targets)
         ):
             errors.append("Metadata effective_parameters.targets must contain unique vm/native targets.")
@@ -1178,7 +1178,8 @@ def validate_report_document(document: Any) -> tuple[str, ...]:
         max_steps_value = effective_parameters.get("max_steps")
         if type(max_steps_value) is not int or max_steps_value < 1:
             errors.append("Metadata effective_parameters.max_steps must be positive.")
-        if effective_parameters.get("native_compiler_selection") not in {"explicit", "environment", "auto-detect"}:
+        compiler_selection = effective_parameters.get("native_compiler_selection")
+        if not isinstance(compiler_selection, str) or compiler_selection not in {"explicit", "environment", "auto-detect"}:
             errors.append("Metadata effective_parameters.native_compiler_selection is unsupported.")
 
     manifest_digest = metadata.get("manifest_sha256")
@@ -1219,7 +1220,7 @@ def render_text(document: Mapping[str, Any]) -> str:
         for finding in check["findings"]:
             location = f" [{finding['path']}]" if finding.get("path") else ""
             lines.append(f"        {finding['severity'].upper()}: {finding['code']}{location}: {finding['message']}")
-    return "\\n".join(lines) + "\\n"
+    return "\n".join(lines) + "\n"
 
 
 def render_markdown(document: Mapping[str, Any]) -> str:
@@ -1321,7 +1322,7 @@ def render_markdown(document: Mapping[str, Any]) -> str:
             if ci.get("run_url"):
                 label += f": {ci['run_url']}"
             lines.append(f"- CI: {_markdown_escape(label)}.")
-    return "\\n".join(lines) + "\\n"
+    return "\n".join(lines) + "\n"
 
 
 def _write_report(path: Path, content: str) -> None:

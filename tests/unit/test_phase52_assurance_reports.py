@@ -100,6 +100,8 @@ def test_markdown_report_includes_per_check_evidence_and_reproducibility() -> No
     assert "Seed:" in markdown
     assert "source_sha256" in markdown
     assert "bytecode_version" in markdown
+    assert "\n**Project:**" in markdown
+    assert "\\n" not in markdown
     assert r"sample \| project" in markdown
     assert r"source \| smoke" in markdown
 

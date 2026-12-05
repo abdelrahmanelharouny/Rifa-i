@@ -532,7 +532,6 @@ def _apply_state_model(
     result: list[dict[str, Any]] = []
     for raw_step in sequence:
         step = dict(raw_step)
-        step["model"] = state
         environment: dict[str, int | float] = {"state": state}
         for name, value in step.items():
             if name == "model":
@@ -552,6 +551,7 @@ def _apply_state_model(
             raise TwinSpecError("state_transition exceeded the model integer bit limit.")
         if type(state) is float and not math.isfinite(state):
             raise TwinSpecError("state_transition produced a non-finite model state.")
+        step["model"] = state
         result.append(step)
     return tuple(result)
 

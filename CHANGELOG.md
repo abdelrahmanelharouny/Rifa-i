@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.49.0 — Phase 48
+
+- Added the project-level Rifa'i Assurance Engine with strict manifest validation and safe default discovery.
+- Added source assurance for compile, bytecode verification, VM execution, and optional Native C11 execution with output parity checks.
+- Integrated language golden tests and TwinSpec with unified structured findings, reproducible configuration, and persistent failure artifacts.
+- Added versioned JSON/Markdown/text reports, `rifai assure`, and the standalone `rifai-assure` console entrypoint.
+- Added the repository assurance manifest, regression coverage, documentation, and CI acceptance job while preserving source syntax, bytecode v8, runtime semantics, Native ABI, and package protocol.
+
 ## 0.48.0 — Phase 47
 
 - Added an executable production-acceptance audit with explicit repository, legal, distribution, and owner-controlled release gates.

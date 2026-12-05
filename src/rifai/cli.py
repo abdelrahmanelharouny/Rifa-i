@@ -890,6 +890,23 @@ def build_parser() -> argparse.ArgumentParser:
     test_parser.add_argument("path", nargs="?", type=Path, default=Path("tests/language"))
     test_parser.add_argument("-v", "--verbose", action="store_true", help="Show every passing test.")
 
+    assure_parser = subparsers.add_parser(
+        "assure",
+        help="Run unified compiler, language-test, and TwinSpec assurance checks.",
+    )
+    assure_parser.add_argument("path", nargs="?", type=Path, default=Path("."), help="Project directory, .rif file, or TwinSpec suite.")
+    assure_parser.add_argument("--manifest", type=Path, help="Use a project-local rifai-assurance.toml manifest.")
+    assure_parser.add_argument("--targets", help="Override execution targets: vm,native (default: manifest/discovery).")
+    assure_parser.add_argument("--seed", type=int, help="Override the deterministic property-test seed.")
+    assure_parser.add_argument("--cases", type=int, help="Override TwinSpec case counts.")
+    assure_parser.add_argument("--no-minimize", action="store_true", help="Disable TwinSpec failure shrinking.")
+    assure_parser.add_argument("--compiler", help="C compiler command for Native C11 checks.")
+    assure_parser.add_argument("--compile-timeout", type=int, default=120, help="Native compiler timeout in seconds.")
+    assure_parser.add_argument("--run-timeout", type=float, default=10.0, help="Native executable timeout in seconds.")
+    assure_parser.add_argument("--max-steps", type=int, default=1_000_000, help="Execution step budget for VM and Native checks.")
+    assure_parser.add_argument("--format", choices=("text", "json", "markdown"), default="text", help="Assurance report format.")
+    assure_parser.add_argument("-o", "--output", type=Path, help="Write the report to this path.")
+
     twinspec_parser = subparsers.add_parser(
         "twinspec",
         help="Run deterministic property tests and compare the VM with Native C11.",
@@ -1065,6 +1082,22 @@ def main(argv: Sequence[str] | None = None) -> int:
         return _run_format_command(args.file, check=args.check, write=args.write, output_path=args.output)
     if args.command == "test":
         return _run_language_tests(args.path, verbose=args.verbose)
+    if args.command == "assure":
+        from rifai.assurance import run_assurance
+        return run_assurance(
+            args.path,
+            manifest=args.manifest,
+            targets=args.targets,
+            seed=args.seed,
+            cases=args.cases,
+            minimize=False if args.no_minimize else None,
+            compiler=args.compiler,
+            compile_timeout=args.compile_timeout,
+            run_timeout=args.run_timeout,
+            max_steps=args.max_steps,
+            output_format=args.format,
+            output_path=args.output,
+        )
     if args.command == "twinspec":
         from rifai.twinspec import run_twinspec
         return run_twinspec(

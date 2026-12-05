@@ -1,0 +1,8 @@
+struct Account { balance: int }
+
+let account = Account(100);
+
+fn withdraw(amount: int) -> int {
+    account.balance = account.balance - amount;
+    return account.balance;
+}

@@ -104,11 +104,18 @@ class CapabilityPolicy:
         # Keep the Python VM and Native runtime on the same portable path
         # grammar. The C runtime accepts only slash-separated relative paths;
         # it rejects dot segments, traversal, drive prefixes, and backslashes.
+        segments = raw_path.split("/")
+        if ".." in segments:
+            # Keep the established traversal diagnostic stable for embedders
+            # and tests that consume the public runtime error text.
+            raise CapabilityError(
+                "File path must stay inside the configured capability root."
+            )
         if (
             raw_path.startswith("/")
             or "\\" in raw_path
             or ":" in raw_path
-            or any(part in ("", ".", "..") for part in raw_path.split("/"))
+            or any(part in ("", ".") for part in segments)
         ):
             raise CapabilityError(
                 "File path must use non-empty relative segments separated by '/'."

@@ -1,0 +1,53 @@
+[twinspec]
+version = 1
+name = "Rifa'i advanced composite and stateful verification"
+
+[[properties]]
+name = "arrays structs and generic enum values"
+source_file = "advanced-values.rif"
+expression = "score({values}, {point}, {selected}) >= 0"
+cases = 40
+
+[[properties.generator]]
+name = "values"
+kind = "array"
+element_kind = "int"
+min_items = 0
+max_items = 8
+min = 0
+max = 50
+
+[[properties.generator]]
+name = "point"
+kind = "struct"
+type = "Point"
+fields = [
+    { name = "x", kind = "int", min = 0, max = 25 },
+    { name = "y", kind = "int", min = 0, max = 25 },
+]
+
+[[properties.generator]]
+name = "selected"
+kind = "enum"
+type = "GeneratedOption<int>"
+variants = [
+    { name = "Some", fields = [{ kind = "int", min = 0, max = 25 }] },
+    { name = "None" },
+]
+
+[[properties]]
+name = "counter state follows its reference model"
+mode = "stateful"
+source_file = "advanced-values.rif"
+state_initial = 0
+state_transition = "state + delta"
+min_steps = 2
+max_steps = 8
+expression = "advance({delta}) == {model}"
+cases = 16
+
+[[properties.generator]]
+name = "delta"
+kind = "int"
+min = 0
+max = 10

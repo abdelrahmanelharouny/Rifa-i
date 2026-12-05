@@ -1937,20 +1937,24 @@ def run_twinspec(
 
     for property_spec in suite.properties:
         if property_spec.mode == "stateful":
-            property_report = _run_stateful_property(
-                suite,
-                property_spec,
-                seed=seed,
-                targets=selected_targets,
-                compiler=compiler,
-                compile_timeout=compile_timeout,
-                run_timeout=float(run_timeout),
-                max_steps=max_steps,
-                minimize=minimize,
-                minimize_budget=minimize_budget,
-                failures_dir=Path(failures_dir) / _safe_slug(property_spec.name),
-                output_fn=output_fn,
-            )
+            try:
+                property_report = _run_stateful_property(
+                    suite,
+                    property_spec,
+                    seed=seed,
+                    targets=selected_targets,
+                    compiler=compiler,
+                    compile_timeout=compile_timeout,
+                    run_timeout=float(run_timeout),
+                    max_steps=max_steps,
+                    minimize=minimize,
+                    minimize_budget=minimize_budget,
+                    failures_dir=Path(failures_dir) / _safe_slug(property_spec.name),
+                    output_fn=output_fn,
+                )
+            except TwinSpecError as exc:
+                output_fn(f"TwinSpec evaluation error in {property_spec.name!r}: {exc}")
+                return 2
             report["properties"].append(property_report)
             if not property_report["passed"]:
                 report["passed"] = False
@@ -2089,7 +2093,7 @@ def run_twinspec(
     failed = len(report["properties"]) - passed
     total_cases = sum(item["cases"] for item in report["properties"])
     total_steps = sum(
-        item.get("total_steps", item.get("cases", 0))
+        item.get("executed_steps", item.get("cases", 0))
         for item in report["properties"]
     )
     stateful_sequences = sum(

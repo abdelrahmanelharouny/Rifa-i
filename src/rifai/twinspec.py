@@ -399,6 +399,12 @@ def load_suite(path: str | Path, *, cases_override: int | None = None) -> SuiteS
             raise TwinSpecError(f"Property {name!r} has duplicate generator names.")
 
         if mode == "stateful":
+            reserved_names = sorted(set(generator_names) & {"state", "model"})
+            if reserved_names:
+                raise TwinSpecError(
+                    f"Stateful property {name!r} reserves generator name(s): "
+                    + ", ".join(reserved_names) + "."
+                )
             transition_names = _state_transition_names(state_transition)
             unknown_transition_names = sorted(transition_names - {"state"} - set(generator_names))
             if unknown_transition_names:
@@ -993,7 +999,7 @@ def minimize_stateful_sequence(
     """Shrink a failing command sequence and its arguments within a fixed budget."""
     if type(budget) is not int or budget < 0:
         raise TwinSpecError("minimize budget must be a non-negative integer.")
-    current = [dict(item) for item in original]
+    current = list(_apply_state_model(property_spec, original))
     attempts = 0
     changed = True
     while changed and attempts < budget:
@@ -1013,6 +1019,7 @@ def minimize_stateful_sequence(
                     candidate = current[:start] + current[start + width:]
                     if len(candidate) < property_spec.min_steps:
                         continue
+                    candidate = list(_apply_state_model(property_spec, candidate))
                     attempts += 1
                     if _single_stateful_sequence_fails(
                         property_spec, candidate, targets,
@@ -1035,6 +1042,7 @@ def minimize_stateful_sequence(
                         break
                     candidate = [dict(item) for item in current]
                     candidate[step_index][generator.name] = smaller
+                    candidate = list(_apply_state_model(property_spec, candidate))
                     attempts += 1
                     if _single_stateful_sequence_fails(
                         property_spec, candidate, targets,

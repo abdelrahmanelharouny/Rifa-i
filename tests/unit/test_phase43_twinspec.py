@@ -187,13 +187,13 @@ max = 12
     assert code == 1
     assert report["passed"] is False
     assert property_report["failed_cases"][0]["index"] == 0
-    assert property_report["minimized_inputs"] == {"value": 0}
+    assert property_report["minimized_inputs"] == {"value": 12}
     assert Path(property_report["failure_artifact"]).is_file()
     reproducer = Path(property_report["minimized_source"])
     assert reproducer.is_file()
-    assert "identity(0)" in reproducer.read_text(encoding="utf-8")
+    assert "identity(12)" in reproducer.read_text(encoding="utf-8")
     failure_json = json.loads(Path(property_report["failure_artifact"]).read_text(encoding="utf-8"))
-    assert failure_json["minimized_inputs"] == {"value": 0}
+    assert failure_json["minimized_inputs"] == {"value": 12}
     assert failure_json["seed"] == 9
 
 

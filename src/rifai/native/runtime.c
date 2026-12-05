@@ -12,6 +12,18 @@
 #ifndef RIF_NATIVE_ALLOW_FILE_IO
 #define RIF_NATIVE_ALLOW_FILE_IO 0
 #endif
+#ifndef RIF_NATIVE_ALLOW_FILE_READ
+#define RIF_NATIVE_ALLOW_FILE_READ RIF_NATIVE_ALLOW_FILE_IO
+#endif
+#ifndef RIF_NATIVE_ALLOW_FILE_WRITE
+#define RIF_NATIVE_ALLOW_FILE_WRITE RIF_NATIVE_ALLOW_FILE_IO
+#endif
+#ifndef RIF_NATIVE_ALLOW_CONSOLE_WRITE
+#define RIF_NATIVE_ALLOW_CONSOLE_WRITE 1
+#endif
+#ifndef RIF_NATIVE_ALLOW_STATE
+#define RIF_NATIVE_ALLOW_STATE 1
+#endif
 #if RIF_NATIVE_ALLOW_FILE_IO
 #include <sys/stat.h>
 #if defined(_WIN32)
@@ -31,6 +43,12 @@
 #endif
 #ifndef RIF_NATIVE_FILE_ROOT
 #define RIF_NATIVE_FILE_ROOT "."
+#endif
+#ifndef RIF_NATIVE_FILE_READ_ROOT
+#define RIF_NATIVE_FILE_READ_ROOT RIF_NATIVE_FILE_ROOT
+#endif
+#ifndef RIF_NATIVE_FILE_WRITE_ROOT
+#define RIF_NATIVE_FILE_WRITE_ROOT RIF_NATIVE_FILE_ROOT
 #endif
 #ifndef RIF_NATIVE_MAX_FILE_BYTES
 #define RIF_NATIVE_MAX_FILE_BYTES ((size_t)1048576)
@@ -1680,6 +1698,14 @@ static void rif_format_value(rif_string_builder *builder, rif_value value, size_
     (void)snprintf(buffer, sizeof(buffer), "?");
 }
 
+static void rif_require_capability(bool granted, const char *effect) {
+    if (!granted) {
+        char message[160];
+        (void)snprintf(message, sizeof(message), "Capability '%s' is not granted to this execution", effect);
+        rif_fail(message);
+    }
+}
+
 static const char *rif_value_to_string(rif_value value) {
     rif_string_builder builder = {NULL, 0, 0};
     rif_format_value(&builder, value, 0);
@@ -1689,6 +1715,7 @@ static const char *rif_value_to_string(rif_value value) {
 }
 
 static void rif_print_value(rif_value value) {
+    rif_require_capability(RIF_NATIVE_ALLOW_CONSOLE_WRITE != 0, "ConsoleWrite");
     const char *rendered = rif_value_to_string(value);
     size_t character_count = rif_utf8_length(rendered);
     if (character_count > RIF_NATIVE_MAX_OUTPUT_CHARS - rif_output_chars) {
@@ -1789,16 +1816,23 @@ static bool rif_windows_final_path(const char *path, char output[PATH_MAX]) {
 }
 #endif
 
-static void rif_resolve_root(char root[PATH_MAX]) {
+static void rif_resolve_root_for(
+    const char *configured_root,
+    char root[PATH_MAX]
+) {
 #if defined(_WIN32)
-    if (!rif_windows_final_path(RIF_NATIVE_FILE_ROOT, root)) {
+    if (!rif_windows_final_path(configured_root, root)) {
         rif_fail("configured file root is unavailable");
     }
 #else
-    if (realpath(RIF_NATIVE_FILE_ROOT, root) == NULL) {
+    if (realpath(configured_root, root) == NULL) {
         rif_fail("configured file root is unavailable");
     }
 #endif
+}
+
+static void rif_resolve_root(char root[PATH_MAX]) {
+    rif_resolve_root_for(RIF_NATIVE_FILE_READ_ROOT, root);
 }
 
 static char *rif_resolve_existing(const char *relative, bool missing_ok) {
@@ -1828,6 +1862,7 @@ static char *rif_resolve_existing(const char *relative, bool missing_ok) {
 }
 
 static bool rif_file_exists(const char *relative) {
+    rif_require_capability(RIF_NATIVE_ALLOW_FILE_READ != 0, "FileRead");
     char *path = rif_resolve_existing(relative, true);
     if (path == NULL) return false;
 #if defined(_WIN32)
@@ -1849,6 +1884,7 @@ static bool rif_file_exists(const char *relative) {
 }
 
 static const char *rif_read_text(const char *relative) {
+    rif_require_capability(RIF_NATIVE_ALLOW_FILE_READ != 0, "FileRead");
     char *path = rif_resolve_existing(relative, false);
 #if defined(_WIN32)
     HANDLE handle = CreateFileA(
@@ -1899,6 +1935,7 @@ static const char *rif_read_text(const char *relative) {
 }
 
 static bool rif_write_text(const char *relative, const char *content) {
+    rif_require_capability(RIF_NATIVE_ALLOW_FILE_WRITE != 0, "FileWrite");
     rif_validate_relative_path(relative);
     size_t length = strlen(content);
     if (length > RIF_NATIVE_MAX_FILE_BYTES) rif_fail("file exceeds the configured write limit");
@@ -1918,7 +1955,7 @@ static bool rif_write_text(const char *relative, const char *content) {
     if (*filename == '\0') rif_fail("file path has no filename");
 
     char root[PATH_MAX], parent[PATH_MAX];
-    rif_resolve_root(root);
+    rif_resolve_root_for(RIF_NATIVE_FILE_WRITE_ROOT, root);
     if (parent_relative[0] == '\0') {
         strcpy(parent, root);
     } else {

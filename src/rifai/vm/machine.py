@@ -295,6 +295,16 @@ class VirtualMachine:
             if raw:
                 parts.append(raw[start:])
             result = type_name[close + 3:]
+            marker = result.find("!{")
+            if marker >= 0:
+                if not result.endswith("}") or result.find("!{", marker + 2) >= 0:
+                    return False
+                raw_effects = result[marker + 2:-1]
+                effects = raw_effects.split(",") if raw_effects else []
+                allowed = {"ConsoleWrite", "FileRead", "FileWrite", "State"}
+                if effects != sorted(set(effects)) or set(effects) - allowed:
+                    return False
+                result = result[:marker]
             return all(VirtualMachine._valid_runtime_type_name(item) and item != "void" for item in parts) and (
                 result == "void" or VirtualMachine._valid_runtime_type_name(result)
             )
@@ -1264,8 +1274,6 @@ class VirtualMachine:
                 base_signature = "fn(" + ",".join(parameter_types) + ")->" + declared_return_type
                 if closure.signature != base_signature:
                     raise fault("Indirect call signature does not match the closure type.", instruction)
-                if closure.signature != base_signature:
-                    raise fault("Indirect call signature is malformed.", instruction)
                 target = functions.get(closure.function_name)
                 if target is None:
                     raise fault("Closure references a missing function body.", instruction)

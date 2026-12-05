@@ -687,3 +687,33 @@ def test_capability_path_resolution_rejects_symlink_escape(tmp_path: Path) -> No
 
     with pytest.raises(CapabilityError, match="escapes"):
         _read_policy(root).resolve_file_path("FileRead", "escape/secret.txt")
+
+
+def test_cli_file_write_requires_an_explicit_write_root(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    source = tmp_path / "writer.rif"
+    output_root = tmp_path / "output"
+    output_root.mkdir()
+    source.write_text(
+        'write_text("result.txt", "cli output");',
+        encoding="utf-8",
+    )
+
+    assert main(["run", str(source)]) == 1
+    denied = capsys.readouterr()
+    assert "FileWrite" in denied.err
+    assert not (output_root / "result.txt").exists()
+    assert not (tmp_path / "result.txt").exists()
+
+    assert main([
+        "run",
+        str(source),
+        "--file-write-root",
+        str(output_root),
+    ]) == 0
+    granted = capsys.readouterr()
+    assert granted.err == ""
+    assert (output_root / "result.txt").read_text(encoding="utf-8") == "cli output"
+    assert not (tmp_path / "result.txt").exists()

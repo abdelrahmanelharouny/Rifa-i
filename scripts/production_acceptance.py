@@ -264,12 +264,36 @@ def collect_findings(
         "tests/unit/test_phase45_observability.py",
         "tests/unit/test_phase46_performance_intelligence.py",
         "tests/unit/test_phase47_production_acceptance.py",
+        "tests/unit/test_phase52_assurance_reports.py",
     ]
     missing_tests = [item for item in required_tests if not (root / item).is_file()]
     if not missing_tests:
-        add("quality.regression_suites", "PASS", "repository", "TwinSpec, security, observability, performance, and production-acceptance regressions are present.")
+        add("quality.regression_suites", "PASS", "repository", "TwinSpec, security, observability, performance, production-acceptance, and Assurance-report regressions are present.")
     else:
         add("quality.regression_suites", "FAIL", "repository", f"Missing regression suites: {missing_tests}")
+
+    assurance_report_schema = root / "docs/schemas/assurance-report.v1.schema.json"
+    assurance_report_validator = root / "scripts/validate_assurance_report.py"
+    if (
+        assurance_report_schema.is_file()
+        and assurance_report_validator.is_file()
+        and "validate_assurance_report.py" in tests_workflow
+        and "actions/upload-artifact@v4" in tests_workflow
+        and "GITHUB_STEP_SUMMARY" in tests_workflow
+    ):
+        add(
+            "ci.assurance_reports",
+            "PASS",
+            "repository",
+            "CI validates versioned Assurance reports, publishes a Markdown job summary, and retains downloadable report artifacts.",
+        )
+    else:
+        add(
+            "ci.assurance_reports",
+            "FAIL",
+            "repository",
+            "Assurance report schema, validator, GitHub job summary, or artifact retention integration is missing.",
+        )
 
     release_docs = _read(root, "docs/release-process.md") or ""
     if "1.0 candidate feature freeze" in release_docs and "bytecode v8" in release_docs.casefold():

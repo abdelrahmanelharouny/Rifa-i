@@ -439,3 +439,41 @@ jobs:
 
       - name: Run native runtime parity, Win32 capability, and source-diagnostic tests
         run: python -m pytest tests/unit/test_phase25_native_runtime.py tests/unit/test_phase26_native_limits.py tests/unit/test_phase38_runtime_parity.py tests/unit/test_phase39_standard_library.py tests/unit/test_phase40_package_ecosystem.py tests/unit/test_phase41_advanced_language.py tests/unit/test_phase43_twinspec.py tests/unit/test_phase44_security.py tests/unit/test_phase45_observability.py tests/unit/test_phase46_performance_intelligence.py -q
+
+  assurance:
+    name: Phase 48 project assurance
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+          cache: pip
+
+      - name: Install the Rifa'i package
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install .
+
+      - name: Run the committed project assurance manifest
+        run: |
+          rifai assure . --format json --output /tmp/rifai-assurance.json
+          rifai-assure --help
+
+      - name: Validate the versioned assurance report
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+
+          report = json.loads(Path("/tmp/rifai-assurance.json").read_text(encoding="utf-8"))
+          assert report["format"] == "rifai.assurance.report.v1"
+          assert report["summary"]["status"] == "PASS", report["summary"]
+          assert report["summary"]["total"] == 2, report["summary"]
+          assert report["summary"]["pass"] == 2, report["summary"]
+          assert {item["kind"] for item in report["checks"]} == {"language-tests", "twinspec"}
+          print("Phase 48 Assurance Engine passed:", report["summary"])
+          PY

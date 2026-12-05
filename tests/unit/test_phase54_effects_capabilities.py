@@ -17,7 +17,7 @@ from rifai.bytecode import (
     BytecodeVerifier,
 )
 from rifai.bytecode.module import CLOSURES_FORMAT_VERSION, EFFECTS_FORMAT_VERSION
-from rifai.capabilities import CapabilityPolicy
+from rifai.capabilities import CapabilityError, CapabilityPolicy
 from rifai.cli import main
 from rifai.native import NativeBackendError, NativeCompiler
 from rifai.ir.effects import infer_ir_effects
@@ -640,3 +640,44 @@ print(reader("secret.txt"));
         )
         assert completed.returncode == 0, completed.stderr
         assert completed.stdout.splitlines() == ["nested read"]
+
+
+@pytest.mark.parametrize(
+    "raw_path",
+    [
+        ".",
+        "./secret.txt",
+        "nested/../secret.txt",
+        "/absolute/secret.txt",
+        "nested\\secret.txt",
+        "C:/secret.txt",
+        "nested//secret.txt",
+        "nested/",
+    ],
+)
+def test_capability_paths_use_the_same_portable_vm_and_native_grammar(
+    tmp_path: Path,
+    raw_path: str,
+) -> None:
+    root = tmp_path / "root"
+    root.mkdir()
+    policy = _read_policy(root)
+
+    with pytest.raises(CapabilityError):
+        policy.resolve_file_path("FileRead", raw_path)
+
+
+def test_capability_path_resolution_rejects_symlink_escape(tmp_path: Path) -> None:
+    root = tmp_path / "root"
+    outside = tmp_path / "outside"
+    root.mkdir()
+    outside.mkdir()
+    (outside / "secret.txt").write_text("outside", encoding="utf-8")
+    link = root / "escape"
+    try:
+        link.symlink_to(outside, target_is_directory=True)
+    except (OSError, NotImplementedError) as exc:
+        pytest.skip(f"Symlink creation is unavailable on this runner: {exc}")
+
+    with pytest.raises(CapabilityError, match="escapes"):
+        _read_policy(root).resolve_file_path("FileRead", "escape/secret.txt")

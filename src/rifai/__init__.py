@@ -16,6 +16,7 @@ from rifai.bytecode import (
     ALGEBRAIC_TYPES_FORMAT_VERSION,
     GENERIC_TYPES_FORMAT_VERSION,
     CLOSURES_FORMAT_VERSION,
+    EFFECTS_FORMAT_VERSION,
     DEBUG_INFO_FORMAT_VERSION,
     BytecodeModule,
     BytecodeOptimizer,
@@ -30,6 +31,8 @@ from rifai.bytecode import (
     disassemble,
 )
 from rifai.compiler import CompilationResult, Compiler
+from rifai.capabilities import CapabilityError, CapabilityPolicy, CORE_EFFECTS
+from rifai.frontend.effect_system import EffectAnalysis, EffectAnalyzer
 from rifai.ir import (
     ASTToIR,
     IRCopyPropagationPass,
@@ -110,7 +113,7 @@ from rifai.vm import (
     VMRuntimeError,
 )
 
-__version__ = "0.54.0"
+__version__ = "0.55.0"
 
 __all__ = [
     "BasicBlock",
@@ -160,6 +163,7 @@ __all__ = [
     "ALGEBRAIC_TYPES_FORMAT_VERSION",
     "GENERIC_TYPES_FORMAT_VERSION",
     "CLOSURES_FORMAT_VERSION",
+    "EFFECTS_FORMAT_VERSION",
     "DEBUG_INFO_FORMAT_VERSION",
     "ArrayValue",
     "ClosureValue",
@@ -178,6 +182,11 @@ __all__ = [
     "CodeGenerator",
     "CompilationResult",
     "Compiler",
+    "CapabilityError",
+    "CapabilityPolicy",
+    "CORE_EFFECTS",
+    "EffectAnalysis",
+    "EffectAnalyzer",
     "Diagnostic",
     "DiagnosticPhase",
     "PerformanceDataError",

@@ -1,6 +1,6 @@
-# Rifa'i Language Specification (Bytecode v8 — Phase 42 Audit)
+# Rifa'i Language Specification (Bytecode v9 — Phase 54)
 
-Rifa'i (.rif) is a statically typed, block-structured language compiled through verified typed IR. The default compiler emits portable stack bytecode v8 for the reference Python-hosted VM; the optional Native C11 target compiles the same verified IR directly into a standalone executable. This document is the current source-language contract for the 1.0 candidate. Bytecode container compatibility is versioned separately: the serializer, verifier, and VM support versions 1–8, while the compiler emits v8.
+Rifa'i (.rif) is a statically typed, block-structured language compiled through verified typed IR. The default compiler emits portable stack bytecode v9 for the reference Python-hosted VM; the optional Native C11 target compiles the same verified IR directly into a standalone executable. Phase 54 adds optional closed effect rows and host-controlled capability grants as an approved pre-1.0 language/runtime extension. Bytecode container compatibility is versioned separately: the serializer, verifier, and VM read versions 1–9, while the compiler emits v9.
 
 ## 1. Lexical structure
 
@@ -197,18 +197,19 @@ Variables must be declared before use. Duplicate names in one lexical scope are 
 
 ### First-class function values and lexical closures
 
-A function type is written as `fn(parameter-types)->return-type`. The parameter list may be empty, and function types may be nested:
+A function type is written as `fn(parameter-types)->return-type`, optionally followed by a closed effect row such as `!{FileRead}`. The parameter list may be empty, and function types may be nested:
 
 ~~~rif
 fn(int)->int
 fn(string, int)->bool
 fn()->void
+fn(string)->string!{FileRead}
 fn(int)->fn(int)->int
 ~~~
 
-Named functions are values and may be assigned to variables, passed as arguments, returned from functions, and invoked through a function-typed variable. Function types are structural and exact: parameter count, parameter types, and return type must all match. No implicit function conversion is performed.
+Named functions are values and may be assigned to variables, passed as arguments, returned from functions, and invoked through a function-typed variable. Function types are structural: parameter count, parameter types, return type, and any declared effect upper bound are checked. No implicit function conversion is performed. An omitted row is inferred; an explicit row is a closed upper bound. `!{}` is a purity contract. The core effects are `ConsoleWrite`, `FileRead`, `FileWrite`, and `State`.
 
-A lambda is an anonymous function expression with explicitly typed parameters, an explicit return type, and a block body:
+A lambda is an anonymous function expression with explicitly typed parameters, an explicit return type, an optional effect row, and a block body:
 
 ~~~rif
 let increment = fn(value: int) -> int {
@@ -276,9 +277,9 @@ Runtime errors are raised for invalid numeric operations, out-of-range substring
 
 ### File I/O capabilities
 
-File I/O is disabled by default for Python-created VirtualMachine instances. A host must explicitly construct the VM with allow_file_io=True and a file_root. Reads and writes are confined to that resolved directory; absolute paths, parent-directory traversal, symlink escapes, missing write parents, invalid UTF-8 reads, and files larger than max_file_bytes are rejected. The default per-file limit is 1 MiB. Writes use a temporary file in the destination directory and atomic replacement.
+File I/O is disabled by default. A host must supply a `CapabilityPolicy` with `FileRead` and/or `FileWrite` grants and the corresponding existing directory roots. These grants are separate; a read grant does not permit writing, and a write grant does not permit reading. Paths must be relative and resolve inside the canonical root for the requested operation. Absolute paths, parent-directory traversal, symlink escapes, missing write parents, invalid UTF-8 reads, and files larger than `max_file_bytes` are rejected. The default per-file limit is 1 MiB. Writes use a temporary file in the destination directory and atomic replacement.
 
-The CLI and debuggers grant this capability only within the launched program's project directory. Compiled bytecode does not bypass the VM's file capability settings.
+The CLI uses the same policy: `--file-read-root` and `--file-write-root` grant individual operations, while the legacy `--allow-file-io` compatibility option grants both inside the launched source/bytecode file's directory. Compiled bytecode does not bypass VM or generated Native runtime capability checks.
 
 ## 7. Arrays
 
@@ -288,11 +289,11 @@ Array element types may be primitive values, structs, enums, or other arrays. Ex
 
 ## 8. Bytecode compatibility
 
-Generic functions, structs, and enums are specialized into ordinary concrete declarations before IR generation. Type constraints remain compile-time checks and add no runtime generic dispatch. Bytecode v7 adds `ARRAY_NEW_TYPED` for nested arrays and arrays containing nominal values; bytecode v8 adds closure metadata and the `MAKE_CLOSURE` / `CALL_INDIRECT` instructions. Function signatures and debugger-local type names may now contain recursively nested function types.
+Generic functions, structs, and enums are specialized into ordinary concrete declarations before IR generation. Type constraints remain compile-time checks and add no runtime generic dispatch. Bytecode v7 adds `ARRAY_NEW_TYPED` for nested arrays and arrays containing nominal values; bytecode v8 adds closure metadata and the `MAKE_CLOSURE` / `CALL_INDIRECT` instructions; bytecode v9 adds inferred function-effect rows and entry-point effect requirements.
 
 Bytecode v5 introduced `STRUCT_NEW`, `FIELD_GET`, `FIELD_SET`, and unit `ENUM_NEW`. Bytecode v6 adds `ENUM_NEW_PAYLOAD`, `ENUM_IS`, and `ENUM_GET`. Bytecode v7 adds generic typed-array construction. Bytecode v8 stores each function's hidden `capture_types` after its explicit parameters; a function chunk's arity therefore equals the explicit parameter count plus the capture count. `MAKE_CLOSURE` consumes the declared capture values and creates a callable object; `CALL_INDIRECT` consumes a callable and its explicit arguments. Direct `CALL` cannot invoke a function body that requires hidden captures.
 
-The serializer and verifier accept versions 1–8. Versions 1–7 remain readable and executable without closure opcodes or capture metadata. The compiler emits v8 modules by default.
+The serializer, verifier, and VM accept versions 1–9. Versions 1–8 retain their original schema and remain readable; only v9 carries function and entry-point effect metadata. The compiler emits v9 modules by default.
 
 ## 9. Evaluation order and runtime limits
 
@@ -527,7 +528,8 @@ The Python VM and the native C11 target share verified typed IR. Generic
 specialization, trait dispatch, associated type substitution, generalized
 iterator lowering, and Result propagation occur before backend execution.
 Closures are represented by bytecode v8 closure values in the VM and typed C11
-closure adapters in native executables. The integrated Phase 36 regression
+closure adapters in native executables. Bytecode v9 adds sorted, duplicate-free
+effect rows to function records and a `required_effects` row for the entry point. The integrated Phase 36 regression
 program and the Phase 41 guarded-matching regression exercise these features
 and compare VM/native behavior with compiler optimization enabled and
 disabled.

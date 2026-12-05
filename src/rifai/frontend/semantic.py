@@ -104,6 +104,7 @@ class SemanticResult:
     lambda_function_bindings: dict[int, FunctionSymbol]
     lambda_captures: dict[int, tuple[VariableSymbol, ...]]
     lambda_capture_sources: dict[int, tuple[VariableSymbol, ...]]
+    effect_analysis: object | None = None
 
     @property
     def is_valid(self) -> bool:
@@ -241,6 +242,24 @@ class SemanticAnalyzer:
             lambda_capture_sources=dict(self._lambda_capture_sources),
         )
 
+    @staticmethod
+    def _types_compatible(actual: StaticType, expected: StaticType) -> bool:
+        """Check callable value compatibility without losing inferred effect rows."""
+        if actual == expected:
+            return True
+        if isinstance(actual, FunctionType) and isinstance(expected, FunctionType):
+            if (
+                actual.parameter_types != expected.parameter_types
+                or actual.return_type != expected.return_type
+            ):
+                return False
+            # An omitted row is an inferred/unknown row. Its concrete effects
+            # are checked after generic specialization by EffectAnalyzer.
+            if expected.effects is None or actual.effects is None:
+                return True
+            return set(actual.effects).issubset(expected.effects)
+        return False
+
     def _error(self, span: SourceSpan, message: str) -> None:
         self._diagnostics.append(
             Diagnostic(
@@ -311,7 +330,7 @@ class SemanticAnalyzer:
             return ()
         parts: list[str] = []
         start = 0
-        paren = square = angle = 0
+        paren = square = angle = curly = 0
         for index, character in enumerate(value):
             if character == "(":
                 paren += 1
@@ -325,12 +344,16 @@ class SemanticAnalyzer:
                 angle += 1
             elif character == ">":
                 angle -= 1
-            elif character == "," and paren == square == angle == 0:
+            elif character == "{":
+                curly += 1
+            elif character == "}":
+                curly -= 1
+            elif character == "," and paren == square == angle == curly == 0:
                 parts.append(value[start:index])
                 start = index + 1
-            if min(paren, square, angle) < 0:
+            if min(paren, square, angle, curly) < 0:
                 return None
-        if paren or square or angle:
+        if paren or square or angle or curly:
             return None
         parts.append(value[start:])
         return tuple(parts)
@@ -354,13 +377,27 @@ class SemanticAnalyzer:
         if raw_parameters is None:
             return None
         parameters = tuple(self._resolve_type(item) for item in raw_parameters)
-        result = self._resolve_type(name[close + 3:])
+        return_name = name[close + 3:]
+        effects: tuple[str, ...] | None = None
+        marker = return_name.find("!{")
+        if marker >= 0:
+            if not return_name.endswith("}") or return_name.find("!{", marker + 2) >= 0:
+                return None
+            raw_effects = return_name[marker + 2:-1]
+            effects = tuple(raw_effects.split(",")) if raw_effects else ()
+            allowed_effects = {"ConsoleWrite", "FileRead", "FileWrite", "State"}
+            if effects != tuple(sorted(set(effects))) or set(effects) - allowed_effects:
+                return None
+            return_name = return_name[:marker]
+        result = self._resolve_type(return_name)
         if result is None or any(
             item is None or item is RifaiType.VOID or is_error_type(item)
             for item in parameters
         ):
             return None
-        return FunctionType(tuple(item for item in parameters if item is not None), result)
+        return FunctionType(
+            tuple(item for item in parameters if item is not None), result, effects
+        )
 
     # --- Pass 1: Function signature collection -------------------------------
 
@@ -435,6 +472,7 @@ class SemanticAnalyzer:
                 params=tuple(params),
                 return_type=return_type,
                 declaration_span=decl.span,
+                effects=decl.effect_annotation,
             )
 
             if not self._symbol_table.define_function(func_symbol):
@@ -553,7 +591,7 @@ class SemanticAnalyzer:
         if (
             not is_error_type(declared_type)
             and not is_error_type(init_type)
-            and init_type != declared_type
+            and not self._types_compatible(init_type, declared_type)
         ):
             self._error(
                 stmt.initializer.span,
@@ -622,7 +660,7 @@ class SemanticAnalyzer:
         if (
             not is_error_type(symbol.rifai_type)
             and not is_error_type(value_type)
-            and value_type != symbol.rifai_type
+            and not self._types_compatible(value_type, symbol.rifai_type)
         ):
             self._error(
                 stmt.value.span,
@@ -779,7 +817,7 @@ class SemanticAnalyzer:
         if (
             not is_error_type(expected)
             and not is_error_type(actual)
-            and actual != expected
+            and not self._types_compatible(actual, expected)
         ):
             self._error(
                 stmt.value.span,
@@ -899,7 +937,7 @@ class SemanticAnalyzer:
                 expected_type=expected if expected is not None and is_array_type(expected) else None,
             )
             if expected is not None:
-                if not is_error_type(actual) and actual != expected:
+                if not is_error_type(actual) and not self._types_compatible(actual, expected):
                     self._error(argument.span,
                                 f"Payload {index + 1} of '{expr.enum_name}.{expr.variant_name}' expects '{expected.value}', got '{actual.value}'.")
         self._enum_constructor_bindings[id(expr)] = (declaration, variant)
@@ -1157,6 +1195,7 @@ class SemanticAnalyzer:
             return FunctionType(
                 tuple(item.rifai_type for item in symbol.params),
                 symbol.return_type,
+                symbol.effects,
             )
 
         symbol = self._capture_if_needed(symbol)
@@ -1208,6 +1247,7 @@ class SemanticAnalyzer:
             params=tuple(parameters),
             return_type=return_type,
             declaration_span=expression.span,
+            effects=expression.effect_annotation,
         )
         previous_function = self._current_function
         previous_loop_depth = self._loop_depth
@@ -1241,7 +1281,9 @@ class SemanticAnalyzer:
         self._lambda_function_bindings[id(expression)] = function
         self._lambda_captures[id(expression)] = tuple(context.captures)
         self._lambda_capture_sources[id(expression)] = tuple(context.sources)
-        return FunctionType(tuple(parameter_types), return_type)
+        return FunctionType(
+            tuple(parameter_types), return_type, expression.effect_annotation
+        )
 
     def _analyze_try_expression(self, expr: TryExpression) -> StaticType:
         """Validate postfix ? and return the Result success payload type."""
@@ -1441,7 +1483,7 @@ class SemanticAnalyzer:
                     expected_type=expected if expected is not None and is_array_type(expected) else None,
                 )
                 if expected is not None:
-                    if not is_error_type(actual) and actual != expected:
+                    if not is_error_type(actual) and not self._types_compatible(actual, expected):
                         self._error(
                             argument.span,
                             f"Field '{struct.fields[index].name}' expects '{expected.value}', got '{actual.value}'.",
@@ -1548,7 +1590,7 @@ class SemanticAnalyzer:
                     argument,
                     expected_type=expected if expected is not None and is_array_type(expected) else None,
                 )
-                if expected is not None and not is_error_type(actual) and actual != expected:
+                if expected is not None and not is_error_type(actual) and not self._types_compatible(actual, expected):
                     self._error(
                         argument.span,
                         f"Argument {index + 1} of callable '{expr.callee}' expects "
@@ -1587,7 +1629,7 @@ class SemanticAnalyzer:
                 expected is not None
                 and not is_error_type(arg_type)
                 and not is_error_type(expected)
-                and arg_type != expected
+                and not self._types_compatible(arg_type, expected)
             ):
                 self._error(
                     arg_node.span,

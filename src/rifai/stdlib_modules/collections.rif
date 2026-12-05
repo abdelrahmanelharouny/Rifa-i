@@ -45,12 +45,12 @@ pub fn max_int(values: int[]) -> int {
 }
 
 // Generic array transformations.
-pub fn map<T: Display, U: Display>(values: T[], transform: fn(T) -> U) -> U[] {
+pub fn map<T: Display, U: Display>(values: T[], transform: fn(T) -> U!{}) -> U[] {
     let mapped: U[] = []; let index: int = 0;
     while (index < len(values)) { push(mapped, transform(values[index])); index = index + 1; }
     return mapped;
 }
-pub fn filter<T: Display>(values: T[], predicate: fn(T) -> bool) -> T[] {
+pub fn filter<T: Display>(values: T[], predicate: fn(T) -> bool!{}) -> T[] {
     let filtered: T[] = []; let index: int = 0;
     while (index < len(values)) {
         let value: T = values[index];
@@ -59,27 +59,27 @@ pub fn filter<T: Display>(values: T[], predicate: fn(T) -> bool) -> T[] {
     }
     return filtered;
 }
-pub fn fold<T: Display, A: Display>(values: T[], initial: A, combine: fn(A, T) -> A) -> A {
+pub fn fold<T: Display, A: Display>(values: T[], initial: A, combine: fn(A, T) -> A!{}) -> A {
     let accumulator: A = initial; let index: int = 0;
     while (index < len(values)) { accumulator = combine(accumulator, values[index]); index = index + 1; }
     return accumulator;
 }
-pub fn any<T: Display>(values: T[], predicate: fn(T) -> bool) -> bool {
+pub fn any<T: Display>(values: T[], predicate: fn(T) -> bool!{}) -> bool {
     let index: int = 0;
     while (index < len(values)) { if (predicate(values[index])) { return true; } index = index + 1; }
     return false;
 }
-pub fn all<T: Display>(values: T[], predicate: fn(T) -> bool) -> bool {
+pub fn all<T: Display>(values: T[], predicate: fn(T) -> bool!{}) -> bool {
     let index: int = 0;
     while (index < len(values)) { if (not predicate(values[index])) { return false; } index = index + 1; }
     return true;
 }
-pub fn count_where<T: Display>(values: T[], predicate: fn(T) -> bool) -> int {
+pub fn count_where<T: Display>(values: T[], predicate: fn(T) -> bool!{}) -> int {
     let count: int = 0; let index: int = 0;
     while (index < len(values)) { if (predicate(values[index])) { count = count + 1; } index = index + 1; }
     return count;
 }
-pub fn for_each<T: Display>(values: T[], action: fn(T) -> void) -> void {
+pub fn for_each<T: Display>(values: T[], action: fn(T) -> void!{}) -> void {
     let index: int = 0;
     while (index < len(values)) { action(values[index]); index = index + 1; }
 }
@@ -109,7 +109,7 @@ pub fn last<T: Display>(values: T[]) -> Option<T> {
     if (len(values) == 0) { return Option<T>.None; }
     return Option<T>.Some(values[len(values) - 1]);
 }
-pub fn find<T: Display>(values: T[], predicate: fn(T) -> bool) -> Option<T> {
+pub fn find<T: Display>(values: T[], predicate: fn(T) -> bool!{}) -> Option<T> {
     let index: int = 0;
     while (index < len(values)) {
         let value: T = values[index];
@@ -118,7 +118,7 @@ pub fn find<T: Display>(values: T[], predicate: fn(T) -> bool) -> Option<T> {
     }
     return Option<T>.None;
 }
-pub fn find_index<T: Display>(values: T[], predicate: fn(T) -> bool) -> int {
+pub fn find_index<T: Display>(values: T[], predicate: fn(T) -> bool!{}) -> int {
     let index: int = 0;
     while (index < len(values)) {
         if (predicate(values[index])) { return index; }
@@ -215,20 +215,20 @@ pub fn slice<T: Display>(values: T[], start: int, end: int) -> T[] {
     }
     return result;
 }
-pub fn take_while<T: Display>(values: T[], predicate: fn(T) -> bool) -> T[] {
+pub fn take_while<T: Display>(values: T[], predicate: fn(T) -> bool!{}) -> T[] {
     let result: T[] = []; let index: int = 0;
     while (index < len(values) and predicate(values[index])) {
         push(result, values[index]); index = index + 1;
     }
     return result;
 }
-pub fn drop_while<T: Display>(values: T[], predicate: fn(T) -> bool) -> T[] {
+pub fn drop_while<T: Display>(values: T[], predicate: fn(T) -> bool!{}) -> T[] {
     let result: T[] = []; let index: int = 0;
     while (index < len(values) and predicate(values[index])) { index = index + 1; }
     while (index < len(values)) { push(result, values[index]); index = index + 1; }
     return result;
 }
-pub fn flat_map<T: Display, U: Display>(values: T[], transform: fn(T) -> U[]) -> U[] {
+pub fn flat_map<T: Display, U: Display>(values: T[], transform: fn(T) -> U[]!{}) -> U[] {
     let result: U[] = []; let index: int = 0;
     while (index < len(values)) {
         let expanded: U[] = transform(values[index]);
@@ -241,7 +241,7 @@ pub fn flat_map<T: Display, U: Display>(values: T[], transform: fn(T) -> U[]) ->
     }
     return result;
 }
-pub fn partition<T: Display>(values: T[], predicate: fn(T) -> bool) -> T[][] {
+pub fn partition<T: Display>(values: T[], predicate: fn(T) -> bool!{}) -> T[][] {
     let matched: T[] = []; let unmatched: T[] = [];
     let result: T[][] = [];
     let index: int = 0;
@@ -334,7 +334,7 @@ pub fn zip<T: Display, U: Display>(left: T[], right: U[]) -> Pair<T, U>[] {
     return result;
 }
 pub fn zip_with<T: Display, U: Display, R: Display>(
-    left: T[], right: U[], combine: fn(T, U) -> R
+    left: T[], right: U[], combine: fn(T, U) -> R!{}
 ) -> R[] {
     let result: R[] = [];
     let count: int = len(left);

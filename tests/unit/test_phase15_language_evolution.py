@@ -70,7 +70,7 @@ print(updated.state == State.Ready);
 print(to_string(updated));
 """
     result = _compile(source)
-    assert result.module.format_version == FORMAT_VERSION == 8
+    assert result.module.format_version == FORMAT_VERSION == 9
     execution = VirtualMachine().execute(result.module)
     assert execution.output == (
         "Ada",
@@ -178,7 +178,7 @@ print(file_exists("notes.txt"));
 print(read_text("notes.txt"));
 """
     result = _compile(source, source_name=str(tmp_path / "program.rif"))
-    with pytest.raises(VMRuntimeError, match="File I/O is disabled"):
+    with pytest.raises(VMRuntimeError, match="FileRead|FileWrite"):
         VirtualMachine().execute(result.module)
 
     execution = VirtualMachine(
@@ -290,7 +290,12 @@ print(point.x + point.y);
 """
     result = _compile(source)
     from dataclasses import replace
-    bytecode_v5 = replace(result.module, format_version=5)
+    bytecode_v5 = replace(
+        result.module,
+        format_version=5,
+        functions=tuple(replace(function, effects=()) for function in result.module.functions),
+        required_effects=(),
+    )
     restored = BytecodeSerializer.from_bytes(BytecodeSerializer.to_bytes(bytecode_v5))
     assert restored == bytecode_v5
     assert VirtualMachine().execute(restored).output == ("7",)
@@ -322,7 +327,12 @@ print(user.status == Status.Ready);
 """
     compiled = _compile(source)
     from dataclasses import replace
-    legacy_v5 = replace(compiled.module, format_version=5)
+    legacy_v5 = replace(
+        compiled.module,
+        format_version=5,
+        functions=tuple(replace(function, effects=()) for function in compiled.module.functions),
+        required_effects=(),
+    )
     lifted = BytecodeToIR().build(legacy_v5)
     assert IRVerifier().verify(lifted).is_valid
 

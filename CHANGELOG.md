@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.55.0 — Phase 54
+
+- Added inferred source-level effect rows and closed effect contracts for functions, lambdas, and callback types (ConsoleWrite, FileRead, FileWrite, and State).
+- Added fixed-point call-graph effect propagation and generic higher-order callback effect-bound validation.
+- Added Bytecode v9 function and entry-point effect metadata while preserving bytecode v1–v8 reading and the prior v1–v8 schemas.
+- Added host-controlled CapabilityPolicy with least-privilege defaults and separate canonical roots for file reads and writes.
+- Enforced capability requirements at VM entry and at effectful operations; added equivalent Native compiler and generated C runtime guards.
+- Changed CLI file access to deny-by-default; added --file-read-root and --file-write-root, retaining --allow-file-io as a compatibility convenience.
+- No Native ABI v1, FFI ABI v1, package protocol v1, standard-library surface, or runtime third-party dependency changes.
 ## 0.54.0 — Phase 53
 
 - Added bounded recursive TwinSpec generators and multi-field numeric reference models.

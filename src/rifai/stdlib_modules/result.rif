@@ -34,7 +34,7 @@ pub fn error_or<T: Display, E: Display>(value: Result<T, E>, fallback: E) -> E {
 
 pub fn map<T: Display, U: Display, E: Display>(
     value: Result<T, E>,
-    transform: fn(T) -> U
+    transform: fn(T) -> U!{}
 ) -> Result<U, E> {
     return match (value) {
         Result.Ok(item) => Result<U, E>.Ok(transform(item)),
@@ -44,7 +44,7 @@ pub fn map<T: Display, U: Display, E: Display>(
 
 pub fn map_err<T: Display, E: Display, F: Display>(
     value: Result<T, E>,
-    transform: fn(E) -> F
+    transform: fn(E) -> F!{}
 ) -> Result<T, F> {
     return match (value) {
         Result.Ok(item) => Result<T, F>.Ok(item),
@@ -54,7 +54,7 @@ pub fn map_err<T: Display, E: Display, F: Display>(
 
 pub fn and_then<T: Display, U: Display, E: Display>(
     value: Result<T, E>,
-    transform: fn(T) -> Result<U, E>
+    transform: fn(T) -> Result<U, E>!{}
 ) -> Result<U, E> {
     return match (value) {
         Result.Ok(item) => transform(item),
@@ -64,7 +64,7 @@ pub fn and_then<T: Display, U: Display, E: Display>(
 
 pub fn or_else<T: Display, E: Display, F: Display>(
     value: Result<T, E>,
-    recover: fn(E) -> Result<T, F>
+    recover: fn(E) -> Result<T, F>!{}
 ) -> Result<T, F> {
     return match (value) {
         Result.Ok(item) => Result<T, F>.Ok(item),
@@ -74,7 +74,7 @@ pub fn or_else<T: Display, E: Display, F: Display>(
 
 pub fn unwrap_or_else<T: Display, E: Display>(
     value: Result<T, E>,
-    fallback: fn(E) -> T
+    fallback: fn(E) -> T!{}
 ) -> T {
     return match (value) {
         Result.Ok(item) => item,

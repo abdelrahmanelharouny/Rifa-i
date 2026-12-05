@@ -18,6 +18,7 @@ import subprocess
 import tempfile
 
 from rifai.bytecode.instructions import Opcode
+from rifai.capabilities import CapabilityPolicy
 from rifai.ir.model import (
     IRBranch,
     IRFunction,
@@ -82,7 +83,7 @@ def _split_signature_types(value: str) -> tuple[str, ...]:
         return ()
     parts: list[str] = []
     start = 0
-    paren = square = angle = 0
+    paren = square = angle = curly = 0
     for index, character in enumerate(value):
         if character == "(": paren += 1
         elif character == ")": paren -= 1
@@ -90,14 +91,18 @@ def _split_signature_types(value: str) -> tuple[str, ...]:
         elif character == "]": square -= 1
         elif character == "<": angle += 1
         elif character == ">": angle -= 1
-        elif character == "," and paren == square == angle == 0:
+        elif character == "{": curly += 1
+        elif character == "}": curly -= 1
+        elif character == "," and paren == square == angle == curly == 0:
             parts.append(value[start:index])
             start = index + 1
     parts.append(value[start:])
     return tuple(parts)
 
 
-def _parse_function_type(type_name: str) -> tuple[tuple[str, ...], str] | None:
+def _parse_function_type(
+    type_name: str,
+) -> tuple[tuple[str, ...], str, tuple[str, ...] | None] | None:
     if not isinstance(type_name, str) or not type_name.startswith("fn("):
         return None
     depth = 0
@@ -114,11 +119,63 @@ def _parse_function_type(type_name: str) -> tuple[tuple[str, ...], str] | None:
         return None
     parameters = _split_signature_types(type_name[3:close])
     result = type_name[close + 3:]
+    effects: tuple[str, ...] | None = None
+    # For a CALL_INDIRECT operand the final effect row bounds the invocation
+    # itself, including callables whose result is another function. Parse the
+    # row before interpreting the nested result signature.
+    marker = result.find("!{")
+    if marker >= 0:
+        if not result.endswith("}") or result.find("!{", marker + 2) >= 0:
+            return None
+        raw_effects = result[marker + 2:-1]
+        effects = tuple(raw_effects.split(",")) if raw_effects else ()
+        allowed = {"ConsoleWrite", "FileRead", "FileWrite", "State"}
+        if effects != tuple(sorted(set(effects))) or set(effects) - allowed:
+            return None
+        result = result[:marker]
     if not result or any(item == "void" or not _is_native_type(item) for item in parameters):
         return None
     if result != "void" and not _is_native_type(result):
         return None
-    return parameters, result
+    return parameters, result, effects
+
+
+def _native_type_compatible(actual: str, expected: str) -> bool:
+    """Structural callable compatibility while respecting effect upper bounds."""
+    if actual == expected:
+        return True
+    if actual.endswith("[]") and expected.endswith("[]"):
+        return _native_type_compatible(actual[:-2], expected[:-2])
+    actual_signature = _parse_function_type(actual)
+    expected_signature = _parse_function_type(expected)
+    if actual_signature is None or expected_signature is None:
+        return False
+    actual_parameters, actual_result, actual_effects = actual_signature
+    expected_parameters, expected_result, expected_effects = expected_signature
+    if len(actual_parameters) != len(expected_parameters):
+        return False
+    if any(
+        not _native_type_compatible(left, right)
+        for left, right in zip(actual_parameters, expected_parameters)
+    ):
+        return False
+    if not _native_type_compatible(actual_result, expected_result):
+        return False
+    if expected_effects is None or actual_effects is None:
+        return True
+    return set(actual_effects).issubset(expected_effects)
+
+
+def _native_canonical_type(type_name: str) -> str:
+    """Remove effect-only annotations from native storage representation."""
+    if type_name.endswith("[]"):
+        return _native_canonical_type(type_name[:-2]) + "[]"
+    signature = _parse_function_type(type_name)
+    if signature is None:
+        return type_name
+    parameters, result, _effects = signature
+    rendered = ",".join(_native_canonical_type(item) for item in parameters)
+    return "fn(" + rendered + ")->" + _native_canonical_type(result)
 
 
 def _is_native_type(type_name: str, *, allow_void: bool = False) -> bool:
@@ -189,7 +246,7 @@ def _split_top_level(value: str) -> tuple[str, ...]:
         return ()
     parts: list[str] = []
     start = 0
-    angle = square = paren = 0
+    angle = square = paren = curly = 0
     for index, character in enumerate(value):
         if character == "<":
             angle += 1
@@ -203,7 +260,11 @@ def _split_top_level(value: str) -> tuple[str, ...]:
             paren += 1
         elif character == ")":
             paren = max(0, paren - 1)
-        elif character == "," and angle == 0 and square == 0 and paren == 0:
+        elif character == "{":
+            curly += 1
+        elif character == "}":
+            curly = max(0, curly - 1)
+        elif character == "," and angle == 0 and square == 0 and paren == 0 and curly == 0:
             parts.append(value[start:index])
             start = index + 1
     parts.append(value[start:])
@@ -291,6 +352,7 @@ class NativeCompiler:
         compile_timeout: int = 120,
         allow_file_io: bool = False,
         file_root: str | Path | None = None,
+        capabilities: CapabilityPolicy | None = None,
         max_steps: int = 1_000_000,
         max_stack_depth: int = 100_000,
         max_call_depth: int = 1_024,
@@ -331,13 +393,27 @@ class NativeCompiler:
                 raise ValueError(f"{name} is too large for the native size type.")
         if max_string_length > (2**63 - 1) // 4:
             raise ValueError("max_string_length is too large for native UTF-8 limits.")
-        if allow_file_io and file_root is None:
-            raise ValueError("file_root is required when native file I/O is enabled.")
-        if not allow_file_io and file_root is not None:
-            raise ValueError("file_root requires allow_file_io=True.")
+        if capabilities is not None:
+            if not isinstance(capabilities, CapabilityPolicy):
+                raise TypeError("capabilities must be a CapabilityPolicy instance or None.")
+            if allow_file_io or file_root is not None:
+                raise ValueError("Use either capabilities or the legacy file-I/O arguments, not both.")
+            self.capability_policy = capabilities
+        else:
+            self.capability_policy = CapabilityPolicy.from_legacy_file_io(
+                allow_file_io,
+                file_root if allow_file_io else None,
+            )
+        self.allow_file_io = (
+            self.capability_policy.allows("FileRead")
+            or self.capability_policy.allows("FileWrite")
+        )
+        self.file_root = (
+            self.capability_policy.file_read_root
+            if self.capability_policy.file_read_root == self.capability_policy.file_write_root
+            else None
+        )
         self.compile_timeout = compile_timeout
-        self.allow_file_io = allow_file_io
-        self.file_root = Path(file_root).resolve() if file_root is not None else None
         self.max_steps = max_steps
         self.max_stack_depth = max_stack_depth
         self.max_call_depth = max_call_depth
@@ -350,8 +426,12 @@ class NativeCompiler:
         self.gc_threshold = gc_threshold
         self.gc_enabled = gc_enabled
         self.profile_runtime = profile_runtime
-        if self.file_root is not None and not self.file_root.is_dir():
-            raise ValueError("file_root must be an existing directory.")
+        for root in (
+            self.capability_policy.file_read_root,
+            self.capability_policy.file_write_root,
+        ):
+            if root is not None and not root.is_dir():
+                raise ValueError("Capability file roots must be existing directories.")
 
     def emit_c(self, module: IRModule) -> str:
         """Validate and lower an IR module to portable C11 source."""
@@ -362,6 +442,13 @@ class NativeCompiler:
             raise NativeBackendError(
                 "Native backend requires verified IR: "
                 + "; ".join(validation.diagnostics[:5])
+            )
+        missing_effects = self.capability_policy.missing(module.required_effects)
+        if missing_effects:
+            raise NativeBackendError(
+                "Native execution requires capability grant(s) not provided by the host: "
+                + ", ".join(missing_effects)
+                + "."
             )
         function_map = {function.name: function for function in module.functions}
         if len(function_map) != len(module.functions):
@@ -409,7 +496,13 @@ class NativeCompiler:
         source: list[str] = [
             "/* Generated by Rifa'i Native C11 Backend. Do not edit. */",
             f"#define RIF_NATIVE_ALLOW_FILE_IO {1 if self.allow_file_io else 0}",
+            f"#define RIF_NATIVE_ALLOW_FILE_READ {1 if self.capability_policy.allows('FileRead') else 0}",
+            f"#define RIF_NATIVE_ALLOW_FILE_WRITE {1 if self.capability_policy.allows('FileWrite') else 0}",
+            f"#define RIF_NATIVE_ALLOW_CONSOLE_WRITE {1 if self.capability_policy.allows('ConsoleWrite') else 0}",
+            f"#define RIF_NATIVE_ALLOW_STATE {1 if self.capability_policy.allows('State') else 0}",
             f"#define RIF_NATIVE_FILE_ROOT {_c_string(str(self.file_root) if self.file_root is not None else '.')}",
+            f"#define RIF_NATIVE_FILE_READ_ROOT {_c_string(str(self.capability_policy.file_read_root) if self.capability_policy.file_read_root is not None else '.')}",
+            f"#define RIF_NATIVE_FILE_WRITE_ROOT {_c_string(str(self.capability_policy.file_write_root) if self.capability_policy.file_write_root is not None else '.')}",
             f"#define RIF_NATIVE_MAX_FILE_BYTES ((size_t){self.max_file_bytes})",
             f"#define RIF_NATIVE_MAX_STEPS ((size_t){self.max_steps})",
             f"#define RIF_NATIVE_MAX_STACK_DEPTH ((size_t){self.max_stack_depth})",
@@ -652,12 +745,13 @@ class NativeCompiler:
                 f"with type '{type_name}'."
             )
         existing = mapping.get(name)
-        if existing is not None and existing != type_name:
+        normalized_type = _native_canonical_type(type_name)
+        if existing is not None and _native_canonical_type(existing) != normalized_type:
             raise NativeBackendError(
                 f"Conflicting native types for {subject} '{name}': "
                 f"'{existing}' and '{type_name}'."
             )
-        mapping[name] = type_name
+        mapping[name] = normalized_type
 
     def _analyze_function(
         self,
@@ -823,15 +917,33 @@ class NativeCompiler:
             raise NativeBackendError(f"Closure target '{target.name}' has an invalid capture count.")
         for index, (value_id, expected) in enumerate(zip(operation.inputs, target.capture_types), start=1):
             actual = value_types.get(value_id)
-            if actual is not None and actual != expected:
+            if actual is not None and not _native_type_compatible(actual, expected):
                 raise NativeBackendError(
                     f"Closure capture {index} for '{target.name}' has type '{actual}', expected '{expected}'."
                 )
-        signature = "fn(" + ",".join(target.parameter_types) + ")->" + target.return_type
-        if operation.outputs and operation.outputs[0].type_name != signature:
-            raise NativeBackendError(
-                f"Closure target '{target.name}' produces '{signature}', not '{operation.outputs[0].type_name}'."
+        if operation.outputs:
+            declared = _parse_function_type(str(operation.outputs[0].type_name))
+            if (
+                declared is None
+                or len(declared[0]) != len(target.parameter_types)
+                or any(
+                    not _native_type_compatible(actual, expected)
+                    for actual, expected in zip(declared[0], target.parameter_types)
+                )
+                or not _native_type_compatible(target.return_type, declared[1])
+            ):
+                raise NativeBackendError(
+                    f"Closure target '{target.name}' does not match its function type."
+                )
+            allowed_effects = set(
+                declared[2]
+                if declared[2] is not None
+                else ("ConsoleWrite", "FileRead", "FileWrite", "State")
             )
+            if set(target.effects) - allowed_effects:
+                raise NativeBackendError(
+                    f"Closure target '{target.name}' exceeds its declared effect row."
+                )
 
     def _validate_indirect_call(
         self,
@@ -843,27 +955,44 @@ class NativeCompiler:
         parsed = _parse_function_type(str(operation.operand))
         if parsed is None:
             raise NativeBackendError("Indirect call has an invalid function signature.")
-        parameters, result = parsed
+        parameters, result, declared_effects = parsed
         if len(operation.inputs) != len(parameters) + 1:
             raise NativeBackendError("Indirect call has an invalid argument count.")
         callable_type = value_types.get(operation.inputs[0])
-        if callable_type is not None and callable_type != operation.operand:
-            raise NativeBackendError("Indirect call operand type does not match its function signature.")
+        if callable_type is not None and not _native_type_compatible(
+            callable_type, str(operation.operand)
+        ):
+            raise NativeBackendError(
+                "Indirect call operand type does not satisfy its function effect bound."
+            )
         for index, (value_id, expected) in enumerate(zip(operation.inputs[1:], parameters), start=1):
             actual = value_types.get(value_id)
-            if actual is not None and actual != expected:
+            if actual is not None and not _native_type_compatible(actual, expected):
                 raise NativeBackendError(
                     f"Indirect call argument {index} has type '{actual}', expected '{expected}'."
                 )
         matching_targets = [
             item for item in module.functions
-            if item.parameter_types == parameters
-            and item.return_type == result
+            if len(item.parameter_types) == len(parameters)
+            and all(
+                _native_type_compatible(actual, expected)
+                for actual, expected in zip(item.parameter_types, parameters)
+            )
+            and _native_type_compatible(item.return_type, result)
+            and not (
+                set(item.effects) - set(
+                    declared_effects
+                    if declared_effects is not None
+                    else ("ConsoleWrite", "FileRead", "FileWrite", "State")
+                )
+            )
         ]
         if not matching_targets:
             raise NativeBackendError("Indirect call has no matching compiled function target.")
         if result != "void":
-            if not operation.outputs or operation.outputs[0].type_name != result:
+            if not operation.outputs or not _native_type_compatible(
+                operation.outputs[0].type_name, result
+            ):
                 raise NativeBackendError("Indirect call result type does not match its signature.")
         elif operation.outputs:
             raise NativeBackendError("Void indirect call cannot define a result value.")
@@ -925,7 +1054,7 @@ class NativeCompiler:
                 zip(operation.inputs, target.parameter_types), start=1
             ):
                 actual = value_types.get(value_id)
-                if actual is not None and actual != expected:
+                if actual is not None and not _native_type_compatible(actual, expected):
                     raise NativeBackendError(
                         f"Argument {index} to '{name}' has type '{actual}', expected '{expected}'."
                     )
@@ -954,11 +1083,21 @@ class NativeCompiler:
             or any(value_types.get(item) != "int" for item in operation.inputs[1:])
         ):
             raise NativeBackendUnsupported("Native substring expects (string, int, int).")
-        if name in {"read_text", "file_exists", "write_text"}:
-            if not self.allow_file_io:
+        if name in {"read_text", "file_exists"}:
+            if not self.capability_policy.allows("FileRead"):
                 raise NativeBackendUnsupported(
-                    "Native file I/O requires NativeCompiler(allow_file_io=True, file_root=...)."
+                    "Native call to '" + name + "' requires a FileRead capability grant."
                 )
+            if self.capability_policy.file_read_root is None:
+                raise NativeBackendUnsupported("Native FileRead requires a scoped file_read_root.")
+        if name == "write_text":
+            if not self.capability_policy.allows("FileWrite"):
+                raise NativeBackendUnsupported(
+                    "Native call to 'write_text' requires a FileWrite capability grant."
+                )
+            if self.capability_policy.file_write_root is None:
+                raise NativeBackendUnsupported("Native FileWrite requires a scoped file_write_root.")
+        if name in {"read_text", "file_exists", "write_text"}:
             if any(value_types.get(item) != "string" for item in operation.inputs):
                 raise NativeBackendUnsupported(
                     f"Native builtin '{name}' expects string arguments."
@@ -1448,11 +1587,17 @@ class NativeCompiler:
         if opcode is Opcode.LOAD_GLOBAL:
             return [f"v{output_id} = {globals_[str(operation.operand)]};"]
         if opcode is Opcode.STORE_GLOBAL:
-            return [f"{globals_[str(operation.operand)]} = v{inputs[0]};"]
+            return [
+                'rif_require_capability(RIF_NATIVE_ALLOW_STATE, "State");',
+                f"{globals_[str(operation.operand)]} = v{inputs[0]};",
+            ]
         if opcode is Opcode.PRINT:
             source_type = value_types[inputs[0]]
             boxed = _box_expression(source_type, f"v{inputs[0]}")
-            return [f"rif_print_value({boxed});"]
+            return [
+                'rif_require_capability(RIF_NATIVE_ALLOW_CONSOLE_WRITE, "ConsoleWrite");',
+                f"rif_print_value({boxed});",
+            ]
         if opcode is Opcode.NEGATE:
             if output_type == "int":
                 expression = f"rif_i_neg(v{inputs[0]})"
@@ -1579,7 +1724,10 @@ class NativeCompiler:
             array_id, index_id, value_id = inputs
             index_expression = f"rif_i_to_size(v{index_id}, {_c_string('array index out of bounds')})"
             boxed = _box_expression(value_types[value_id], f"v{value_id}")
-            return [f"rif_array_set(v{array_id}, {index_expression}, {boxed});"]
+            return [
+                'rif_require_capability(RIF_NATIVE_ALLOW_STATE, "State");',
+                f"rif_array_set(v{array_id}, {index_expression}, {boxed});",
+            ]
         if opcode is Opcode.LENGTH:
             input_id = inputs[0]
             source_type = value_types[input_id]
@@ -1593,11 +1741,17 @@ class NativeCompiler:
         if opcode is Opcode.ARRAY_PUSH:
             array_id, value_id = inputs
             boxed = _box_expression(value_types[value_id], f"v{value_id}")
-            return [f"rif_array_push(v{array_id}, {boxed});"]
+            return [
+                'rif_require_capability(RIF_NATIVE_ALLOW_STATE, "State");',
+                f"rif_array_push(v{array_id}, {boxed});",
+            ]
         if opcode is Opcode.ARRAY_POP:
             array_id = inputs[0]
             expression = f"rif_array_pop(v{array_id})"
-            return [f"v{output_id} = {_unbox_expression(output_type or '', expression)};"]
+            return [
+                'rif_require_capability(RIF_NATIVE_ALLOW_STATE, "State");',
+                f"v{output_id} = {_unbox_expression(output_type or '', expression)};",
+            ]
 
         if opcode is Opcode.STRUCT_NEW:
             try:
@@ -1620,7 +1774,10 @@ class NativeCompiler:
             return [f"v{output_id} = {_unbox_expression(output_type or '', expression)};"]
         if opcode is Opcode.FIELD_SET:
             boxed = _box_expression(value_types[inputs[1]], f"v{inputs[1]}")
-            return [f"rif_struct_set(v{inputs[0]}, {_c_string(str(operation.operand))}, {boxed});"]
+            return [
+                'rif_require_capability(RIF_NATIVE_ALLOW_STATE, "State");',
+                f"rif_struct_set(v{inputs[0]}, {_c_string(str(operation.operand))}, {boxed});",
+            ]
 
         if opcode is Opcode.ENUM_NEW:
             try:
@@ -1672,7 +1829,7 @@ class NativeCompiler:
                 f"v{output_id} = rif_closure_new({_c_string(signature)}, {adapter}, {len(target_function.parameter_types)}, {len(inputs)}, {captures_expression});"
             ]
         if opcode is Opcode.CALL_INDIRECT:
-            signature = str(operation.operand)
+            signature = _native_canonical_type(str(operation.operand))
             closure_id, *argument_ids = inputs
             boxed_arguments = [
                 _box_expression(value_types[value_id], f"v{value_id}")

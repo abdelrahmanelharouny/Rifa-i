@@ -14,6 +14,7 @@ from rifai.bytecode.chunk import BytecodeFunction, CodeChunk
 from rifai.bytecode.instructions import Instruction, Opcode
 from rifai.bytecode.module import BytecodeModule
 from rifai.bytecode.verifier import BytecodeVerifier
+from rifai.capabilities import CapabilityError, CapabilityPolicy
 from rifai.stdlib import BUILTIN_ARITIES, FILE_IO_FUNCTIONS
 from rifai.vm.heap import ManagedHeap
 from rifai.vm.observability import RuntimeProfiler
@@ -143,6 +144,7 @@ class VirtualMachine:
         max_array_items: int = 1_000_000,
         allow_file_io: bool = False,
         file_root: str | Path | None = None,
+        capabilities: CapabilityPolicy | None = None,
         max_file_bytes: int = 1_048_576,
         gc_threshold: int = 512,
         gc_enabled: bool = True,
@@ -170,10 +172,26 @@ class VirtualMachine:
         self.max_array_items = max_array_items
         if type(allow_file_io) is not bool:
             raise ValueError("allow_file_io must be a boolean.")
-        self.allow_file_io = allow_file_io
-        self.file_root = Path(file_root).resolve() if file_root is not None else None
-        if allow_file_io and self.file_root is None:
-            raise ValueError("file_root is required when file I/O is enabled.")
+        if capabilities is not None:
+            if not isinstance(capabilities, CapabilityPolicy):
+                raise TypeError("capabilities must be a CapabilityPolicy instance or None.")
+            if allow_file_io or file_root is not None:
+                raise ValueError("Use either capabilities or the legacy file-I/O arguments, not both.")
+            self.capability_policy = capabilities
+        else:
+            self.capability_policy = CapabilityPolicy.from_legacy_file_io(
+                allow_file_io,
+                file_root if allow_file_io else None,
+            )
+        self.allow_file_io = (
+            self.capability_policy.allows("FileRead")
+            and self.capability_policy.allows("FileWrite")
+        )
+        self.file_root = (
+            self.capability_policy.file_read_root
+            if self.capability_policy.file_read_root == self.capability_policy.file_write_root
+            else None
+        )
         self.max_file_bytes = max_file_bytes
         if type(gc_threshold) is not int or gc_threshold < 1:
             raise ValueError("gc_threshold must be a positive integer.")
@@ -186,7 +204,9 @@ class VirtualMachine:
         self.enable_superinstructions = enable_superinstructions
 
     @staticmethod
-    def _parse_function_type_signature(value: str) -> tuple[tuple[str, ...], str] | None:
+    def _parse_function_type_signature(
+        value: str,
+    ) -> tuple[tuple[str, ...], str, tuple[str, ...] | None] | None:
         if not isinstance(value, str) or not value.startswith("fn("):
             return None
         depth = 0
@@ -204,11 +224,22 @@ class VirtualMachine:
         raw = value[3:close]
         parameters = VirtualMachine._split_function_type_arguments(raw)
         result = value[close + 3:]
+        effects: tuple[str, ...] | None = None
+        marker = result.find("!{")
+        if marker >= 0:
+            if not result.endswith("}") or result.find("!{", marker + 2) >= 0:
+                return None
+            raw_effects = result[marker + 2:-1]
+            effects = tuple(raw_effects.split(",")) if raw_effects else ()
+            allowed = {"ConsoleWrite", "FileRead", "FileWrite", "State"}
+            if effects != tuple(sorted(set(effects))) or set(effects) - allowed:
+                return None
+            result = result[:marker]
         if not result or any(not VirtualMachine._valid_runtime_type_name(item) or item == "void" for item in parameters):
             return None
         if result != "void" and not VirtualMachine._valid_runtime_type_name(result):
             return None
-        return parameters, result
+        return parameters, result, effects
 
     @staticmethod
     def _split_function_type_arguments(value: str) -> tuple[str, ...]:
@@ -216,7 +247,7 @@ class VirtualMachine:
             return ()
         parts: list[str] = []
         start = 0
-        paren = square = angle = 0
+        paren = square = angle = curly = 0
         for index, character in enumerate(value):
             if character == "(": paren += 1
             elif character == ")": paren -= 1
@@ -224,7 +255,9 @@ class VirtualMachine:
             elif character == "]": square -= 1
             elif character == "<": angle += 1
             elif character == ">": angle -= 1
-            elif character == "," and paren == square == angle == 0:
+            elif character == "{": curly += 1
+            elif character == "}": curly -= 1
+            elif character == "," and paren == square == angle == curly == 0:
                 parts.append(value[start:index])
                 start = index + 1
         parts.append(value[start:])
@@ -250,7 +283,7 @@ class VirtualMachine:
             raw = type_name[3:close]
             parts: list[str] = []
             start = 0
-            paren = square = angle = 0
+            paren = square = angle = curly = 0
             for index, character in enumerate(raw):
                 if character == "(": paren += 1
                 elif character == ")": paren -= 1
@@ -258,12 +291,24 @@ class VirtualMachine:
                 elif character == "]": square -= 1
                 elif character == "<": angle += 1
                 elif character == ">": angle -= 1
-                elif character == "," and paren == square == angle == 0:
+                elif character == "{": curly += 1
+                elif character == "}": curly -= 1
+                elif character == "," and paren == square == angle == curly == 0:
                     parts.append(raw[start:index])
                     start = index + 1
             if raw:
                 parts.append(raw[start:])
             result = type_name[close + 3:]
+            marker = result.find("!{")
+            if marker >= 0:
+                if not result.endswith("}") or result.find("!{", marker + 2) >= 0:
+                    return False
+                raw_effects = result[marker + 2:-1]
+                effects = raw_effects.split(",") if raw_effects else []
+                allowed = {"ConsoleWrite", "FileRead", "FileWrite", "State"}
+                if effects != sorted(set(effects)) or set(effects) - allowed:
+                    return False
+                result = result[:marker]
             return all(VirtualMachine._valid_runtime_type_name(item) and item != "void" for item in parts) and (
                 result == "void" or VirtualMachine._valid_runtime_type_name(result)
             )
@@ -283,7 +328,12 @@ class VirtualMachine:
         if not isinstance(type_name, str) or not type_name:
             return False
         if type_name.startswith("fn("):
-            return isinstance(value, ClosureValue) and value.signature == type_name
+            parsed = VirtualMachine._parse_function_type_signature(type_name)
+            if parsed is None:
+                return False
+            parameters, result, _effects = parsed
+            base_signature = "fn(" + ",".join(parameters) + ")->" + result
+            return isinstance(value, ClosureValue) and value.signature == base_signature
         if type_name.endswith("[]"):
             element_type = type_name[:-2]
             return (
@@ -324,6 +374,13 @@ class VirtualMachine:
         validation = BytecodeVerifier().verify(module)
         if not validation.is_valid:
             raise BytecodeValidationError(validation.diagnostics)
+        missing_effects = self.capability_policy.missing(module.required_effects)
+        if missing_effects:
+            raise VMRuntimeError(
+                "Execution requires capability grant(s) not provided by the host: "
+                + ", ".join(missing_effects)
+                + "."
+            )
 
         if initial_globals is not None and not isinstance(initial_globals, Mapping):
             raise TypeError("initial_globals must be a mapping or None.")
@@ -682,20 +739,21 @@ class VirtualMachine:
                 runtime_profile=profile_snapshot,
             )
 
-        def resolve_file_path(raw_path: object, instruction: Instruction) -> Path:
-            if not self.allow_file_io or self.file_root is None:
-                raise fault("File I/O is disabled for this VM instance.", instruction)
-            if not isinstance(raw_path, str) or not raw_path.strip():
-                raise fault("File path must be a non-empty relative string.", instruction)
-            relative = Path(raw_path)
-            if relative.is_absolute() or any(part in ("..", "") for part in relative.parts):
-                raise fault("File path must stay inside the configured project directory.", instruction)
-            candidate = (self.file_root / relative).resolve()
+        def require_capability(effect: str, instruction: Instruction) -> None:
             try:
-                candidate.relative_to(self.file_root)
-            except ValueError:
-                raise fault("File path escapes the configured project directory.", instruction) from None
-            return candidate
+                self.capability_policy.require(effect)
+            except CapabilityError as exc:
+                raise fault(str(exc), instruction) from None
+
+        def resolve_file_path(
+            effect: str,
+            raw_path: object,
+            instruction: Instruction,
+        ) -> Path:
+            try:
+                return self.capability_policy.resolve_file_path(effect, raw_path)
+            except (CapabilityError, ValueError) as exc:
+                raise fault(str(exc), instruction) from None
 
         def pop(instruction: Instruction) -> RuntimeValue:
             if not stack:
@@ -914,6 +972,7 @@ class VirtualMachine:
                     )
                 push(globals_[instruction.operand], instruction)
             elif opcode is Opcode.STORE_GLOBAL:
+                require_capability("State", instruction)
                 globals_[instruction.operand] = pop(instruction)
             elif opcode in _ARRAY_OPCODE_TYPES or opcode is Opcode.ARRAY_NEW_TYPED:
                 if opcode is Opcode.ARRAY_NEW_TYPED:
@@ -955,6 +1014,7 @@ class VirtualMachine:
                     raise fault(f"Field '{instruction.operand}' was read before initialization.", instruction)
                 push(record.fields[instruction.operand], instruction)
             elif opcode is Opcode.FIELD_SET:
+                require_capability("State", instruction)
                 value = pop(instruction)
                 record = pop(instruction)
                 if not isinstance(record, StructValue):
@@ -1013,6 +1073,7 @@ class VirtualMachine:
                     )
                 push(array.items[index], instruction)
             elif opcode is Opcode.ARRAY_SET:
+                require_capability("State", instruction)
                 value = pop(instruction)
                 index = pop(instruction)
                 array = pop(instruction)
@@ -1035,6 +1096,7 @@ class VirtualMachine:
                 else:
                     raise fault("LENGTH requires a string or array.", instruction)
             elif opcode is Opcode.ARRAY_PUSH:
+                require_capability("State", instruction)
                 value = pop(instruction)
                 array = pop(instruction)
                 if not isinstance(array, ArrayValue):
@@ -1048,6 +1110,7 @@ class VirtualMachine:
                     )
                 array.items.append(value)
             elif opcode is Opcode.ARRAY_POP:
+                require_capability("State", instruction)
                 array = pop(instruction)
                 if not isinstance(array, ArrayValue):
                     raise fault("ARRAY_POP requires an array.", instruction)
@@ -1168,6 +1231,7 @@ class VirtualMachine:
                     )
                 push((left and right) if opcode is Opcode.AND else (left or right), instruction)
             elif opcode is Opcode.PRINT:
+                require_capability("ConsoleWrite", instruction)
                 rendered = format_value(pop(instruction))
                 if output_chars + len(rendered) > self.max_output_chars:
                     raise fault(
@@ -1208,7 +1272,7 @@ class VirtualMachine:
                 parsed_signature = self._parse_function_type_signature(instruction.operand)
                 if parsed_signature is None:
                     raise fault("Indirect call has a malformed function signature.", instruction)
-                parameter_types, declared_return_type = parsed_signature
+                parameter_types, declared_return_type, declared_effects = parsed_signature
                 arity = len(parameter_types)
                 if len(stack) < arity + 1:
                     raise fault("Not enough values for indirect function call.", instruction)
@@ -1216,13 +1280,25 @@ class VirtualMachine:
                 closure = stack[argument_base]
                 if not isinstance(closure, ClosureValue):
                     raise fault("Indirect call requires a closure value.", instruction)
-                if closure.signature != instruction.operand:
+                base_signature = "fn(" + ",".join(parameter_types) + ")->" + declared_return_type
+                if closure.signature != base_signature:
                     raise fault("Indirect call signature does not match the closure type.", instruction)
-                if closure.signature != "fn(" + ",".join(parameter_types) + ")->" + declared_return_type:
-                    raise fault("Indirect call signature is malformed.", instruction)
                 target = functions.get(closure.function_name)
                 if target is None:
                     raise fault("Closure references a missing function body.", instruction)
+                allowed_effects = set(
+                    declared_effects
+                    if declared_effects is not None
+                    else ("ConsoleWrite", "FileRead", "FileWrite", "State")
+                )
+                excess_effects = set(target.effects) - allowed_effects
+                if excess_effects:
+                    raise fault(
+                        "Indirect call effect contract violation: closure requires "
+                        + ", ".join(sorted(excess_effects))
+                        + ".",
+                        instruction,
+                    )
                 if (
                     target.parameter_types != parameter_types
                     or target.return_type != declared_return_type
@@ -1327,7 +1403,11 @@ class VirtualMachine:
                                 raise fault("substring indices are outside the string bounds.", instruction)
                             value = source[start:end]
                         elif name in FILE_IO_FUNCTIONS:
-                            target_path = resolve_file_path(args[0], instruction)
+                            target_path = resolve_file_path(
+                                "FileRead" if name in ("read_text", "file_exists") else "FileWrite",
+                                args[0],
+                                instruction,
+                            )
                             if name == "file_exists":
                                 value = target_path.is_file()
                             elif name == "read_text":

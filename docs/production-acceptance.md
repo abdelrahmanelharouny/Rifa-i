@@ -18,10 +18,11 @@ python scripts/production_acceptance.py --format json
 The audit checks repository-controlled facts: package/runtime version
 consistency, changelog coverage, the Python support floor, packaged standard
 library and native runtime assets, Python CI matrix, Windows native tests,
-wheel/sdist smoke coverage, VS Code package metadata, Phase 51/53 regression
+wheel/sdist smoke coverage, VS Code package metadata, Phase 51–54 regression
 suites, dual VM/Native Assurance, opt-in Native profiling, scheduled fuzz
-integration, collection benchmark evidence, the frozen 1.0 compatibility
-contract, and the safe release workflow.
+integration, collection benchmark evidence, the post-Phase-54 1.0 compatibility
+baseline (closed effect rows, Bytecode v9 emission, and v1–v9 reading), and the
+safe release workflow.
 
 Use strict mode only when all owner-controlled gates have actually been
 completed:

@@ -11,6 +11,7 @@ from rifai import (
     BytecodeToIR,
     BytecodeVerifier,
     Compiler,
+    EFFECTS_FORMAT_VERSION,
     IRToBytecode,
     IRVerifier,
     NativeCompiler,
@@ -44,7 +45,7 @@ def _compile(*, optimize: bool = True):
 @pytest.mark.parametrize("optimize", [False, True])
 def test_phase51_generic_collection_algorithms_and_containers(optimize: bool):
     compiled = _compile(optimize=optimize)
-    assert compiled.module.format_version == 8
+    assert compiled.module.format_version == EFFECTS_FORMAT_VERSION
     assert VirtualMachine(gc_threshold=1).execute(compiled.module).output == EXPECTED
 
 

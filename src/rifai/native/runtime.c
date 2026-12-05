@@ -12,6 +12,18 @@
 #ifndef RIF_NATIVE_ALLOW_FILE_IO
 #define RIF_NATIVE_ALLOW_FILE_IO 0
 #endif
+#ifndef RIF_NATIVE_ALLOW_FILE_READ
+#define RIF_NATIVE_ALLOW_FILE_READ RIF_NATIVE_ALLOW_FILE_IO
+#endif
+#ifndef RIF_NATIVE_ALLOW_FILE_WRITE
+#define RIF_NATIVE_ALLOW_FILE_WRITE RIF_NATIVE_ALLOW_FILE_IO
+#endif
+#ifndef RIF_NATIVE_ALLOW_CONSOLE_WRITE
+#define RIF_NATIVE_ALLOW_CONSOLE_WRITE 1
+#endif
+#ifndef RIF_NATIVE_ALLOW_STATE
+#define RIF_NATIVE_ALLOW_STATE 1
+#endif
 #if RIF_NATIVE_ALLOW_FILE_IO
 #include <sys/stat.h>
 #if defined(_WIN32)
@@ -31,6 +43,12 @@
 #endif
 #ifndef RIF_NATIVE_FILE_ROOT
 #define RIF_NATIVE_FILE_ROOT "."
+#endif
+#ifndef RIF_NATIVE_FILE_READ_ROOT
+#define RIF_NATIVE_FILE_READ_ROOT RIF_NATIVE_FILE_ROOT
+#endif
+#ifndef RIF_NATIVE_FILE_WRITE_ROOT
+#define RIF_NATIVE_FILE_WRITE_ROOT RIF_NATIVE_FILE_ROOT
 #endif
 #ifndef RIF_NATIVE_MAX_FILE_BYTES
 #define RIF_NATIVE_MAX_FILE_BYTES ((size_t)1048576)
@@ -1379,6 +1397,41 @@ static bool rif_type_is_array(const char *type_name) {
     return length >= 2 && type_name[length - 2] == '[' && type_name[length - 1] == ']';
 }
 
+static size_t rif_function_type_base_length(const char *type_name) {
+    if (type_name == NULL || strncmp(type_name, "fn(", 3) != 0) {
+        return type_name == NULL ? 0 : strlen(type_name);
+    }
+    int depth = 0;
+    size_t close = SIZE_MAX;
+    for (size_t index = 2; type_name[index] != '\0'; ++index) {
+        if (type_name[index] == '(') ++depth;
+        else if (type_name[index] == ')') {
+            --depth;
+            if (depth == 0) { close = index; break; }
+        }
+    }
+    if (close == SIZE_MAX || strncmp(type_name + close + 1, "->", 2) != 0) {
+        return strlen(type_name);
+    }
+    const char *result = type_name + close + 3;
+    /* A nested function-valued result owns any row after its own result. */
+    if (strncmp(result, "fn(", 3) == 0) return strlen(type_name);
+    const char *row = strstr(result, "!{");
+    size_t length = strlen(type_name);
+    if (row != NULL && length != 0 && type_name[length - 1] == '}') {
+        return (size_t)(row - type_name);
+    }
+    return length;
+}
+
+static bool rif_function_type_matches(const char *actual, const char *expected) {
+    if (actual == NULL || expected == NULL) return false;
+    size_t actual_length = rif_function_type_base_length(actual);
+    size_t expected_length = rif_function_type_base_length(expected);
+    return actual_length == expected_length &&
+        strncmp(actual, expected, actual_length) == 0;
+}
+
 static bool rif_value_matches(rif_value value, const char *expected) {
     if (strcmp(expected, "int") == 0) return value.kind == RIF_VALUE_INT;
     if (strcmp(expected, "float") == 0) return value.kind == RIF_VALUE_FLOAT;
@@ -1387,7 +1440,7 @@ static bool rif_value_matches(rif_value value, const char *expected) {
     if (strncmp(expected, "fn(", 3) == 0) {
         return value.kind == RIF_VALUE_OBJECT && value.as.object != NULL &&
             value.as.object->kind == RIF_OBJECT_CLOSURE &&
-            strcmp(value.as.object->type_name, expected) == 0;
+            rif_function_type_matches(value.as.object->type_name, expected);
     }
     if (value.kind != RIF_VALUE_OBJECT || value.as.object == NULL) return false;
     rif_object *object = value.as.object;
@@ -1535,7 +1588,7 @@ static rif_value rif_closure_call(
     const rif_value *arguments
 ) {
     if (object == NULL || object->kind != RIF_OBJECT_CLOSURE) rif_fail("indirect call requires a closure");
-    if (strcmp(object->type_name, signature) != 0) rif_fail("indirect closure signature mismatch");
+    if (!rif_function_type_matches(object->type_name, signature)) rif_fail("indirect closure signature mismatch");
     if (argument_count != object->as.closure.arity) rif_fail("indirect call argument count mismatch");
     return object->as.closure.entry(
         argument_count, arguments,
@@ -1680,6 +1733,14 @@ static void rif_format_value(rif_string_builder *builder, rif_value value, size_
     (void)snprintf(buffer, sizeof(buffer), "?");
 }
 
+static void rif_require_capability(bool granted, const char *effect) {
+    if (!granted) {
+        char message[160];
+        (void)snprintf(message, sizeof(message), "Capability '%s' is not granted to this execution", effect);
+        rif_fail(message);
+    }
+}
+
 static const char *rif_value_to_string(rif_value value) {
     rif_string_builder builder = {NULL, 0, 0};
     rif_format_value(&builder, value, 0);
@@ -1689,6 +1750,7 @@ static const char *rif_value_to_string(rif_value value) {
 }
 
 static void rif_print_value(rif_value value) {
+    rif_require_capability(RIF_NATIVE_ALLOW_CONSOLE_WRITE != 0, "ConsoleWrite");
     const char *rendered = rif_value_to_string(value);
     size_t character_count = rif_utf8_length(rendered);
     if (character_count > RIF_NATIVE_MAX_OUTPUT_CHARS - rif_output_chars) {
@@ -1789,16 +1851,23 @@ static bool rif_windows_final_path(const char *path, char output[PATH_MAX]) {
 }
 #endif
 
-static void rif_resolve_root(char root[PATH_MAX]) {
+static void rif_resolve_root_for(
+    const char *configured_root,
+    char root[PATH_MAX]
+) {
 #if defined(_WIN32)
-    if (!rif_windows_final_path(RIF_NATIVE_FILE_ROOT, root)) {
+    if (!rif_windows_final_path(configured_root, root)) {
         rif_fail("configured file root is unavailable");
     }
 #else
-    if (realpath(RIF_NATIVE_FILE_ROOT, root) == NULL) {
+    if (realpath(configured_root, root) == NULL) {
         rif_fail("configured file root is unavailable");
     }
 #endif
+}
+
+static void rif_resolve_root(char root[PATH_MAX]) {
+    rif_resolve_root_for(RIF_NATIVE_FILE_READ_ROOT, root);
 }
 
 static char *rif_resolve_existing(const char *relative, bool missing_ok) {
@@ -1828,6 +1897,7 @@ static char *rif_resolve_existing(const char *relative, bool missing_ok) {
 }
 
 static bool rif_file_exists(const char *relative) {
+    rif_require_capability(RIF_NATIVE_ALLOW_FILE_READ != 0, "FileRead");
     char *path = rif_resolve_existing(relative, true);
     if (path == NULL) return false;
 #if defined(_WIN32)
@@ -1849,6 +1919,7 @@ static bool rif_file_exists(const char *relative) {
 }
 
 static const char *rif_read_text(const char *relative) {
+    rif_require_capability(RIF_NATIVE_ALLOW_FILE_READ != 0, "FileRead");
     char *path = rif_resolve_existing(relative, false);
 #if defined(_WIN32)
     HANDLE handle = CreateFileA(
@@ -1899,6 +1970,7 @@ static const char *rif_read_text(const char *relative) {
 }
 
 static bool rif_write_text(const char *relative, const char *content) {
+    rif_require_capability(RIF_NATIVE_ALLOW_FILE_WRITE != 0, "FileWrite");
     rif_validate_relative_path(relative);
     size_t length = strlen(content);
     if (length > RIF_NATIVE_MAX_FILE_BYTES) rif_fail("file exceeds the configured write limit");
@@ -1918,7 +1990,7 @@ static bool rif_write_text(const char *relative, const char *content) {
     if (*filename == '\0') rif_fail("file path has no filename");
 
     char root[PATH_MAX], parent[PATH_MAX];
-    rif_resolve_root(root);
+    rif_resolve_root_for(RIF_NATIVE_FILE_WRITE_ROOT, root);
     if (parent_relative[0] == '\0') {
         strcpy(parent, root);
     } else {

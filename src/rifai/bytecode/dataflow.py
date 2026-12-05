@@ -871,6 +871,7 @@ def optimize_module_dataflow(module: BytecodeModule) -> DataFlowResult:
             new_functions.append(BytecodeFunction(
                 function.name, chunk, function.parameter_types, function.return_type,
                 function.capture_types,
+                function.effects,
             ))
         current = BytecodeModule(
             constants=current.constants,
@@ -879,6 +880,7 @@ def optimize_module_dataflow(module: BytecodeModule) -> DataFlowResult:
             format_version=current.format_version,
             functions=tuple(new_functions),
             debug_info=current.debug_info,
+            required_effects=current.required_effects,
         )
         stats += DataFlowStats(propagated, folded, removed, 0)
         if current == before:
@@ -930,6 +932,7 @@ def optimize_module_dataflow(module: BytecodeModule) -> DataFlowResult:
         new_functions.append(BytecodeFunction(
             function.name, chunk, function.parameter_types, function.return_type,
             function.capture_types,
+            function.effects,
         ))
 
     debug_info = current.debug_info
@@ -955,6 +958,7 @@ def optimize_module_dataflow(module: BytecodeModule) -> DataFlowResult:
         format_version=current.format_version,
         functions=tuple(new_functions),
         debug_info=debug_info,
+        required_effects=current.required_effects,
     )
     stats += DataFlowStats(0, 0, 0, cse_hits)
     final_validation = BytecodeVerifier().verify(optimized)

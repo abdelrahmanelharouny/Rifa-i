@@ -15,7 +15,8 @@ NOMINAL_TYPES_FORMAT_VERSION = 5
 ALGEBRAIC_TYPES_FORMAT_VERSION = 6
 GENERIC_TYPES_FORMAT_VERSION = 7
 CLOSURES_FORMAT_VERSION = 8
-FORMAT_VERSION = CLOSURES_FORMAT_VERSION
+EFFECTS_FORMAT_VERSION = 9
+FORMAT_VERSION = EFFECTS_FORMAT_VERSION
 MAGIC = b"RIFAI-RBC\n"
 
 Constant = int | float | bool | str
@@ -73,10 +74,15 @@ class BytecodeModule:
     constants: tuple[Constant, ...]
     main: CodeChunk
     source_name: str | None = None
-    format_version: int = FORMAT_VERSION
+    # Hand-authored modules remain on the latest fully specified legacy format
+    # unless the caller explicitly opts into v9 effect metadata. The source
+    # compiler always supplies FORMAT_VERSION (v9) through IR lowering.
+    format_version: int = CLOSURES_FORMAT_VERSION
     functions: tuple[BytecodeFunction, ...] = ()
     debug_info: BytecodeDebugInfo | None = None
+    required_effects: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "constants", tuple(self.constants))
         object.__setattr__(self, "functions", tuple(self.functions))
+        object.__setattr__(self, "required_effects", tuple(sorted(set(self.required_effects))))

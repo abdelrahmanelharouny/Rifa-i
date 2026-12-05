@@ -236,7 +236,7 @@ def test_lf_and_crlf_line_endings_produce_accurate_locations() -> None:
     ("source", "expected_line", "expected_column"),
     [
         ("@", 1, 1),
-        ("let x: int = !true;", 1, 14),
+        ("let x: int = @true;", 1, 14),
         ("let x: int = 1;\n$", 2, 1),
         ("let x: int = 1;\r\n  #", 2, 3),
     ],
@@ -346,7 +346,7 @@ def test_multiple_lexical_errors_accumulated_in_single_pass() -> None:
         'let b: string = "unterminated\n'
         "let c: float = 12.;\r\n"
         'let d: string = "bad\\z";\n'
-        "let ok: bool = !false;\n"
+        "let ok: bool = @false;\n"
     )
     result = Lexer(source).scan_tokens()
 

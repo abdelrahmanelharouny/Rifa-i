@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from dataclasses import replace
+
 import pytest
 
 from rifai import Compiler, VirtualMachine
@@ -20,11 +22,11 @@ fn increment(value: int) -> int {
     return value + 1;
 }
 
-fn apply(operation: fn(int)->int, value: int) -> int {
+fn apply(operation: fn(int)->int!{}, value: int) -> int {
     return operation(value);
 }
 
-let callback: fn(int)->int = increment;
+let callback: fn(int)->int!{} = increment;
 print(callback(41));
 print(apply(increment, 20));
 """
@@ -134,7 +136,7 @@ let invalid: fn(int)->int = fn(flag: bool) -> int {
     assert any("Cannot initialize variable" in item.message for item in result.diagnostics)
 
 
-def test_bytecode_v8_round_trip_preserves_closure_metadata_and_execution():
+def test_bytecode_v9_round_trip_preserves_closure_metadata_and_execution():
     source = """
 fn make(value: int) -> fn()->int {
     return fn() -> int {
@@ -148,7 +150,7 @@ print(get_value());
     encoded = BytecodeSerializer.to_bytes(compiled.module)
     decoded = BytecodeSerializer.from_bytes(encoded)
     assert decoded == compiled.module
-    assert decoded.format_version == 8
+    assert decoded.format_version == 9
     assert any(function.capture_types for function in decoded.functions)
     assert VirtualMachine().execute(decoded).output == ("42",)
 
@@ -167,8 +169,11 @@ print(callback());
         main=compiled.module.main,
         source_name=compiled.module.source_name,
         format_version=7,
-        functions=compiled.module.functions,
+        functions=tuple(
+            replace(function, effects=()) for function in compiled.module.functions
+        ),
         debug_info=None,
+        required_effects=(),
     )
     from rifai.bytecode import BytecodeVerifier
 
@@ -213,7 +218,7 @@ print(read_string());
 
 def test_generic_function_can_infer_types_from_function_values():
     source = """
-fn apply<T>(operation: fn(T)->T, value: T) -> T {
+fn apply<T>(operation: fn(T)->T!{}, value: T) -> T {
     let invoke = fn(item: T) -> T {
         return operation(item);
     };
@@ -229,7 +234,7 @@ print(apply(increment, 41));
 
 
 
-def test_bytecode_v8_closures_round_trip_through_ir():
+def test_bytecode_v9_closures_round_trip_through_ir():
     source = """
 fn make(seed: int) -> fn(int)->int {
     return fn(value: int) -> int {
@@ -244,7 +249,7 @@ print(add(2));
     assert IRVerifier().verify(lifted).is_valid
 
     rebuilt = IRToBytecode().lower(lifted)
-    assert rebuilt.format_version == 8
+    assert rebuilt.format_version == 9
     assert any(function.capture_types for function in rebuilt.functions)
     assert VirtualMachine().execute(rebuilt).output == ("42",)
 

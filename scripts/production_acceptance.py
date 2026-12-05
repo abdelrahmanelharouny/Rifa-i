@@ -267,10 +267,11 @@ def collect_findings(
         "tests/unit/test_phase51_generic_collections.py",
         "tests/unit/test_phase52_assurance_reports.py",
         "tests/unit/test_phase53_consolidated.py",
+        "tests/unit/test_phase54_effects_capabilities.py",
     ]
     missing_tests = [item for item in required_tests if not (root / item).is_file()]
     if not missing_tests:
-        add("quality.regression_suites", "PASS", "repository", "TwinSpec, security, observability, performance, production-acceptance, Phase 51 collections, and Phase 52/53 Assurance/consolidation regressions are present.")
+        add("quality.regression_suites", "PASS", "repository", "TwinSpec, security, observability, performance, production-acceptance, Phase 51 collections, Phase 52/53 Assurance/consolidation, and Phase 54 effect/capability regressions are present.")
     else:
         add("quality.regression_suites", "FAIL", "repository", f"Missing regression suites: {missing_tests}")
 
@@ -335,11 +336,54 @@ def collect_findings(
             "One or more Phase 53 dual-backend, profiling, fuzz, benchmark, collection, or regression integrations are missing.",
         )
 
-    release_docs = _read(root, "docs/release-process.md") or ""
-    if "1.0 candidate feature freeze" in release_docs and "bytecode v8" in release_docs.casefold():
-        add("compatibility.feature_freeze", "PASS", "repository", "The 1.0 candidate compatibility freeze and bytecode v8 policy are documented.")
+    effect_system = _read(root, "src/rifai/frontend/effect_system.py") or ""
+    capability_source = _read(root, "src/rifai/capabilities.py") or ""
+    bytecode_module = _read(root, "src/rifai/bytecode/module.py") or ""
+    vm_source = _read(root, "src/rifai/vm/machine.py") or ""
+    native_source = _read(root, "src/rifai/native/c_backend.py") or ""
+    effect_guide = _read(root, "docs/effects-and-capabilities.md") or ""
+    effect_rfc = _read(root, "docs/phase54-effects-rfc.md") or ""
+    effect_tests = root / "tests/unit/test_phase54_effects_capabilities.py"
+    phase54_ok = (
+        "class EffectAnalyzer" in effect_system
+        and "infer_ir_effects" in (_read(root, "src/rifai/ir/effects.py") or "")
+        and "EFFECTS_FORMAT_VERSION = 9" in bytecode_module
+        and "class CapabilityPolicy" in capability_source
+        and "resolve_file_path" in capability_source
+        and "require_capability" in vm_source
+        and "rif_require_capability" in native_source
+        and "--file-read-root" in cli_source
+        and "--file-write-root" in cli_source
+        and effect_tests.is_file()
+        and bool(effect_guide)
+        and bool(effect_rfc)
+    )
+    if phase54_ok:
+        add(
+            "quality.phase54_effects_capabilities",
+            "PASS",
+            "repository",
+            "Source effect inference/contracts, Bytecode v9 metadata, host-owned scoped capabilities, VM/Native operation guards, CLI read/write roots, and Phase 54 regression/documentation assets are present.",
+        )
     else:
-        add("compatibility.feature_freeze", "FAIL", "repository", "The release documentation must retain the language/ABI compatibility freeze.")
+        add(
+            "quality.phase54_effects_capabilities",
+            "FAIL",
+            "repository",
+            "One or more Phase 54 effect inference, bytecode metadata, scoped capability, backend enforcement, CLI, test, or documentation integrations are missing.",
+        )
+
+    release_docs = _read(root, "docs/release-process.md") or ""
+    freeze_ok = (
+        "1.0 candidate feature freeze" in release_docs
+        and "bytecode v9" in release_docs.casefold()
+        and "v1–v9" in release_docs
+        and "closed effect rows" in release_docs.casefold()
+    )
+    if freeze_ok:
+        add("compatibility.feature_freeze", "PASS", "repository", "The post-Phase-54 1.0 candidate freeze documents closed effect rows, Bytecode v9 emission, and v1–v9 reader compatibility.")
+    else:
+        add("compatibility.feature_freeze", "FAIL", "repository", "The release documentation must retain the post-Phase-54 language/ABI freeze and Bytecode v9/v1–v9 compatibility policy.")
 
     for key, (variable, description) in ATTESTATIONS.items():
         if _is_attested(env, variable):

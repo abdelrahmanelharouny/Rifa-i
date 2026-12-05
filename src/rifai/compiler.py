@@ -14,6 +14,7 @@ from rifai.frontend.tokens import Token
 from rifai.frontend.lexer import Lexer
 from rifai.frontend.parser import Parser
 from rifai.frontend.semantic import SemanticAnalyzer
+from rifai.frontend.effect_system import EffectAnalysis, EffectAnalyzer
 from rifai.frontend.generics import GenericSpecializer
 from rifai.frontend.modules import ModuleResolver
 from rifai.ir.analysis import IRAnalysis
@@ -34,6 +35,7 @@ class CompilationResult:
     ir_stats: IRPassStats | None = None
     ir_analysis: IRAnalysis | None = None
     ir_origin: str = "direct-ast"
+    effect_analysis: EffectAnalysis | None = None
 
     @property
     def is_success(self) -> bool:
@@ -137,6 +139,11 @@ class Compiler:
         if not semantic_result.is_valid:
             return CompilationResult(None, semantic_result.diagnostics)
 
+        effect_analysis = EffectAnalyzer().analyze(specialized_program, semantic_result)
+        if effect_analysis.diagnostics:
+            return CompilationResult(None, effect_analysis.diagnostics)
+        semantic_result = replace(semantic_result, effect_analysis=effect_analysis)
+
         try:
             ir_result = IRPipeline().run_ast(
                 specialized_program,
@@ -152,7 +159,12 @@ class Compiler:
                 line=1,
                 column=1,
             )
-            return CompilationResult(None, (diagnostic,), ir_origin="direct-ast")
+            return CompilationResult(
+                None,
+                (diagnostic,),
+                ir_origin="direct-ast",
+                effect_analysis=effect_analysis,
+            )
 
         module = ir_result.bytecode_module
         optimization: OptimizationStats | None = None
@@ -174,6 +186,7 @@ class Compiler:
                 ir_stats=ir_result.stats,
                 ir_analysis=ir_result.analysis,
                 ir_origin=ir_result.source_kind,
+                effect_analysis=effect_analysis,
             )
 
         symbols = module.debug_info.as_mapping() if module.debug_info else {}
@@ -186,4 +199,5 @@ class Compiler:
             ir_stats=ir_result.stats,
             ir_analysis=ir_result.analysis,
             ir_origin=ir_result.source_kind,
+            effect_analysis=effect_analysis,
         )

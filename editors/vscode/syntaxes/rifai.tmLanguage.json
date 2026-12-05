@@ -6,6 +6,7 @@
     { "include": "#strings" },
     { "include": "#numbers" },
     { "include": "#function-declarations" },
+    { "include": "#effect-rows" },
     { "include": "#trait-declarations" },
     { "include": "#associated-types" },
     { "include": "#function-calls" },
@@ -115,6 +116,17 @@
         {
           "name": "storage.type.rifai",
           "match": "\\b(?:int|float|bool|string|void|Self)\\b"
+        }
+      ]
+    },
+    "effect-rows": {
+      "name": "meta.effect-row.rifai",
+      "begin": "!\\\\s*\\\\{",
+      "end": "\\\\}",
+      "patterns": [
+        {
+          "name": "support.type.effect.rifai",
+          "match": "\\\\b(?:ConsoleWrite|FileRead|FileWrite|State)\\\\b"
         }
       ]
     },

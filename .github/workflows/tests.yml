@@ -474,8 +474,16 @@ jobs:
           report = json.loads(Path("/tmp/rifai-assurance.json").read_text(encoding="utf-8"))
           assert report["format"] == "rifai.assurance.report.v1"
           assert report["summary"]["status"] == "PASS", report["summary"]
-          assert report["summary"]["total"] == 2, report["summary"]
-          assert report["summary"]["pass"] == 2, report["summary"]
+          assert report["summary"]["total"] == 3, report["summary"]
+          assert report["summary"]["pass"] == 3, report["summary"]
           assert {item["kind"] for item in report["checks"]} == {"language-tests", "twinspec"}
+          advanced = next(item for item in report["checks"] if item["name"] == "Advanced composite and stateful TwinSpec")
+          assert advanced["evidence"]["property_count"] == 2
+          assert advanced["evidence"]["total_cases"] == 56
+          suite_report = Path(".rifai/assurance/twinspec/advanced-composite-and-stateful-twinspec.json")
+          assert suite_report.is_file()
+          twin = json.loads(suite_report.read_text(encoding="utf-8"))
+          stateful = next(item for item in twin["properties"] if item["mode"] == "stateful")
+          assert stateful["sequences"] == 16 and stateful["total_steps"] >= 32
           print("Phase 48 Assurance Engine passed:", report["summary"])
           PY

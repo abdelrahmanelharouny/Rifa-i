@@ -21,9 +21,9 @@ def _write_project(root: Path) -> None:
     )
 
 
-def _run_report(root: Path) -> dict:
+def _run_report(root: Path, **options) -> dict:
     messages: list[str] = []
-    code = run_assurance(root, output_format="json", output_fn=messages.append)
+    code = run_assurance(root, output_format="json", output_fn=messages.append, **options)
     assert code == 0
     return json.loads(messages[-1])
 
@@ -56,11 +56,15 @@ def test_report_contains_reproducible_provenance_and_ci_metadata(
     assert metadata["ci"]["provider"] == "GitHub Actions"
     assert metadata["ci"]["run_url"].endswith("/actions/runs/123456789")
     assert report["summary"]["duration_ms"] == metadata["duration_ms"]
+    assert metadata["effective_parameters"]["seed"] == 73
+    assert metadata["effective_parameters"]["targets"] == ["vm"]
     assert validate_report_document(report) == ()
 
     second = _run_report(tmp_path)
     assert second["metadata"]["configuration_sha256"] == metadata["configuration_sha256"]
     assert second["metadata"]["manifest_sha256"] == metadata["manifest_sha256"]
+    overridden = _run_report(tmp_path, seed=74)
+    assert overridden["metadata"]["configuration_sha256"] != metadata["configuration_sha256"]
 
 
 def test_markdown_report_includes_per_check_evidence_and_reproducibility() -> None:
@@ -96,8 +100,8 @@ def test_markdown_report_includes_per_check_evidence_and_reproducibility() -> No
     assert "Seed:" in markdown
     assert "source_sha256" in markdown
     assert "bytecode_version" in markdown
-    assert r"sample \\| project" in markdown
-    assert r"source \\| smoke" in markdown
+    assert r"sample \| project" in markdown
+    assert r"source \| smoke" in markdown
 
 
 def test_report_validator_detects_inconsistent_summary_counts(tmp_path: Path) -> None:
@@ -107,6 +111,15 @@ def test_report_validator_detects_inconsistent_summary_counts(tmp_path: Path) ->
 
     errors = validate_report_document(report)
     assert any("inconsistent" in item for item in errors)
+
+
+def test_report_validator_rejects_non_string_status_without_raising(tmp_path: Path) -> None:
+    _write_project(tmp_path)
+    report = _run_report(tmp_path)
+    report["checks"][0]["status"] = {"unexpected": "object"}
+
+    errors = validate_report_document(report)
+    assert any("unsupported status" in item for item in errors)
 
 
 def test_report_validation_script_writes_markdown_from_the_same_json_run(

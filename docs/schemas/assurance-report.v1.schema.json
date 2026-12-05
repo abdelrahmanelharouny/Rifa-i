@@ -121,7 +121,8 @@
         "configuration_sha256",
         "manifest_sha256",
         "git",
-        "ci"
+        "ci",
+        "effective_parameters"
       ],
       "properties": {
         "generated_at": {
@@ -200,6 +201,67 @@
             },
             "run_url": {
               "type": "string"
+            }
+          },
+          "additionalProperties": true
+        },
+        "effective_parameters": {
+          "type": "object",
+          "required": [
+            "targets",
+            "seed",
+            "cases",
+            "minimize",
+            "compile_timeout_seconds",
+            "run_timeout_seconds",
+            "max_steps",
+            "native_compiler_selection"
+          ],
+          "properties": {
+            "targets": {
+              "type": "array",
+              "items": {
+                "enum": [
+                  "vm",
+                  "native"
+                ]
+              },
+              "minItems": 1,
+              "uniqueItems": true
+            },
+            "seed": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 18446744073709552000
+            },
+            "cases": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 1
+            },
+            "minimize": {
+              "type": "boolean"
+            },
+            "compile_timeout_seconds": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "run_timeout_seconds": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "max_steps": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "native_compiler_selection": {
+              "enum": [
+                "explicit",
+                "environment",
+                "auto-detect"
+              ]
             }
           },
           "additionalProperties": true

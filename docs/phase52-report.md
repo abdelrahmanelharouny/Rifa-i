@@ -16,6 +16,7 @@ the evidence produced by its checks. Preserve the existing
 - Added a stable SHA-256 fingerprint of the normalized effective Assurance
   configuration, excluding machine-specific absolute project paths.
 - Added a SHA-256 digest for the selected assurance manifest when one is used.
+- Included effective command-line overrides and execution budgets in the fingerprint, so changing a seed, target, case count, or timeout produces a distinct configuration digest.
 - Added allowlisted Git commit/ref/repository and GitHub Actions workflow/job/run
   context without recording arbitrary environment variables.
 - Retained per-check duration, evidence, and structured findings; aggregate

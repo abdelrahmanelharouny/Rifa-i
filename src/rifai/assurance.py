@@ -853,6 +853,7 @@ def _report_metadata(
     *,
     generated_at: str,
     duration_ms: int,
+    effective_parameters: Mapping[str, Any],
 ) -> dict[str, Any]:
     manifest_sha256: str | None = None
     if config.manifest_path is not None:
@@ -882,7 +883,10 @@ def _report_metadata(
         ],
     }
     canonical = json.dumps(
-        normalized_configuration,
+        {
+            "assurance": normalized_configuration,
+            "effective_parameters": dict(effective_parameters),
+        },
         ensure_ascii=False,
         sort_keys=True,
         separators=(",", ":"),
@@ -940,6 +944,7 @@ def _report_metadata(
         "report_id": report_id,
         "configuration_sha256": configuration_sha256,
         "manifest_sha256": manifest_sha256,
+        "effective_parameters": dict(effective_parameters),
         "git": git,
         "ci": ci,
     }
@@ -951,6 +956,7 @@ def _report_document(
     *,
     generated_at: str,
     duration_ms: int,
+    effective_parameters: Mapping[str, Any],
 ) -> dict[str, Any]:
     counts = {
         status.lower(): sum(1 for item in results if item.status == status)
@@ -981,6 +987,7 @@ def _report_document(
             config,
             generated_at=generated_at,
             duration_ms=duration_ms,
+            effective_parameters=effective_parameters,
         ),
         "summary": {
             "status": (
@@ -1057,7 +1064,7 @@ def validate_report_document(document: Any) -> tuple[str, ...]:
             errors.append(f"Check #{index + 1} must be a JSON object.")
             continue
         status = check.get("status")
-        if status not in statuses:
+        if not isinstance(status, str) or status not in statuses:
             errors.append(f"Check #{index + 1} has an unsupported status.")
         else:
             actual[status] += 1
@@ -1112,6 +1119,8 @@ def validate_report_document(document: Any) -> tuple[str, ...]:
     summary_duration = summary.get("duration_ms")
     if type(summary_duration) is not int or summary_duration < 0:
         errors.append("Summary duration_ms must be a non-negative integer.")
+    elif metadata.get("duration_ms") != summary_duration:
+        errors.append("Metadata and summary duration_ms values must match.")
 
     if not isinstance(metadata, Mapping):
         return tuple(errors)
@@ -1132,6 +1141,46 @@ def validate_report_document(document: Any) -> tuple[str, ...]:
     digest = metadata.get("configuration_sha256")
     if not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest):
         errors.append("Metadata configuration_sha256 must be a lowercase SHA-256 digest.")
+    effective_parameters = metadata.get("effective_parameters")
+    if not isinstance(effective_parameters, Mapping):
+        errors.append("Metadata effective_parameters must be a JSON object.")
+    else:
+        expected_parameters = {
+            "targets", "seed", "cases", "minimize", "compile_timeout_seconds",
+            "run_timeout_seconds", "max_steps", "native_compiler_selection",
+        }
+        missing_parameters = sorted(expected_parameters - set(effective_parameters))
+        if missing_parameters:
+            errors.append(
+                "Metadata effective_parameters is missing: " + ", ".join(missing_parameters) + "."
+            )
+        targets = effective_parameters.get("targets")
+        if (
+            not isinstance(targets, list)
+            or not targets
+            or any(target not in SUPPORTED_TARGETS for target in targets)
+            or len(set(targets)) != len(targets)
+        ):
+            errors.append("Metadata effective_parameters.targets must contain unique vm/native targets.")
+        if type(effective_parameters.get("seed")) is not int or not 0 <= effective_parameters.get("seed", -1) <= 2**64 - 1:
+            errors.append("Metadata effective_parameters.seed must be a valid unsigned 64-bit integer.")
+        cases_value = effective_parameters.get("cases")
+        if cases_value is not None and (type(cases_value) is not int or cases_value < 1):
+            errors.append("Metadata effective_parameters.cases must be null or a positive integer.")
+        if type(effective_parameters.get("minimize")) is not bool:
+            errors.append("Metadata effective_parameters.minimize must be a boolean.")
+        compile_limit = effective_parameters.get("compile_timeout_seconds")
+        if type(compile_limit) is not int or compile_limit < 1:
+            errors.append("Metadata effective_parameters.compile_timeout_seconds must be positive.")
+        run_limit = effective_parameters.get("run_timeout_seconds")
+        if isinstance(run_limit, bool) or not isinstance(run_limit, (int, float)) or run_limit <= 0:
+            errors.append("Metadata effective_parameters.run_timeout_seconds must be positive.")
+        max_steps_value = effective_parameters.get("max_steps")
+        if type(max_steps_value) is not int or max_steps_value < 1:
+            errors.append("Metadata effective_parameters.max_steps must be positive.")
+        if effective_parameters.get("native_compiler_selection") not in {"explicit", "environment", "auto-detect"}:
+            errors.append("Metadata effective_parameters.native_compiler_selection is unsupported.")
+
     manifest_digest = metadata.get("manifest_sha256")
     if manifest_digest is not None and (
         not isinstance(manifest_digest, str)
@@ -1373,11 +1422,24 @@ def run_assurance(
 
     generated_at = datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
     duration_ms = max(0, round((time.perf_counter() - run_started) * 1000))
+    effective_parameters = {
+        "targets": list(target_override or config.targets),
+        "seed": seed if seed is not None else config.seed,
+        "cases": cases if cases is not None else config.cases,
+        "minimize": minimize if minimize is not None else config.minimize,
+        "compile_timeout_seconds": compile_timeout,
+        "run_timeout_seconds": float(run_timeout),
+        "max_steps": max_steps,
+        "native_compiler_selection": (
+            "explicit" if compiler else "environment" if os.environ.get("CC") else "auto-detect"
+        ),
+    }
     document = _report_document(
         config,
         results,
         generated_at=generated_at,
         duration_ms=duration_ms,
+        effective_parameters=effective_parameters,
     )
     if output_format == "json":
         rendered = json.dumps(document, ensure_ascii=False, indent=2, sort_keys=True) + "\n"

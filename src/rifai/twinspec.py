@@ -1347,6 +1347,26 @@ def run_twinspec(
     }
 
     for property_spec in suite.properties:
+        if property_spec.mode == "stateful":
+            property_report = _run_stateful_property(
+                suite,
+                property_spec,
+                seed=seed,
+                targets=selected_targets,
+                compiler=compiler,
+                compile_timeout=compile_timeout,
+                run_timeout=float(run_timeout),
+                max_steps=max_steps,
+                minimize=minimize,
+                minimize_budget=minimize_budget,
+                failures_dir=Path(failures_dir) / _safe_slug(property_spec.name),
+                output_fn=output_fn,
+            )
+            report["properties"].append(property_report)
+            if not property_report["passed"]:
+                report["passed"] = False
+            continue
+
         generated = generate_inputs(property_spec, seed=seed)
         source = render_program(property_spec, generated)
         outcomes = _run_targets(
@@ -1436,12 +1456,13 @@ def run_twinspec(
 
         property_report = {
             "name": property_spec.name,
+            "mode": "property",
             "passed": not failures,
             "cases": len(generated),
             "failed_cases": list(failures),
             "backend_results": [asdict(item) for item in outcomes] if not isinstance(outcomes, str) else [],
             "compile_error": outcomes if isinstance(outcomes, str) else "",
-            "minimized_inputs": minimized_inputs,
+            "minimized_inputs": _inputs_to_json(minimized_inputs) if minimized_inputs is not None else None,
             "failure_artifact": failure_artifact,
             "minimized_source": minimized_source,
         }
@@ -1465,9 +1486,26 @@ def run_twinspec(
     passed = sum(1 for item in report["properties"] if item["passed"])
     failed = len(report["properties"]) - passed
     total_cases = sum(item["cases"] for item in report["properties"])
+    total_steps = sum(
+        item.get("total_steps", item.get("cases", 0))
+        for item in report["properties"]
+    )
+    stateful_sequences = sum(
+        item.get("sequences", 0)
+        for item in report["properties"]
+        if item.get("mode") == "stateful"
+    )
+    report["summary"] = {
+        "properties_passed": passed,
+        "properties_failed": failed,
+        "generated_cases": total_cases,
+        "stateful_sequences": stateful_sequences,
+        "executed_steps": total_steps,
+    }
     output_fn(
         f"TwinSpec: {passed} propert(y/ies) passed, {failed} failed; "
-        f"{total_cases} generated case(s), seed={seed}."
+        f"{total_cases} generated case(s), {stateful_sequences} stateful sequence(s), "
+        f"{total_steps} executed step(s), seed={seed}."
     )
 
     if json_output is not None:

@@ -106,6 +106,7 @@ class StructDeclaration(Statement):
     span: SourceSpan
     type_parameters: tuple[Token, ...] = ()
     type_parameter_bounds: tuple[tuple[str, ...], ...] = ()
+    effect_annotation: tuple[str, ...] | None = None
     visibility: str = "public"
 
 
@@ -406,6 +407,7 @@ class LambdaExpression(Expression):
     return_type: TypeAnnotation
     body: BlockStatement
     span: SourceSpan
+    effect_annotation: tuple[str, ...] | None = None
 
 
 @dataclass(frozen=True, slots=True)

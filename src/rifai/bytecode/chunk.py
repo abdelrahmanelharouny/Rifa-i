@@ -29,10 +29,12 @@ class BytecodeFunction:
     parameter_types: tuple[str, ...]
     return_type: str
     capture_types: tuple[str, ...] = ()
+    effects: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "parameter_types", tuple(self.parameter_types))
         object.__setattr__(self, "capture_types", tuple(self.capture_types))
+        object.__setattr__(self, "effects", tuple(sorted(set(self.effects))))
 
     @property
     def arity(self) -> int:

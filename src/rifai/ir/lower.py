@@ -31,6 +31,7 @@ class IRToBytecode:
                 parameter_types=function.parameter_types,
                 return_type=function.return_type,
                 capture_types=function.capture_types,
+                effects=function.effects,
             )
             for function in module.functions
         )
@@ -41,6 +42,7 @@ class IRToBytecode:
             format_version=module.format_version,
             functions=functions,
             debug_info=module.debug_info,
+            required_effects=module.required_effects,
         )
         validation = BytecodeVerifier().verify(bytecode)
         if not validation.is_valid:

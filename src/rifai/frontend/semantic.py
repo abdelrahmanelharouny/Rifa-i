@@ -311,7 +311,7 @@ class SemanticAnalyzer:
             return ()
         parts: list[str] = []
         start = 0
-        paren = square = angle = 0
+        paren = square = angle = curly = 0
         for index, character in enumerate(value):
             if character == "(":
                 paren += 1
@@ -325,12 +325,17 @@ class SemanticAnalyzer:
                 angle += 1
             elif character == ">":
                 angle -= 1
-            elif character == "," and paren == square == angle == 0:
+            elif character == "{":
+                curly += 1
+            elif character == "}":
+                curly -= 1
+            elif character == "," and paren == square == angle == curly == 0:
                 parts.append(value[start:index])
                 start = index + 1
-            if min(paren, square, angle) < 0:
+            if min(paren, square, angle, curly) < 0:
                 return None
-        if paren or square or angle:
+        curly = 0
+        if paren or square or angle or curly:
             return None
         parts.append(value[start:])
         return tuple(parts)
@@ -354,13 +359,27 @@ class SemanticAnalyzer:
         if raw_parameters is None:
             return None
         parameters = tuple(self._resolve_type(item) for item in raw_parameters)
-        result = self._resolve_type(name[close + 3:])
+        return_name = name[close + 3:]
+        effects: tuple[str, ...] | None = None
+        marker = return_name.find("!{")
+        if marker >= 0:
+            if not return_name.endswith("}") or return_name.find("!{", marker + 2) >= 0:
+                return None
+            raw_effects = return_name[marker + 2:-1]
+            effects = tuple(raw_effects.split(",")) if raw_effects else ()
+            allowed_effects = {"ConsoleWrite", "FileRead", "FileWrite", "State"}
+            if len(effects) != len(set(effects)) or set(effects) - allowed_effects:
+                return None
+            return_name = return_name[:marker]
+        result = self._resolve_type(return_name)
         if result is None or any(
             item is None or item is RifaiType.VOID or is_error_type(item)
             for item in parameters
         ):
             return None
-        return FunctionType(tuple(item for item in parameters if item is not None), result)
+        return FunctionType(
+            tuple(item for item in parameters if item is not None), result, effects
+        )
 
     # --- Pass 1: Function signature collection -------------------------------
 

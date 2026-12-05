@@ -780,6 +780,7 @@ class Parser:
             increment=increment,
             body=body,
             span=SourceSpan.between(keyword, body.span),
+            effect_annotation=effect_annotation,
         )
 
 
@@ -1189,6 +1190,7 @@ class Parser:
         self._consume(TokenType.RIGHT_PAREN, "Expected ')' after lambda parameters.")
         self._consume(TokenType.ARROW, "Expected '->' before lambda return type.")
         return_type = self._parse_type_annotation("Expected lambda return type.")
+        effect_annotation = self._parse_effect_set()
         if not self._check(TokenType.LEFT_BRACE):
             raise self._error(self._peek(), "Expected '{' before lambda body.")
         body = self._parse_block()

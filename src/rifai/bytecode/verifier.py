@@ -24,6 +24,7 @@ from rifai.bytecode.module import (
     ALGEBRAIC_TYPES_FORMAT_VERSION,
     GENERIC_TYPES_FORMAT_VERSION,
     CLOSURES_FORMAT_VERSION,
+    EFFECTS_FORMAT_VERSION,
     DEBUG_INFO_FORMAT_VERSION,
     FORMAT_VERSION,
     FUNCTIONS_FORMAT_VERSION,
@@ -140,15 +141,39 @@ def _parse_function_type_name(value: str) -> tuple[tuple[str, ...], str] | None:
                 break
     if close < 0 or not value.startswith("->", close + 1):
         return None
-    return _split_signature_types(value[3:close]), value[close + 3:]
+    result = value[close + 3:]
+    marker = result.find("!{")
+    if marker >= 0:
+        if not result.endswith("}") or result.find("!{", marker + 2) >= 0:
+            return None
+        result = result[:marker]
+    return _split_signature_types(value[3:close]), result
 
 
-def _valid_function_type_name(value: str, *, allow_nominal: bool, allow_closures: bool) -> bool:
+def _valid_function_type_name(
+    value: str,
+    *,
+    allow_nominal: bool,
+    allow_closures: bool,
+    allow_effects: bool = False,
+) -> bool:
     if not allow_closures:
         return False
     parsed = _parse_function_type_name(value)
     if parsed is None:
         return False
+    marker = value.find("!{")
+    if marker >= 0:
+        if not allow_effects or not value.endswith("}") or value.find("!{", marker + 2) >= 0:
+            return False
+        row = value[marker + 2:-1]
+        effects = row.split(",") if row else []
+        allowed_effects = {"ConsoleWrite", "FileRead", "FileWrite", "State"}
+        if (
+            effects != sorted(set(effects))
+            or set(effects) - allowed_effects
+        ):
+            return False
     parameters, result = parsed
     return (
         all(
@@ -299,6 +324,7 @@ class BytecodeVerifier:
             ALGEBRAIC_TYPES_FORMAT_VERSION,
             GENERIC_TYPES_FORMAT_VERSION,
             CLOSURES_FORMAT_VERSION,
+            EFFECTS_FORMAT_VERSION,
         ):
             report(f"Unsupported bytecode version {module.format_version!r}.")
         if module.source_name is not None and not isinstance(module.source_name, str):
@@ -355,6 +381,22 @@ class BytecodeVerifier:
             type(module.format_version) is int
             and module.format_version >= CLOSURES_FORMAT_VERSION
         )
+        supports_effects = (
+            type(module.format_version) is int
+            and module.format_version >= EFFECTS_FORMAT_VERSION
+        )
+        allowed_effects = {"ConsoleWrite", "FileRead", "FileWrite", "State"}
+        if not isinstance(module.required_effects, tuple):
+            report("Module required_effects must be an immutable tuple.")
+        elif (
+            not supports_effects and module.required_effects
+        ):
+            report("Module effect metadata requires bytecode version 9.")
+        elif (
+            tuple(sorted(set(module.required_effects))) != module.required_effects
+            or set(module.required_effects) - allowed_effects
+        ):
+            report("Module required_effects contains unknown, duplicate, or unsorted effects.")
         if not supports_functions and module.functions:
             report("Version 1 bytecode cannot contain function chunks.")
         if not supports_debug_info and module.debug_info is not None:
@@ -422,7 +464,7 @@ class BytecodeVerifier:
                             if not isinstance(symbol.name, str) or not symbol.name:
                                 report(f"Debug local in '{chunk_name}' has an invalid name.")
                             if not isinstance(symbol.type_name, str) or not (
-                    _valid_function_type_name(symbol.type_name, allow_nominal=supports_nominal_types, allow_closures=supports_closures)
+                    _valid_function_type_name(symbol.type_name, allow_nominal=supports_nominal_types, allow_closures=supports_closures, allow_effects=supports_effects)
                     if symbol.type_name.startswith("fn(")
                     else _valid_versioned_type_name(symbol.type_name, supports_nominal_types, supports_generic_types)
                 ):
@@ -455,7 +497,7 @@ class BytecodeVerifier:
                 isinstance(function.parameter_types, tuple)
                 and all(
                     isinstance(item, str) and (
-                        _valid_function_type_name(item, allow_nominal=supports_nominal_types, allow_closures=supports_closures)
+                        _valid_function_type_name(item, allow_nominal=supports_nominal_types, allow_closures=supports_closures, allow_effects=supports_effects)
                         if item.startswith("fn(")
                         else _valid_versioned_type_name(item, supports_nominal_types, supports_generic_types, supports_closures)
                     )
@@ -467,7 +509,7 @@ class BytecodeVerifier:
                 and (supports_closures or not function.capture_types)
                 and all(
                     isinstance(item, str) and (
-                        _valid_function_type_name(item, allow_nominal=True, allow_closures=True)
+                        _valid_function_type_name(item, allow_nominal=True, allow_closures=True, allow_effects=supports_effects)
                         if item.startswith("fn(")
                         else _valid_versioned_type_name(item, supports_nominal_types, supports_generic_types, supports_closures)
                     )
@@ -476,6 +518,15 @@ class BytecodeVerifier:
             )
             if not captures_valid:
                 report(f"Function '{function.name}' has invalid capture types or requires bytecode v8.")
+            if not isinstance(function.effects, tuple):
+                report(f"Function '{function.name}' effects must be an immutable tuple.")
+            elif not supports_effects and function.effects:
+                report(f"Function '{function.name}' effect metadata requires bytecode version 9.")
+            elif (
+                tuple(sorted(set(function.effects))) != function.effects
+                or set(function.effects) - allowed_effects
+            ):
+                report(f"Function '{function.name}' has invalid effect metadata.")
             if not parameter_types_valid:
                 report(f"Function '{function.name}' has invalid parameter types.")
             return_type_valid = (
@@ -483,7 +534,7 @@ class BytecodeVerifier:
                 and (
                     function.return_type == "void"
                     or (
-                        _valid_function_type_name(function.return_type, allow_nominal=supports_nominal_types, allow_closures=supports_closures)
+                        _valid_function_type_name(function.return_type, allow_nominal=supports_nominal_types, allow_closures=supports_closures, allow_effects=supports_effects)
                         if function.return_type.startswith("fn(")
                         else _valid_versioned_type_name(
                             function.return_type, supports_nominal_types, supports_generic_types, supports_closures

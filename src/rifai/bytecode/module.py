@@ -15,7 +15,8 @@ NOMINAL_TYPES_FORMAT_VERSION = 5
 ALGEBRAIC_TYPES_FORMAT_VERSION = 6
 GENERIC_TYPES_FORMAT_VERSION = 7
 CLOSURES_FORMAT_VERSION = 8
-FORMAT_VERSION = CLOSURES_FORMAT_VERSION
+EFFECTS_FORMAT_VERSION = 9
+FORMAT_VERSION = EFFECTS_FORMAT_VERSION
 MAGIC = b"RIFAI-RBC\n"
 
 Constant = int | float | bool | str
@@ -76,7 +77,9 @@ class BytecodeModule:
     format_version: int = FORMAT_VERSION
     functions: tuple[BytecodeFunction, ...] = ()
     debug_info: BytecodeDebugInfo | None = None
+    required_effects: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "constants", tuple(self.constants))
         object.__setattr__(self, "functions", tuple(self.functions))
+        object.__setattr__(self, "required_effects", tuple(sorted(set(self.required_effects))))

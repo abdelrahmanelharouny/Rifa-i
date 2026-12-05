@@ -65,6 +65,7 @@ class TokenType(str, Enum):
     ASSIGN = "ASSIGN"
     EQUAL_EQUAL = "EQUAL_EQUAL"
     BANG_EQUAL = "BANG_EQUAL"
+    BANG = "BANG"
     QUESTION = "QUESTION"
     LESS = "LESS"
     LESS_EQUAL = "LESS_EQUAL"

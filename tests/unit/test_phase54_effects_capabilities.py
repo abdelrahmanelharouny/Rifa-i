@@ -546,9 +546,12 @@ fn make_composer(path: string) -> fn(int)->fn(int)->int {
         };
     };
 }
-let compose = make_composer("factory.txt");
-let add_ten = compose(10);
-print(add_ten(32));
+fn run() -> int {
+    let compose = make_composer("factory.txt");
+    let add_ten = compose(10);
+    return add_ten(32);
+}
+print(run());
 """
     )
 
@@ -601,9 +604,12 @@ fn make_reader() -> fn(int)->fn(string)->string {
         };
     };
 }
-let factory = make_reader();
-let reader = factory(1);
-print(reader("secret.txt"));
+fn run() -> string {
+    let factory = make_reader();
+    let reader = factory(1);
+    return reader("secret.txt");
+}
+print(run());
 """
     )
 

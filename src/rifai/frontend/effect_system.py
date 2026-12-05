@@ -44,6 +44,9 @@ class EffectAnalysis:
     entry_effects: tuple[str, ...]
     diagnostics: tuple[Diagnostic, ...]
     indirect_call_effects: tuple[tuple[int, tuple[str, ...]], ...] = ()
+    indirect_call_targets: tuple[
+        tuple[int, tuple[str, ...], tuple[str, ...], bool], ...
+    ] = ()
 
     def effects_for_indirect_call(self, expression: ASTNode) -> tuple[str, ...]:
         """Return the inferred effect row for one indirect call expression."""
@@ -66,6 +69,19 @@ class EffectAnalysis:
                     self.function_effects, self.declared_effects
                 )
             },
+            "indirect_calls": [
+                {
+                    "expression_id": expression_id,
+                    "targets": list(targets),
+                    "declared": list(stated),
+                    "unknown": unknown,
+                    "inferred": list(
+                        dict(self.indirect_call_effects).get(expression_id, ())
+                    ),
+                }
+                for expression_id, targets, stated, unknown
+                in self.indirect_call_targets
+            ],
         }
 
 
@@ -513,4 +529,9 @@ class EffectAnalyzer:
             entry_effects=tuple(sorted(entry_effects)),
             diagnostics=tuple(diagnostics),
             indirect_call_effects=tuple(sorted(resolved_indirect_effects)),
+            indirect_call_targets=tuple(
+                (expression_id, targets, stated, unknown)
+                for expression_id, (targets, stated, unknown)
+                in sorted(indirect_call_targets.items())
+            ),
         )

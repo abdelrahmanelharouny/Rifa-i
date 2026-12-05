@@ -193,6 +193,33 @@ let value: string = apply(read_config, "config.txt");
     assert "FileRead" in compiled.module.required_effects
 
 
+def test_nested_closure_factory_targets_are_resolved_without_dynamic_effects() -> None:
+    compiled = Compiler(optimize=False).compile(
+        """
+fn make_composer(seed: int) -> fn(int)->fn(int)->int {
+    return fn(first: int) -> fn(int)->int {
+        return fn(second: int) -> int {
+            return seed + first + second;
+        };
+    };
+}
+fn run() -> int {
+    let compose = make_composer(10);
+    let with_twenty = compose(20);
+    return with_twenty(12);
+}
+print(run());
+""",
+        source_name="nested-closure-factory.rif",
+    )
+    assert compiled.is_success, compiled.diagnostics
+    assert compiled.effect_analysis is not None
+    evidence = compiled.effect_analysis.as_dict()
+    assert not any(item["unknown"] for item in evidence["indirect_calls"]), evidence
+    assert compiled.module.required_effects == ("ConsoleWrite",)
+    assert VirtualMachine().execute(compiled.module).output == ("42",)
+
+
 def test_unannotated_closure_effects_are_inferred_from_the_known_target(
     tmp_path: Path,
 ) -> None:

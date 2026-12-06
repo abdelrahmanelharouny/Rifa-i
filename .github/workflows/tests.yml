@@ -460,7 +460,7 @@ jobs:
           python -m pip install -e ".[dev]"
 
       - name: Run native runtime parity, Win32 capability, and source-diagnostic tests
-        run: python -m pytest tests/unit/test_phase25_native_runtime.py tests/unit/test_phase26_native_limits.py tests/unit/test_phase38_runtime_parity.py tests/unit/test_phase39_standard_library.py tests/unit/test_phase40_package_ecosystem.py tests/unit/test_phase41_advanced_language.py tests/unit/test_phase43_twinspec.py tests/unit/test_phase44_security.py tests/unit/test_phase45_observability.py tests/unit/test_phase46_performance_intelligence.py tests/unit/test_phase51_generic_collections.py tests/unit/test_phase53_consolidated.py -q
+        run: python -m pytest tests/unit/test_phase25_native_runtime.py tests/unit/test_phase26_native_limits.py tests/unit/test_phase38_runtime_parity.py tests/unit/test_phase39_standard_library.py tests/unit/test_phase40_package_ecosystem.py tests/unit/test_phase41_advanced_language.py tests/unit/test_phase43_twinspec.py tests/unit/test_phase44_security.py tests/unit/test_phase45_observability.py tests/unit/test_phase46_performance_intelligence.py tests/unit/test_phase51_generic_collections.py tests/unit/test_phase53_consolidated.py tests/unit/test_phase55_structured_concurrency.py tests/unit/test_phase56_actors.py tests/unit/test_phase56_actor_language.py tests/unit/test_phase56_sendable.py -q
 
   assurance:
     name: Phase 53 VM and Native Assurance CI and project reports

@@ -9,6 +9,11 @@ from rifai.vm.machine import (
     VirtualMachine,
 )
 from rifai.vm.debugger import DebuggerResult, InteractiveDebugger
+from rifai.vm.tasks import (
+    AwaitTask, TaskCancelled, TaskDeadlockError, TaskFailure, TaskGroupError,
+    TaskHandle, TaskLimitError, TaskScheduler, TaskSchedulerError,
+    TaskSchedulerSnapshot, TaskScope, TaskState, YieldNow,
+)
 from rifai.vm.runtime import (
     ArrayValue,
     ClosureValue,
@@ -25,6 +30,19 @@ from rifai.vm.runtime import (
 )
 
 __all__ = [
+    "AwaitTask",
+    "TaskCancelled",
+    "TaskDeadlockError",
+    "TaskFailure",
+    "TaskGroupError",
+    "TaskHandle",
+    "TaskLimitError",
+    "TaskScheduler",
+    "TaskSchedulerError",
+    "TaskSchedulerSnapshot",
+    "TaskScope",
+    "TaskState",
+    "YieldNow",
     "ArrayValue",
     "ClosureValue",
     "StructValue",

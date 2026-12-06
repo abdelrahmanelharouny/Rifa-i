@@ -11,7 +11,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field, replace
 
 from rifai.bytecode.instructions import Opcode, SourceLocation
-from rifai.bytecode.module import ActorDefinition, ActorFieldDefinition, ActorMethodDefinition, BytecodeDebugInfo, BytecodeDebugLocal, FORMAT_VERSION
+from rifai.bytecode.module import ActorDefinition, ActorFieldDefinition, ActorMethodDefinition, BytecodeDebugInfo, BytecodeDebugLocal, FORMAT_VERSION, TASKS_FORMAT_VERSION, ACTORS_FORMAT_VERSION
 from rifai.frontend.ast_nodes import (
     ASTNode,
     ArrayLiteralExpression,
@@ -367,7 +367,7 @@ class ASTToIR:
             main=main,
             functions=tuple(functions),
             source_name=source_name,
-            format_version=FORMAT_VERSION,
+            format_version=ACTORS_FORMAT_VERSION if actor_definitions else TASKS_FORMAT_VERSION,
             debug_info=debug_info,
             requires_materialized_values=True,
             required_effects=effect_analysis.entry_effects,

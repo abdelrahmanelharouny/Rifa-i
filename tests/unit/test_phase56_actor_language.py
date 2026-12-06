@@ -85,11 +85,11 @@ actor Accumulator {
     }
     fn current(self: Self) -> int { return self.total; }
 }
-let actor = spawn Accumulator();
-send actor.add(2);
-send actor.add(3);
-send actor.add(7);
-print(ask actor.current());
+let worker = spawn Accumulator();
+send worker.add(2);
+send worker.add(3);
+send worker.add(7);
+print(ask worker.current());
 """
     )
     assert VirtualMachine().execute(compiled.module).output == ("12",)
@@ -228,8 +228,8 @@ actor Fragile {
         return 1 / 0;
     }
 }
-let actor = spawn Fragile();
-send actor.fail();
+let worker = spawn Fragile();
+send worker.fail();
 """
     )
     with pytest.raises(Exception, match="Actor Fragile"):

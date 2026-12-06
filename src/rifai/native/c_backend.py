@@ -437,6 +437,16 @@ class NativeCompiler:
         """Validate and lower an IR module to portable C11 source."""
         if not isinstance(module, IRModule):
             raise TypeError("module must be an IRModule.")
+        if any(
+            operation.opcode in {Opcode.ACTOR_NEW, Opcode.ACTOR_SEND, Opcode.ACTOR_ASK}
+            for function in (module.main, *module.functions)
+            for block in function.blocks
+            for operation in block.operations
+        ):
+            raise NativeBackendUnsupported(
+                "Actor isolation and message dispatch are currently supported by the Python VM only; "
+                "native actor execution is reserved for a later runtime phase."
+            )
         if any(function.is_task for function in module.functions) or any(
             operation.opcode in {
                 Opcode.TASK_SCOPE_ENTER, Opcode.TASK_SCOPE_EXIT,

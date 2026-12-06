@@ -137,7 +137,7 @@ class _ActorCell:
     actor_id: int
     name: str
     actor_type: str | None
-    handler: Callable[[object, object], object]
+    handler: Callable[[object, object], object] | None
     state: object
     mailbox: Deque[_Envelope] = field(default_factory=deque)
     status: ActorStatus = ActorStatus.RUNNING
@@ -182,6 +182,7 @@ class ActorSystem:
         self,
         *,
         max_actors: int = 1_024,
+        max_total_actors: int = 65_536,
         max_mailbox_size: int = 1_024,
         max_queued_messages: int = 100_000,
         max_transfer_depth: int = 64,
@@ -192,6 +193,7 @@ class ActorSystem:
     ) -> None:
         limits = {
             "max_actors": max_actors,
+            "max_total_actors": max_total_actors,
             "max_mailbox_size": max_mailbox_size,
             "max_queued_messages": max_queued_messages,
             "max_transfer_depth": max_transfer_depth,
@@ -204,7 +206,11 @@ class ActorSystem:
             if type(value) is not int or value < 1:
                 raise ValueError(f"{name} must be a positive integer.")
 
+        if max_total_actors < max_actors:
+            raise ValueError("max_total_actors must be greater than or equal to max_actors.")
+
         self.max_actors = max_actors
+        self.max_total_actors = max_total_actors
         self.max_mailbox_size = max_mailbox_size
         self.max_queued_messages = max_queued_messages
         self.max_transfer_depth = max_transfer_depth
@@ -249,6 +255,10 @@ class ActorSystem:
             or len(actor_type) > 128
         ):
             raise ValueError("actor_type must be a non-empty string of at most 128 characters, or None.")
+        if len(self._cells) >= self.max_total_actors:
+            raise ActorLimitError(
+                f"Actor lifetime creation limit ({self.max_total_actors}) exceeded."
+            )
         if self._active_actor_count() >= self.max_actors:
             raise ActorLimitError(f"Actor limit ({self.max_actors}) exceeded.")
 
@@ -329,7 +339,12 @@ class ActorSystem:
             # Handlers never receive the committed actor-owned object. They
             # work on a private copy so exceptions cannot leak partial mutation.
             working_state = self.copy_for_transfer(cell.state)
-            outcome = cell.handler(working_state, envelope.payload)
+            handler = cell.handler
+            if handler is None:
+                raise ActorTerminatedError(
+                    f"Actor {cell.name}#{cell.actor_id} no longer has an active handler."
+                )
+            outcome = handler(working_state, envelope.payload)
             replacement = working_state
             if isinstance(outcome, ActorTransition):
                 replacement = self.copy_for_transfer(outcome.state)
@@ -345,7 +360,8 @@ class ActorSystem:
                 if envelope.future is not None
                 else None
             )
-            cell.state = replacement
+            if cell.status is not ActorStatus.STOPPED:
+                cell.state = replacement
             if envelope.future is not None:
                 envelope.future._resolve(transferred_response)
             self._messages_processed += 1
@@ -357,10 +373,12 @@ class ActorSystem:
             if envelope.future is not None:
                 envelope.future._reject(failure)
             self._fail_queued_messages(cell, failure)
+            self._retire(cell)
         finally:
             self._running_actor_id = None
             if cell.status is ActorStatus.STOPPING and not cell.mailbox:
                 cell.status = ActorStatus.STOPPED
+                self._retire(cell)
         return True
 
     def run_until_idle(self, *, max_steps: int | None = None) -> int:
@@ -388,6 +406,7 @@ class ActorSystem:
             cell.status = ActorStatus.STOPPING
             if not cell.mailbox and self._running_actor_id != cell.actor_id:
                 cell.status = ActorStatus.STOPPED
+                self._retire(cell)
             return
 
         failure = ActorTerminatedError(
@@ -395,6 +414,7 @@ class ActorSystem:
         )
         self._fail_queued_messages(cell, failure)
         cell.status = ActorStatus.STOPPED
+        self._retire(cell)
 
     def join(self, actor: ActorRef, *, max_steps: int | None = None) -> ActorStatus:
         """Wait until an actor reaches a terminal lifecycle state."""
@@ -727,6 +747,29 @@ class ActorSystem:
             if envelope.future is not None:
                 envelope.future._reject(error)
 
+    def _retire(self, cell: _ActorCell) -> None:
+        """Remove a terminal actor from scheduling while preserving its identity record."""
+        if cell.status not in (ActorStatus.STOPPED, ActorStatus.FAILED):
+            raise ActorRuntimeError("Only terminal actors can be retired.")
+        try:
+            index = self._order.index(cell.actor_id)
+        except ValueError:
+            index = -1
+        if index >= 0:
+            self._order.pop(index)
+            if not self._order:
+                self._round_robin_cursor = 0
+            else:
+                if index < self._round_robin_cursor:
+                    self._round_robin_cursor -= 1
+                if self._round_robin_cursor >= len(self._order):
+                    self._round_robin_cursor = 0
+        # A stopped actor has no future work. Release its callback closure,
+        # which may otherwise retain an entire host or VM execution graph.
+        cell.handler = None
+        if cell.status is ActorStatus.STOPPED:
+            cell.state = None
+
     def _cell_for(self, actor: ActorRef) -> _ActorCell:
         if not isinstance(actor, ActorRef):
             raise TypeError("Expected an ActorRef.")
@@ -742,10 +785,9 @@ class ActorSystem:
             raise ActorIsolationError("Actor request belongs to a different ActorSystem.")
 
     def _active_actor_count(self) -> int:
-        return sum(
-            cell.status in (ActorStatus.RUNNING, ActorStatus.STOPPING)
-            for cell in self._cells.values()
-        )
+        # _order contains only live actors; terminal entries stay in _cells as
+        # small identity/lifecycle records so old ActorRefs remain inspectable.
+        return len(self._order)
 
     def _has_queued_messages(self) -> bool:
         return self._queued_messages > 0

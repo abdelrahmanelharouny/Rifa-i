@@ -23,6 +23,8 @@ package and the VS Code extension.
 Phase 42 established the initial compatibility candidate. Before the 1.0.0 release decision, Phase 54 was accepted as a pre-1.0
 language/runtime extension for closed effect rows and capability metadata.
 Phase 55 was then accepted as a pre-1.0 structured-concurrency extension,
+providing structured concurrency through scope-owned tasks and deterministic
+cooperative scheduling,
 adding task functions, lexical scopes, Task<T> ownership, and Bytecode v10 task
 metadata. The 1.0 candidate baseline is therefore re-established at Phase 55. From this point onward, the following
 public contracts are frozen:

@@ -604,3 +604,25 @@ The Native C11 backend does not implement this runtime in Phase 55. It rejects
 task-bearing IR explicitly with NativeBackendUnsupported; it never emits
 incorrect sequential C code or silently falls back to the Python VM. Native
 task scheduling and parallelism remain separate future work.
+
+
+## Sendable capability (Phase 56)
+
+Sendable is a built-in marker capability used to declare that an aggregate
+value may cross an actor/message boundary through the runtime's checked copy
+operation. Primitive int, float, bool, and string values are Sendable by value.
+Arrays are Sendable only when their element type is Sendable. User-defined
+structs and enums are not Sendable by default.
+
+A user explicitly opts an aggregate type in with:
+
+~~~rifai
+struct Point { x: int, y: int, }
+impl Sendable for Point;
+~~~
+
+An opted-in aggregate is accepted only when every nested field or enum payload
+is itself Sendable. Function/closure values, Task<T> handles, unresolved
+types, and recursive aggregate layouts are rejected. This is a compile-time
+capability check; the actor runtime repeats validation and copying at the
+actual host boundary. The marker declaration never disables runtime checks.

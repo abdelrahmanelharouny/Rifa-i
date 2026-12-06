@@ -22,16 +22,22 @@
   foreign actor references, non-finite floats, and transfer-budget violations.
 - Added Sendability classification, byte-string bounds, tuple-width bounds,
   and pre-enqueue rejection of nested synchronous waits.
+- Added compiler-level built-in Sendable marker constraints with explicit
+  aggregate opt-in and recursive field / enum-payload validation.
 - Exported the runtime API through rifai.vm and rifai.
 - Added RFC, user-facing runtime guide, regression suite, and changelog entry.
 
 ## Validation
 
-The dedicated Phase 56 suite contains 20 tests covering lifecycle, scheduling,
+The dedicated Phase 56 suite contains 20 actor-runtime tests and 11 compiler
+Sendable tests covering lifecycle, scheduling,
 mailbox limits, copy isolation, typed aggregate validation, sendability
 classification, transfer rejection, and request/reply failure semantics.
-GitHub Actions results must be checked on the final PR head before this phase
-can be described as CI-validated.
+The previous final-head CI run (commit c5fa0fc) passed 768 tests on Python
+3.11, 3.12, 3.13, and 3.14; Windows Native runtime tests, deterministic
+fuzzing, production acceptance, VSIX packaging, and wheel/sdist build plus
+isolated installation also passed. The compiler Sendable addition is newer
+than that run and must pass its own CI before it can be described as validated.
 
 ## Explicit gaps
 

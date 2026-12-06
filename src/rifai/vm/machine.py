@@ -803,21 +803,25 @@ class VirtualMachine:
             if len(handle.arguments) != target.arity:
                 raise RuntimeError("Task argument metadata does not match its target function.")
             hidden_names = tuple(f"__rifai_internal_task_arg_{index}" for index in range(target.arity))
-            wrapper_instructions: list[Instruction] = [Instruction(Opcode.TASK_SCOPE_ENTER)]
-            wrapper_instructions.extend(Instruction(Opcode.LOAD_GLOBAL, name) for name in hidden_names)
-            wrapper_instructions.append(Instruction(Opcode.TASK_SPAWN, target.name))
-            wrapper_instructions.append(Instruction(Opcode.TASK_AWAIT, target.return_type))
+            wrapper_instructions: list[Instruction] = [
+                *(Instruction(Opcode.LOAD_GLOBAL, name) for name in hidden_names),
+                Instruction(Opcode.CALL, target.name),
+            ]
             result_slot = 0 if target.returns_value else None
             if result_slot is not None:
                 wrapper_instructions.append(Instruction(Opcode.STORE_LOCAL, result_slot))
-            wrapper_instructions.extend((Instruction(Opcode.TASK_SCOPE_EXIT), Instruction(Opcode.HALT)))
+            wrapper_instructions.append(Instruction(Opcode.HALT))
             wrapper = CodeChunk("<task-entry>", tuple(wrapper_instructions), local_count=1 if result_slot is not None else 0)
+            task_functions = tuple(
+                replace(item, is_task=False) if item.name == target.name else item
+                for item in module.functions
+            )
             task_module = BytecodeModule(
                 constants=module.constants,
                 main=wrapper,
                 source_name=module.source_name,
                 format_version=module.format_version,
-                functions=module.functions,
+                functions=task_functions,
                 debug_info=None,
                 required_effects=target.effects,
             )
@@ -836,7 +840,7 @@ class VirtualMachine:
                 enable_superinstructions=self.enable_superinstructions,
                 max_task_depth=self.max_task_depth,
             )
-            child._task_depth = self._task_depth
+            child._task_depth = self._task_depth + 1
             child_globals = dict(globals_)
             for name, value in zip(hidden_names, handle.arguments):
                 child_globals[name] = value

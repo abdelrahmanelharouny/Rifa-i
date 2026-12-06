@@ -84,10 +84,13 @@ root.
 
 Bytecode v10 adds a task-function marker and
 TASK_SCOPE_ENTER, TASK_SCOPE_EXIT, TASK_SPAWN, TASK_AWAIT, and TASK_CANCEL.
-The verifier validates task targets, arities, handle/result types, operand
-shapes, stack effects, and scope-depth consistency. Task function effects
-are included in effect inference. Bytecode versions 1–9 retain their existing
-schemas and remain readable.
+The IR verifier checks typed task targets and handle/result flow before
+lowering. The Bytecode verifier checks task metadata, opcode version gates,
+operand schemas, stack effects, and scope-depth consistency. At runtime, the
+VM revalidates concrete handle type, lexical ownership, and result type on
+await/cancel, and rejects task handles stored in global state or sent to
+output. Task function effects are included in effect inference. Bytecode
+versions 1–9 retain their existing schemas and remain readable.
 
 The Native C11 backend rejects task-bearing IR with
 NativeBackendUnsupported. It does not silently lower tasks to ordinary calls

@@ -1505,6 +1505,8 @@ class VirtualMachine:
                 value = pop(instruction)
                 if isinstance(value, TaskHandle):
                     raise fault("Task handles are not printable values.", instruction)
+                if isinstance(value, ActorRef):
+                    raise fault("Actor references are opaque capabilities and are not printable values.", instruction)
                 rendered = format_value(value)
                 if output_chars + len(rendered) > self.max_output_chars:
                     raise fault(
@@ -1523,6 +1525,64 @@ class VirtualMachine:
                     raise fault("JUMP_IF_FALSE requires a boolean condition.", instruction)
                 if not condition:
                     next_ip = instruction.operand
+
+            elif opcode is Opcode.ACTOR_NEW:
+                if actor_system is None:
+                    raise fault("ACTOR_NEW requires an active ActorSystem.", instruction)
+                actor = actor_definitions.get(instruction.operand)
+                if actor is None:
+                    raise fault(f"Actor definition '{instruction.operand}' does not exist.", instruction)
+                field_types: dict[str, str] = {}
+                fields: dict[str, RuntimeValue] = {}
+                for field in actor.fields:
+                    field_types[field.name] = field.type_name
+                    default = field.default_value
+                    if field.type_name.endswith("[]"):
+                        fields[field.name] = ArrayValue(field.type_name[:-2], list(default))
+                    else:
+                        fields[field.name] = default
+                state = StructValue(actor.state_type, field_types, fields)
+                try:
+                    reference = actor_system.spawn(
+                        lambda actor_state, message, actor_name=actor.name: run_actor_handler(
+                            actor_name, message[0], actor_state, message[1]
+                        ),
+                        state=state,
+                        name=actor.name,
+                        actor_type=actor.name,
+                    )
+                except (TypeError, ValueError, RuntimeError) as exc:
+                    raise fault(str(exc), instruction) from None
+                push(reference, instruction)
+            elif opcode in (Opcode.ACTOR_SEND, Opcode.ACTOR_ASK):
+                if actor_system is None:
+                    raise fault(f"{opcode.value} requires an active ActorSystem.", instruction)
+                actor_name, method_name, count_text = instruction.operand.split("|", 2)
+                argument_count = int(count_text)
+                if len(stack) < argument_count + 1:
+                    raise fault("Not enough values for actor message dispatch.", instruction)
+                base = len(stack) - argument_count - 1
+                reference = stack[base]
+                arguments = tuple(stack[base + 1:])
+                del stack[base:]
+                if not isinstance(reference, ActorRef) or reference.actor_type != actor_name:
+                    raise fault(f"{opcode.value} requires an Actor<{actor_name}> reference.", instruction)
+                try:
+                    if opcode is Opcode.ACTOR_SEND:
+                        actor_system.send(reference, (method_name, arguments))
+                    else:
+                        response = actor_system.ask(
+                            reference,
+                            (method_name, arguments),
+                            max_steps=max(1, self.max_steps - executed),
+                        )
+                        actor = actor_definitions[actor_name]
+                        method = next(item for item in actor.methods if item.name == method_name)
+                        if not self._matches_type(response, method.return_type):
+                            raise ActorRuntimeError("Actor reply type does not match its declared response type.")
+                        push(response, instruction)
+                except (ActorExecutionError, ActorRuntimeError, TypeError, ValueError, CapabilityError) as exc:
+                    raise fault(str(exc), instruction) from None
             elif opcode is Opcode.TASK_SCOPE_ENTER:
                 try:
                     scheduler.begin_scope(len(frames) - 1)
@@ -1871,6 +1931,13 @@ class VirtualMachine:
                 raise fault(f"Unsupported opcode {opcode!r}.", instruction)
 
             frame.ip = next_ip
+
+        if actor_system is not None and actor_definitions:
+            try:
+                actor_system.run_until_idle(max_steps=max(1, self.max_steps - executed))
+                actor_system.raise_if_failed()
+            except (ActorExecutionError, ActorRuntimeError, TypeError, ValueError, CapabilityError) as exc:
+                raise fault(str(exc), module.main.instructions[-1]) from None
 
         heap.collect(runtime_roots())
         heap_statistics = heap.statistics()

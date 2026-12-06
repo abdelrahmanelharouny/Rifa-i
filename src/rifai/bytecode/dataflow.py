@@ -145,24 +145,7 @@ def _stack_heights(
                 height += -1 + (1 if instruction.operand != "void" else 0)
             elif opcode is Opcode.TASK_CANCEL:
                 height -= 1
-            elif opcode is Opcode.TASK_SCOPE_ENTER:
-        pass
-    elif opcode is Opcode.TASK_SCOPE_EXIT:
-        globals_.clear()
-    elif opcode is Opcode.TASK_SPAWN:
-        target = functions.get(instruction.operand)
-        if target is None or not target.is_task:
-            raise ValueError(f"Unknown task target '{instruction.operand}'.")
-        _pop(stack, target.arity)
-        stack.append(_UNKNOWN)
-    elif opcode is Opcode.TASK_AWAIT:
-        _pop(stack)
-        globals_.clear()
-        if instruction.operand != "void":
-            stack.append(_UNKNOWN)
-    elif opcode is Opcode.TASK_CANCEL:
-        _pop(stack)
-    elif opcode is Opcode.CALL:
+            elif opcode is Opcode.CALL:
                 target = functions.get(instruction.operand)
                 arity = target.arity if target is not None else BUILTIN_ARITIES.get(instruction.operand)
                 if arity is None:
@@ -202,7 +185,6 @@ def _stack_heights(
                     f"Inconsistent stack height at block {successor} in '{chunk.name}'."
                 )
     return heights
-
 
 def _parse_function_signature(value: str) -> tuple[tuple[str, ...], str] | None:
     if not isinstance(value, str) or not value.startswith("fn("):
@@ -300,6 +282,23 @@ def _execute_abstract_instruction(
             raise ValueError(f"Unknown closure target '{instruction.operand}'.")
         _pop(stack, len(target.capture_types))
         stack.append(_UNKNOWN)
+    elif opcode is Opcode.TASK_SCOPE_ENTER:
+        pass
+    elif opcode is Opcode.TASK_SCOPE_EXIT:
+        globals_.clear()
+    elif opcode is Opcode.TASK_SPAWN:
+        target = functions.get(instruction.operand)
+        if target is None or not target.is_task:
+            raise ValueError(f"Unknown task target '{instruction.operand}'.")
+        _pop(stack, target.arity)
+        stack.append(_UNKNOWN)
+    elif opcode is Opcode.TASK_AWAIT:
+        _pop(stack)
+        globals_.clear()
+        if instruction.operand != "void":
+            stack.append(_UNKNOWN)
+    elif opcode is Opcode.TASK_CANCEL:
+        _pop(stack)
     elif opcode is Opcode.CALL_INDIRECT:
         parsed = _parse_function_signature(instruction.operand)
         if parsed is None:
@@ -898,6 +897,7 @@ def optimize_module_dataflow(module: BytecodeModule) -> DataFlowResult:
                 function.name, chunk, function.parameter_types, function.return_type,
                 function.capture_types,
                 function.effects,
+                function.is_task,
                 function.is_task,
             ))
         current = BytecodeModule(

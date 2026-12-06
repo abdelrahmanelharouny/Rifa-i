@@ -12,14 +12,16 @@ import re
 
 from rifai.bytecode.chunk import BytecodeFunction, CodeChunk
 from rifai.bytecode.instructions import Instruction, Opcode
-from rifai.bytecode.module import BytecodeModule
+from rifai.bytecode.module import ActorDefinition, BytecodeModule
 from rifai.bytecode.verifier import BytecodeVerifier
 from rifai.capabilities import CapabilityError, CapabilityPolicy
 from rifai.stdlib import BUILTIN_ARITIES, FILE_IO_FUNCTIONS
 from rifai.vm.heap import ManagedHeap
 from rifai.vm.observability import RuntimeProfiler
 from rifai.vm.tasks import TaskExecutionError, TaskScheduler
+from rifai.vm.actors import ActorExecutionError, ActorRuntimeError, ActorSystem, ActorTransition
 from rifai.vm.runtime import (
+    ActorRef,
     ArrayValue,
     ClosureValue,
     TaskHandle,
@@ -152,6 +154,7 @@ class VirtualMachine:
         gc_enabled: bool = True,
         enable_superinstructions: bool = True,
         max_task_depth: int = 64,
+        actor_system: ActorSystem | None = None,
     ) -> None:
         limits = {
             "max_steps": max_steps,
@@ -208,6 +211,9 @@ class VirtualMachine:
         self.gc_threshold = gc_threshold
         self.gc_enabled = gc_enabled
         self.enable_superinstructions = enable_superinstructions
+        if actor_system is not None and not isinstance(actor_system, ActorSystem):
+            raise TypeError("actor_system must be an ActorSystem instance or None.")
+        self.actor_system = actor_system
 
     @staticmethod
     def _parse_function_type_signature(
@@ -321,6 +327,8 @@ class VirtualMachine:
         if type_name.startswith("Task<") and type_name.endswith(">"):
             inner = type_name[5:-1]
             return bool(inner) and not inner.startswith("Task<") and (inner == "void" or VirtualMachine._valid_runtime_type_name(inner))
+        if type_name.startswith("Actor<") and type_name.endswith(">"):
+            return bool(type_name[6:-1]) and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", type_name[6:-1]) is not None
         if type_name.endswith("[]"):
             return VirtualMachine._valid_runtime_type_name(type_name[:-2])
         return type_name in {"int", "float", "bool", "string"} or (
@@ -345,6 +353,8 @@ class VirtualMachine:
             return isinstance(value, ClosureValue) and value.signature == base_signature
         if type_name.startswith("Task<") and type_name.endswith(">"):
             return isinstance(value, TaskHandle) and value.result_type == type_name[5:-1]
+        if type_name.startswith("Actor<") and type_name.endswith(">"):
+            return isinstance(value, ActorRef) and value.actor_type == type_name[6:-1]
         if type_name.endswith("[]"):
             element_type = type_name[:-2]
             return (
@@ -400,7 +410,7 @@ class VirtualMachine:
         for name, value in (initial_globals or {}).items():
             if not isinstance(name, str) or not name:
                 raise ValueError("Initial global names must be non-empty strings.")
-            if type(value) not in (int, float, bool, str) and not isinstance(value, (ArrayValue, StructValue, EnumValue, ClosureValue)):
+            if type(value) not in (int, float, bool, str) and not isinstance(value, (ArrayValue, StructValue, EnumValue, ClosureValue, ActorRef)):
                 raise ValueError(f"Initial global {name!r} has an unsupported value.")
             if isinstance(value, (StructValue, EnumValue)) and not self._matches_type(value, value.type_name):
                 raise ValueError(f"Initial global {name!r} has an invalid nominal value.")

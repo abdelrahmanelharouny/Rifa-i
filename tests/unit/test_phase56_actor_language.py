@@ -537,6 +537,7 @@ let value = ask reader.load("private.txt");
 
     source_effects = dict(compiled.effect_analysis.function_effects)
     assert {"FileRead", "State"}.issubset(set(source_effects["request"]))
+    assert "State" in compiled.effect_analysis.entry_effects
     ir_request = next(item for item in compiled.ir_module.functions if item.name == "request")
     assert {"FileRead", "State"}.issubset(set(ir_request.effects))
 
@@ -545,7 +546,7 @@ let value = ask reader.load("private.txt");
 
     actor = compiled.module.actor_definitions[0]
     assert {"FileRead"}.issubset(set(actor.methods[0].effects))
-    assert "FileRead" in compiled.module.required_effects
+    assert {"FileRead", "State"}.issubset(set(compiled.module.required_effects))
 
 
 def test_actor_message_effects_cannot_escape_caller_effect_contract() -> None:
@@ -568,5 +569,28 @@ fn request(reader: Actor<Reader>, path: string) -> string !{State} {
     assert any(
         "Effect contract violation in 'request'" in item.message
         and "FileRead" in item.message
+        for item in result.diagnostics
+    )
+
+
+
+def test_actor_creation_requires_state_effect_capability() -> None:
+    source = """
+actor Counter {
+    state value: int = 0;
+    fn current(self: Self) -> int { return self.value; }
+}
+fn create() -> Actor<Counter> !{} {
+    return spawn Counter();
+}
+"""
+    result = Compiler(optimize=False).compile(
+        source,
+        source_name="actor-create-effect-contract.rif",
+    )
+    assert not result.is_success
+    assert any(
+        "Effect contract violation in 'create'" in item.message
+        and "State" in item.message
         for item in result.diagnostics
     )

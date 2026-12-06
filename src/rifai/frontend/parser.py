@@ -15,6 +15,11 @@ from rifai.frontend.ast_nodes import (
     BlockStatement,
     TaskScopeStatement,
     CancelStatement,
+    ActorDeclaration,
+    ActorStateField,
+    ActorMethodDeclaration,
+    ActorAskExpression,
+    ActorSendExpression,
     SpawnExpression,
     AwaitExpression,
     Expression,
@@ -251,6 +256,8 @@ class Parser:
                 return self._parse_trait_implementation()
             if self._check(TokenType.IMPORT):
                 return self._parse_import_declaration()
+            if self._check(TokenType.ACTOR):
+                return self._parse_actor_declaration()
             if self._check(TokenType.STRUCT):
                 return self._parse_struct_declaration()
             if self._check(TokenType.ENUM):
@@ -391,6 +398,61 @@ class Parser:
             path_token=path,
             span=SourceSpan.between(keyword, semi),
             alias=alias,
+        )
+
+
+    def _parse_actor_declaration(self) -> ActorDeclaration:
+        """Parse an actor's private state fields and message-handler functions."""
+        keyword = self._consume(TokenType.ACTOR, "Expected 'actor'.")
+        name = self._consume(TokenType.IDENTIFIER, "Expected actor name.")
+        self._consume(TokenType.LEFT_BRACE, "Expected '{' after actor name.")
+        fields: list[ActorStateField] = []
+        methods: list[ActorMethodDeclaration] = []
+        while not self._check(TokenType.RIGHT_BRACE) and not self._is_at_end():
+            if (state_token := self._match(TokenType.STATE)) is not None:
+                field_name = self._consume(TokenType.IDENTIFIER, "Expected actor state field name.")
+                self._consume(TokenType.COLON, "Expected ':' after actor state field name.")
+                field_type = self._parse_type_annotation("Expected actor state field type.")
+                self._consume(TokenType.ASSIGN, "Actor state fields require an explicit default value.")
+                initializer = self._parse_expression()
+                end = self._consume(TokenType.SEMICOLON, "Expected ';' after actor state field.")
+                fields.append(ActorStateField(
+                    name=field_name.lexeme,
+                    name_token=field_name,
+                    type_annotation=field_type,
+                    initializer=initializer,
+                    span=SourceSpan.between(state_token, end),
+                ))
+                continue
+            if self._check(TokenType.FN):
+                function = self._parse_function_declaration()
+                if not function.params or function.params[0].name != "self" or function.params[0].type_annotation.name != "Self":
+                    raise self._error(
+                        function.name_token,
+                        f"Actor method '{function.name}' must start with 'self: Self'.",
+                    )
+                methods.append(ActorMethodDeclaration(
+                    name=function.name,
+                    name_token=function.name_token,
+                    function_name="",
+                    params=function.params[1:],
+                    return_type=function.return_type,
+                    span=function.span,
+                    effect_annotation=function.effect_annotation,
+                    function=function,
+                ))
+                continue
+            raise self._error(
+                self._peek(),
+                "Expected 'state' field or 'fn' message handler inside actor declaration.",
+            )
+        close = self._consume(TokenType.RIGHT_BRACE, "Expected '}' after actor declaration.")
+        return ActorDeclaration(
+            name=name.lexeme,
+            name_token=name,
+            fields=tuple(fields),
+            methods=tuple(methods),
+            span=SourceSpan.between(keyword, close),
         )
 
     def _parse_struct_declaration(self) -> StructDeclaration:
@@ -1058,6 +1120,16 @@ class Parser:
 
     @_bounded_nesting
     def _parse_unary(self) -> Expression:
+        if (keyword := self._match(TokenType.ASK)) is not None:
+            call = self._parse_unary()
+            if not isinstance(call, MethodCallExpression):
+                raise self._error(keyword, "The operand of 'ask' must be an actor message call.")
+            return ActorAskExpression(call=call, span=SourceSpan.between(keyword, call.span))
+        if (keyword := self._match(TokenType.SEND)) is not None:
+            call = self._parse_unary()
+            if not isinstance(call, MethodCallExpression):
+                raise self._error(keyword, "The operand of 'send' must be an actor message call.")
+            return ActorSendExpression(call=call, span=SourceSpan.between(keyword, call.span))
         if (keyword := self._match(TokenType.AWAIT)) is not None:
             task = self._parse_unary()
             return AwaitExpression(task=task, span=SourceSpan.between(keyword, task.span))

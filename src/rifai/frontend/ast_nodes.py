@@ -170,6 +170,44 @@ class TraitImplementation(Statement):
 
 
 @dataclass(frozen=True, slots=True)
+class ActorStateField(ASTNode):
+    """One actor-owned state field with a source-level default expression."""
+
+    name: str
+    name_token: Token
+    type_annotation: TypeAnnotation
+    initializer: Expression
+    span: SourceSpan
+
+
+@dataclass(frozen=True, slots=True)
+class ActorMethodDeclaration(ASTNode):
+    """Public actor message contract and its generated private VM function."""
+
+    name: str
+    name_token: Token
+    function_name: str
+    params: tuple[Parameter, ...]
+    return_type: TypeAnnotation
+    span: SourceSpan
+    effect_annotation: tuple[str, ...] | None = None
+    function: FunctionDeclaration | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class ActorDeclaration(Statement):
+    """Isolated actor type, its private state layout, and public message handlers."""
+
+    name: str
+    name_token: Token
+    fields: tuple[ActorStateField, ...]
+    methods: tuple[ActorMethodDeclaration, ...]
+    span: SourceSpan
+    state_type_name: str | None = None
+    visibility: str = "public"
+
+
+@dataclass(frozen=True, slots=True)
 class BlockStatement(Statement):
     """Lexically scoped sequence of statements enclosed in braces."""
 
@@ -383,6 +421,22 @@ class SpawnExpression(Expression):
     """Create a child task from a call to a task function."""
 
     call: FunctionCallExpression
+    span: SourceSpan
+
+
+@dataclass(frozen=True, slots=True)
+class ActorAskExpression(Expression):
+    """Synchronously request a reply from one actor message handler."""
+
+    call: MethodCallExpression
+    span: SourceSpan
+
+
+@dataclass(frozen=True, slots=True)
+class ActorSendExpression(Expression):
+    """Enqueue a one-way actor message without waiting for a reply."""
+
+    call: MethodCallExpression
     span: SourceSpan
 
 

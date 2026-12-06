@@ -1,5 +1,5 @@
 (* ============================================================================
- * Rifa'i Programming Language — Formal EBNF Grammar (Bytecode v9 / Phase 54)
+ * Rifa'i Programming Language — Formal EBNF Grammar (Bytecode v10 / Phase 55)
  * ============================================================================
  *
  * Phase 15 adds relative imports, nominal structs/enums, inferred locals, and
@@ -21,6 +21,7 @@
  * not contribute to exhaustiveness, which remains a semantic-analysis rule.
  * Phase 42 audited the pre-1.0 source grammar. Phase 54 adds optional closed
  * effect rows to function declarations, lambda expressions, and function types.
+ * Phase 55 adds task functions, structured scopes, spawn/await, and cancel.
  *
  * Generic bounds use the built-in capabilities Numeric, Integral, Addable,
  * Comparable, Ordered, Equatable, Display, Printable, ArrayElement, and Copy.
@@ -35,6 +36,7 @@ declaration          ::= import_decl
                        | enum_decl
                        | trait_decl
                        | trait_impl
+                       | task_fn_decl
                        | fn_decl
                        | statement ;
 
@@ -69,6 +71,7 @@ type_list            ::= type_spec ( "," type_spec )* ;
 
 fn_decl              ::= "fn" IDENTIFIER generic_params? "(" param_list? ")"
                          "->" return_type effect_row? block ;
+task_fn_decl         ::= "task" fn_decl ;
 
 generic_params       ::= "<" generic_parameter ( "," generic_parameter )* ">" ;
 generic_parameter    ::= IDENTIFIER ( ":" constraint ( "+" constraint )* )? ;
@@ -81,6 +84,8 @@ type_arguments       ::= "<" type_spec ( "," type_spec )* ">" ;
 type_spec            ::= function_type array_suffix*
                        | primitive_type array_suffix*
                        | qualified_identifier type_arguments? array_suffix* ;
+(* Task<T> is a compiler-managed, non-storable handle type: it is only valid
+   for locals inside the lexical scope that created it. *)
 function_type        ::= "fn" "(" type_list? ")" "->" return_type effect_row? ;
 effect_row           ::= "!" "{" ( effect_name ( "," effect_name )* )? "}" ;
 effect_name          ::= "ConsoleWrite" | "FileRead" | "FileWrite" | "State" ;
@@ -101,6 +106,8 @@ statement            ::= var_decl
                        | break_stmt
                        | continue_stmt
                        | return_stmt
+                       | task_scope_stmt
+                       | cancel_stmt
                        | print_stmt
                        | block
                        | expr_stmt ;
@@ -122,6 +129,8 @@ for_clause           ::= postfix_expr "=" expression | expression ;
 break_stmt           ::= "break" ";" ;
 continue_stmt        ::= "continue" ";" ;
 return_stmt          ::= "return" expression? ";" ;
+task_scope_stmt      ::= "scope" block ;
+cancel_stmt          ::= "cancel" expression ";" ;
 print_stmt           ::= "print" "(" expression ")" ";" ;
 expr_stmt            ::= expression ";" ;
 
@@ -132,7 +141,10 @@ equality             ::= comparison ( ( "==" | "!=" ) comparison )* ;
 comparison           ::= term ( ( "<" | ">" | "<=" | ">=" ) term )* ;
 term                 ::= factor ( ( "+" | "-" ) factor )* ;
 factor               ::= unary ( ( "*" | "/" | "%" ) unary )* ;
-unary                ::= ( "-" | "not" ) unary | postfix_expr ;
+unary                ::= "spawn" postfix_expr
+                       | "await" unary
+                       | ( "-" | "not" ) unary
+                       | postfix_expr ;
 
 postfix_expr         ::= primary postfix_suffix* ;
 postfix_suffix       ::= type_arguments

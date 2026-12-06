@@ -18,11 +18,12 @@ python scripts/production_acceptance.py --format json
 The audit checks repository-controlled facts: package/runtime version
 consistency, changelog coverage, the Python support floor, packaged standard
 library and native runtime assets, Python CI matrix, Windows native tests,
-wheel/sdist smoke coverage, VS Code package metadata, Phase 51–54 regression
-suites, dual VM/Native Assurance, opt-in Native profiling, scheduled fuzz
-integration, collection benchmark evidence, the post-Phase-54 1.0 compatibility
-baseline (closed effect rows, Bytecode v9 emission, and v1–v9 reading), and the
-safe release workflow.
+wheel/sdist smoke coverage, VS Code package metadata, Phase 51–56 regression
+suites (including Windows coverage for task and actor VM features), dual VM/Native
+Assurance, opt-in Native profiling, scheduled fuzz integration, collection
+benchmark evidence, the post-Phase-56 1.0 compatibility baseline (closed effect
+rows, structured concurrency, actor isolation, Bytecode v11 emission, and v1–v11
+reading), and the safe release workflow.
 
 Use strict mode only when all owner-controlled gates have actually been
 completed:
@@ -79,7 +80,8 @@ the exact commit tested.
 - [ ] Create a fresh Python 3.11+ virtual environment and install the built wheel outside the checkout.
 - [ ] Verify `rifai --version`, `rifai-lsp --version`, and the help output for REPL, formatter, test runner, TwinSpec, profiling, and benchmark comparison commands.
 - [ ] Run the language test suite and representative examples.
-- [ ] Compile and run a program through the Python VM and Native C11 backend; compare expected output.
+- [ ] Compile and run a program in the common supported language subset through both the Python VM and Native C11 backend; compare expected output.
+- [ ] Run the Phase 55 task and Phase 56 actor regression suites through the Python VM, and verify that Native compilation rejects task-bearing or actor-bearing IR explicitly rather than generating sequential code or falling back to interpretation.
 - [ ] Run `rifai profile .\\examples\\hello.rif --backend native --output native-profile.json`; validate the `rifai.native.profile.v1` document and inspect function/source-line/resource counters.
 - [ ] Run `python scripts/fuzz_toolchain.py --cases 1000 --seed 5301`; retain the summary and review any crash/timeout artifacts.
 - [ ] Run `python benchmarks/phase53_collections.py --sizes 64,256,512 --repeat 3 -o collections-benchmarks.json`; verify raw samples and environment metadata without applying machine-specific thresholds.

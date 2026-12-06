@@ -505,6 +505,9 @@ class ActorSystem:
                     raise ActorIsolationError(
                         "Actor references can only be transferred within their owning ActorSystem; foreign system reference rejected."
                     )
+                # The system token and ID alone are insufficient: a forged
+                # reference could reuse them with a different declared name/type.
+                self._cell_for(item)
                 return item
             if isinstance(item, (ClosureValue, TaskHandle, ActorFuture)):
                 raise ActorIsolationError(

@@ -45,7 +45,7 @@ jobs:
         run: |
           rifai-lsp --version
           rifai inspect examples/hello.rif --output /tmp/rifai-inspect.json
-          python -c "import json; p=json.load(open('/tmp/rifai-inspect.json', encoding='utf-8')); b=p['stages']['bytecode']; assert p['success'] and b['format_version'] == 9 and b['control_flow']['<main>']['block_count'] > 0"
+          python -c "import json; from rifai.bytecode.module import FORMAT_VERSION; p=json.load(open('/tmp/rifai-inspect.json', encoding='utf-8')); b=p['stages']['bytecode']; assert p['success'] and b['format_version'] == 9 and b['control_flow']['<main>']['block_count'] > 0"
 
       - name: Validate Phase 27 package manager and standard library
         run: |
@@ -118,7 +118,7 @@ jobs:
           rifai run examples/phase13_direct_ast_to_ir.rif > /tmp/rifai-phase13.txt
           python -c "from pathlib import Path; assert Path('/tmp/rifai-phase13.txt').read_text(encoding='utf-8').strip().splitlines() == ['12', '65']"
           rifai inspect examples/phase13_direct_ast_to_ir.rif --output /tmp/rifai-phase13.json
-          python -c "import json; p=json.load(open('/tmp/rifai-phase13.json', encoding='utf-8')); s=p['stages']; assert p['success'] and s['ir']['origin'] == 'direct-ast' and s['ir']['stats']['functions'] == 1 and s['ir']['stats']['blocks'] > 0 and s['bytecode']['format_version'] == 9"
+          python -c "import json; from rifai.bytecode.module import FORMAT_VERSION; p=json.load(open('/tmp/rifai-phase13.json', encoding='utf-8')); s=p['stages']; assert p['success'] and s['ir']['origin'] == 'direct-ast' and s['ir']['stats']['functions'] == 1 and s['ir']['stats']['blocks'] > 0 and s['bytecode']['format_version'] == 9"
           python -c "from pathlib import Path; from rifai import Compiler; p=Path('examples/phase13_direct_ast_to_ir.rif'); r=Compiler(optimize=False).compile(p.read_text(encoding='utf-8')); assert r.is_success and r.ir_origin == 'direct-ast' and r.module.debug_info.source_text == p.read_text(encoding='utf-8')"
 
       - name: Validate Phase 14 advanced IR optimization
@@ -136,7 +136,7 @@ jobs:
           rifai run examples/phase15_language_evolution.rif > /tmp/rifai-phase15.txt
           python -c "from pathlib import Path; assert Path('/tmp/rifai-phase15.txt').read_text(encoding='utf-8').strip().splitlines() == ['Mona', '29', 'true', '150.0', '12', '9.0', 'true', 'Comp']"
           rifai inspect examples/phase15_language_evolution.rif --output /tmp/rifai-phase15.json
-          python -c "import json; p=json.load(open('/tmp/rifai-phase15.json', encoding='utf-8')); assert p['success'] and p['stages']['bytecode']['format_version'] == 9 and p['stages']['ir']['origin'] == 'direct-ast'"
+          python -c "import json; from rifai.bytecode.module import FORMAT_VERSION; p=json.load(open('/tmp/rifai-phase15.json', encoding='utf-8')); assert p['success'] and p['stages']['bytecode']['format_version'] == 9 and p['stages']['ir']['origin'] == 'direct-ast'"
 
       - name: Validate Phase 16 advanced control flow
         run: |
@@ -144,7 +144,7 @@ jobs:
           rifai run examples/phase16_advanced_control_flow.rif > /tmp/rifai-phase16.txt
           python -c "from pathlib import Path; assert Path('/tmp/rifai-phase16.txt').read_text(encoding='utf-8').strip().splitlines() == ['false', 'true', '1', '13', '9']"
           rifai inspect examples/phase16_advanced_control_flow.rif --output /tmp/rifai-phase16.json
-          python -c "import json; p=json.load(open('/tmp/rifai-phase16.json', encoding='utf-8')); assert p['success'] and p['stages']['ir']['origin'] == 'direct-ast' and p['stages']['bytecode']['format_version'] == 9"
+          python -c "import json; from rifai.bytecode.module import FORMAT_VERSION; p=json.load(open('/tmp/rifai-phase16.json', encoding='utf-8')); assert p['success'] and p['stages']['ir']['origin'] == 'direct-ast' and p['stages']['bytecode']['format_version'] == 9"
 
       - name: Validate Phase 17 algebraic data types and exhaustive matching
         run: |
@@ -152,7 +152,7 @@ jobs:
           rifai run examples/phase17_algebraic_data_types.rif > /tmp/rifai-phase17.txt
           python -c "from pathlib import Path; assert Path('/tmp/rifai-phase17.txt').read_text(encoding='utf-8').strip().splitlines() == ['value=42', 'error=offline', 'items7', 'empty', 'fallback']"
           rifai inspect examples/phase17_algebraic_data_types.rif --output /tmp/rifai-phase17.json
-          python -c "import json; p=json.load(open('/tmp/rifai-phase17.json', encoding='utf-8')); assert p['success'] and p['stages']['ir']['origin'] == 'direct-ast' and p['stages']['bytecode']['format_version'] == 9"
+          python -c "import json; from rifai.bytecode.module import FORMAT_VERSION; p=json.load(open('/tmp/rifai-phase17.json', encoding='utf-8')); assert p['success'] and p['stages']['ir']['origin'] == 'direct-ast' and p['stages']['bytecode']['format_version'] == 9"
 
       - name: Validate Phase 18 generic functions
         run: rifai check examples/phase18_generics.rif
@@ -166,7 +166,7 @@ jobs:
       - name: Inspect Phase 18 generic compiler pipeline
         run: |
           rifai inspect examples/phase18_generics.rif --output /tmp/rifai-phase18.json
-          python -c "import json; p=json.load(open('/tmp/rifai-phase18.json', encoding='utf-8')); g=p['stages']['generics']; print('Generic inspection:', g); assert p['success'] and g['success'] and g['specialization_count'] >= 7 and p['stages']['ir']['origin'] == 'direct-ast' and p['stages']['bytecode']['format_version'] == 9"
+          python -c "import json; from rifai.bytecode.module import FORMAT_VERSION; p=json.load(open('/tmp/rifai-phase18.json', encoding='utf-8')); g=p['stages']['generics']; print('Generic inspection:', g); assert p['success'] and g['success'] and g['specialization_count'] >= 7 and p['stages']['ir']['origin'] == 'direct-ast' and p['stages']['bytecode']['format_version'] == 9"
 
       - name: Validate Phase 19 generic types and bounds
         run: |
@@ -174,7 +174,7 @@ jobs:
           rifai run examples/phase19_generic_types.rif > /tmp/rifai-phase19.txt
           python -c "from pathlib import Path; actual=Path('/tmp/rifai-phase19.txt').read_text(encoding='utf-8').strip().splitlines(); expected=['10', '3', '3', '0', '42', 'none', '10', 'rifai', '0']; print('Phase 19 output:', actual); assert actual == expected"
           rifai inspect examples/phase19_generic_types.rif --output /tmp/rifai-phase19.json
-          python -c "import json; p=json.load(open('/tmp/rifai-phase19.json', encoding='utf-8')); g=p['stages']['generics']; assert p['success'] and g['success'] and len(g['generic_types']) >= 2 and g['type_specialization_count'] >= 3 and p['stages']['bytecode']['format_version'] == 9"
+          python -c "import json; from rifai.bytecode.module import FORMAT_VERSION; p=json.load(open('/tmp/rifai-phase19.json', encoding='utf-8')); g=p['stages']['generics']; assert p['success'] and g['success'] and len(g['generic_types']) >= 2 and g['type_specialization_count'] >= 3 and p['stages']['bytecode']['format_version'] == 9"
 
       - name: Validate Phase 20 module system and managed runtime
         run: |
@@ -250,7 +250,7 @@ jobs:
           rifai run examples/phase32_closures.rif > /tmp/rifai-phase32.txt
           python -c "from pathlib import Path; actual=Path('/tmp/rifai-phase32.txt').read_text(encoding='utf-8').strip().splitlines(); expected=['42', '10', '42']; print('Phase 32 output:', actual); assert actual == expected"
           rifai inspect examples/phase32_closures.rif --output /tmp/rifai-phase32.json
-          python -c "import json; p=json.load(open('/tmp/rifai-phase32.json', encoding='utf-8')); assert p['success'] and p['stages']['bytecode']['format_version'] == 9"
+          python -c "import json; from rifai.bytecode.module import FORMAT_VERSION; p=json.load(open('/tmp/rifai-phase32.json', encoding='utf-8')); assert p['success'] and p['stages']['bytecode']['format_version'] == 9"
 
       - name: Verify Phase 33 advanced traits and static method dispatch
         run: |
@@ -258,7 +258,7 @@ jobs:
           rifai run examples/phase33_advanced_traits.rif > /tmp/rifai-phase33.txt
           python -c "from pathlib import Path; actual=Path('/tmp/rifai-phase33.txt').read_text(encoding='utf-8').strip().splitlines(); expected=['42', 'Rendered: 42']; print('Phase 33 output:', actual); assert actual == expected"
           rifai inspect examples/phase33_advanced_traits.rif --output /tmp/rifai-phase33.json
-          python -c "import json; p=json.load(open('/tmp/rifai-phase33.json', encoding='utf-8')); assert p['success'] and p['stages']['bytecode']['format_version'] == 9"
+          python -c "import json; from rifai.bytecode.module import FORMAT_VERSION; p=json.load(open('/tmp/rifai-phase33.json', encoding='utf-8')); assert p['success'] and p['stages']['bytecode']['format_version'] == 9"
 
       - name: Verify Phase 34 advanced typed error handling
         run: |
@@ -266,21 +266,21 @@ jobs:
           rifai run examples/phase34_advanced_error_handling.rif > /tmp/rifai-phase34.txt
           python -c "from pathlib import Path; actual=Path('/tmp/rifai-phase34.txt').read_text(encoding='utf-8').strip().splitlines(); expected=['count=42', 'error: offline']; print('Phase 34 output:', actual); assert actual == expected"
           rifai inspect examples/phase34_advanced_error_handling.rif --output /tmp/rifai-phase34.json
-          python -c "import json; p=json.load(open('/tmp/rifai-phase34.json', encoding='utf-8')); assert p['success'] and p['stages']['bytecode']['format_version'] == 9"
+          python -c "import json; from rifai.bytecode.module import FORMAT_VERSION; p=json.load(open('/tmp/rifai-phase34.json', encoding='utf-8')); assert p['success'] and p['stages']['bytecode']['format_version'] == 9"
       - name: Verify Phase 35 generalized iterators
         run: |
           rifai check examples/phase35_iterators.rif
           rifai run examples/phase35_iterators.rif > /tmp/rifai-phase35.txt
           python -c "from pathlib import Path; actual=Path('/tmp/rifai-phase35.txt').read_text(encoding='utf-8').strip().splitlines(); expected=['10', 'A', 'é', '🙂', '7', '8', '9']; print('Phase 35 output:', actual); assert actual == expected"
           rifai inspect examples/phase35_iterators.rif --output /tmp/rifai-phase35.json
-          python -c "import json; p=json.load(open('/tmp/rifai-phase35.json', encoding='utf-8')); assert p['success'] and p['stages']['bytecode']['format_version'] == 9"
+          python -c "import json; from rifai.bytecode.module import FORMAT_VERSION; p=json.load(open('/tmp/rifai-phase35.json', encoding='utf-8')); assert p['success'] and p['stages']['bytecode']['format_version'] == 9"
       - name: Verify Phase 36 language maturity and runtime parity
         run: |
           rifai check examples/phase36_runtime_parity.rif
           rifai run examples/phase36_runtime_parity.rif > /tmp/rifai-phase36-vm.txt
           python -c "from pathlib import Path; actual=Path('/tmp/rifai-phase36-vm.txt').read_text(encoding='utf-8').strip().splitlines(); expected=['12', 'record=42', 'ok:value=40', 'err:offline', 'R', '🙂']; print('Phase 36 VM output:', actual); assert actual == expected"
           rifai inspect examples/phase36_runtime_parity.rif --output /tmp/rifai-phase36.json
-          python -c "import json; p=json.load(open('/tmp/rifai-phase36.json', encoding='utf-8')); assert p['success'] and p['stages']['bytecode']['format_version'] == 9"
+          python -c "import json; from rifai.bytecode.module import FORMAT_VERSION; p=json.load(open('/tmp/rifai-phase36.json', encoding='utf-8')); assert p['success'] and p['stages']['bytecode']['format_version'] == 9"
           rifai native examples/phase36_runtime_parity.rif -o /tmp/rifai-phase36-native --gc-threshold 1
           /tmp/rifai-phase36-native > /tmp/rifai-phase36-native.txt
           python -c "from pathlib import Path; actual=Path('/tmp/rifai-phase36-native.txt').read_text(encoding='utf-8').strip().splitlines(); expected=['12', 'record=42', 'ok:value=40', 'err:offline', 'R', '🙂']; print('Phase 36 native output:', actual); assert actual == expected"

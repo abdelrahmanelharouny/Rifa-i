@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import pytest
 
+from rifai.bytecode.module import FORMAT_VERSION
 from rifai.compiler import Compiler
 from rifai.frontend.ast_nodes import FunctionDeclaration
 from rifai.frontend.generics import GenericSpecializer
@@ -79,7 +80,7 @@ def test_inspection_exposes_generic_templates_and_concrete_specializations():
     }
     assert snapshot["stages"]["generics"]["specialization_count"] >= 7
     assert snapshot["stages"]["semantic"]["success"]
-    assert snapshot["stages"]["bytecode"]["format_version"] == 9
+    assert snapshot["stages"]["bytecode"]["format_version"] == FORMAT_VERSION
 
 
 def test_generic_function_ast_and_specializer_remove_templates():

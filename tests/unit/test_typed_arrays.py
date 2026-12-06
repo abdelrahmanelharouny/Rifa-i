@@ -11,6 +11,7 @@ from rifai.bytecode import (
     Instruction,
     Opcode,
 )
+from rifai.bytecode.module import FORMAT_VERSION
 from rifai.compiler import Compiler
 from rifai.vm import InteractiveDebugger, VMRuntimeError, VirtualMachine
 
@@ -170,10 +171,10 @@ def test_vm_rejects_runtime_array_type_mismatch_in_untrusted_bytecode() -> None:
         VirtualMachine().execute(module)
 
 
-def test_current_bytecode_v9_array_operations_round_trip_and_run() -> None:
+def test_current_bytecode_v10_array_operations_round_trip_and_run() -> None:
     compiled = Compiler().compile("let xs: int[] = [6, 7]; print(xs[1]);")
     assert compiled.is_success and compiled.module is not None
-    assert compiled.module.format_version == 9
+    assert compiled.module.format_version == FORMAT_VERSION
 
     encoded = BytecodeSerializer.to_bytes(compiled.module)
     restored = BytecodeSerializer.from_bytes(encoded)

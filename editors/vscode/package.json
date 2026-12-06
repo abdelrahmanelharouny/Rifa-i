@@ -2,7 +2,7 @@
   "name": "rifai-language",
   "displayName": "Rifa'i Language Support",
   "description": "Language support, Language Server, and source debugger for the Rifa'i programming language.",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "publisher": "abdelrahmanelharouny",
   "repository": { "type": "git", "url": "https://github.com/abdelrahmanelharouny/Rifa-i.git" },
   "license": "MIT",

@@ -11,6 +11,8 @@ from rifai.vm.machine import (
 from rifai.vm.debugger import DebuggerResult, InteractiveDebugger
 from rifai.vm.runtime import (
     ArrayValue,
+    TaskHandle,
+    TaskStatus,
     ClosureValue,
     StructValue,
     EnumValue,
@@ -26,6 +28,8 @@ from rifai.vm.runtime import (
 
 __all__ = [
     "ArrayValue",
+    "TaskHandle",
+    "TaskStatus",
     "ClosureValue",
     "StructValue",
     "EnumValue",

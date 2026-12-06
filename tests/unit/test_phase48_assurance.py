@@ -98,7 +98,7 @@ def test_source_assurance_compiles_verifies_executes_and_emits_json(tmp_path: Pa
     assert report["summary"]["pass"] == 1
     check = report["checks"][0]
     assert check["status"] == "PASS"
-    assert check["evidence"]["bytecode_version"] == EFFECTS_FORMAT_VERSION
+    assert check["evidence"]["bytecode_version"] >= EFFECTS_FORMAT_VERSION
     assert check["evidence"]["vm"]["output_lines"] == 1
     assert check["evidence"]["source_sha256"]
 

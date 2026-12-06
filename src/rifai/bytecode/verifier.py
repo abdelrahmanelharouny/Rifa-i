@@ -25,6 +25,7 @@ from rifai.bytecode.module import (
     GENERIC_TYPES_FORMAT_VERSION,
     CLOSURES_FORMAT_VERSION,
     EFFECTS_FORMAT_VERSION,
+    TASKS_FORMAT_VERSION,
     DEBUG_INFO_FORMAT_VERSION,
     FORMAT_VERSION,
     FUNCTIONS_FORMAT_VERSION,
@@ -92,11 +93,19 @@ def _valid_versioned_type_name(
     supports_generic: bool,
     supports_closures: bool = False,
     supports_effects: bool = False,
+    supports_tasks: bool = False,
 ) -> bool:
     if not isinstance(value, str) or not value or len(value) > MAX_TYPE_NAME_CHARS:
         return False
     if value == "void":
         return False
+    if value.startswith("Task<") and value.endswith(">"):
+        inner = value[5:-1]
+        if not supports_tasks or not inner or inner.startswith("Task<"):
+            return False
+        return inner == "void" or _valid_versioned_type_name(
+            inner, supports_nominal, supports_generic, supports_closures, supports_effects, False
+        )
     if value in _ALLOWED_VALUE_TYPES:
         return True
     if supports_closures and value.startswith("fn("):
@@ -373,6 +382,7 @@ class BytecodeVerifier:
             GENERIC_TYPES_FORMAT_VERSION,
             CLOSURES_FORMAT_VERSION,
             EFFECTS_FORMAT_VERSION,
+            TASKS_FORMAT_VERSION,
         ):
             report(f"Unsupported bytecode version {module.format_version!r}.")
         if module.source_name is not None and not isinstance(module.source_name, str):
@@ -432,6 +442,10 @@ class BytecodeVerifier:
         supports_effects = (
             type(module.format_version) is int
             and module.format_version >= EFFECTS_FORMAT_VERSION
+        )
+        supports_tasks = (
+            type(module.format_version) is int
+            and module.format_version >= TASKS_FORMAT_VERSION
         )
         allowed_effects = {"ConsoleWrite", "FileRead", "FileWrite", "State"}
         if not isinstance(module.required_effects, tuple):
@@ -525,6 +539,7 @@ class BytecodeVerifier:
                                     supports_generic_types,
                                     supports_closures,
                                     supports_effects,
+                                    supports_tasks,
                                 )
                             ):
                                 report(f"Debug local in '{chunk_name}' has an invalid type.")
@@ -540,6 +555,12 @@ class BytecodeVerifier:
             if not isinstance(function, BytecodeFunction):
                 report("Function table contains an invalid entry.")
                 continue
+            if not isinstance(function.is_task, bool):
+                report(f"Function '{function.name}' is_task metadata must be boolean.")
+            elif function.is_task and not supports_tasks:
+                report(f"Function '{function.name}' task metadata requires bytecode version 10.")
+            if function.is_task and function.capture_types:
+                report(f"Task function '{function.name}' cannot have closure captures.")
             if not isinstance(function.name, str) or not function.name:
                 report("Function names must be non-empty strings.")
                 continue
@@ -868,6 +889,30 @@ class BytecodeVerifier:
                     if target is not None and target.capture_types:
                         report(f"Function '{operand}' requires an indirect closure call.", instruction)
                         continue
+                    if target is not None and target.is_task:
+                        report(f"Task function '{operand}' can only be invoked with TASK_SPAWN.", instruction)
+                        continue
+                elif opcode is Opcode.MAKE_CLOSURE:
+                    target = function_by_name.get(operand)
+                    if target is not None and target.is_task:
+                        report(f"Task function '{operand}' cannot be converted to a closure.", instruction)
+                        continue
+                elif opcode in {Opcode.TASK_SCOPE_ENTER, Opcode.TASK_SCOPE_EXIT, Opcode.TASK_SPAWN, Opcode.TASK_AWAIT, Opcode.TASK_CANCEL}:
+                    if not supports_tasks:
+                        report(f"{opcode.value} requires bytecode version {TASKS_FORMAT_VERSION}.", instruction)
+                        continue
+                    if opcode is Opcode.TASK_SPAWN:
+                        target = function_by_name.get(operand)
+                        if target is None or not target.is_task:
+                            report("TASK_SPAWN must target a task function.", instruction)
+                            continue
+                        if target.capture_types:
+                            report("TASK_SPAWN cannot target a closure body.", instruction)
+                            continue
+                    elif opcode is Opcode.TASK_AWAIT:
+                        if operand != "void" and not _valid_versioned_type_name(operand, supports_nominal_types, supports_generic_types, supports_closures, supports_effects, False):
+                            report("TASK_AWAIT has an invalid task result type.", instruction)
+                            continue
                 elif opcode is Opcode.HALT and not is_main:
                     report("HALT is only valid in the main chunk.", instruction)
                     continue
@@ -880,6 +925,7 @@ class BytecodeVerifier:
                 continue
 
             depths: dict[int, int] = {0: 0}
+            scope_depths: dict[int, int] = {0: 0}
             queue: deque[int] = deque([0])
             while queue:
                 index = queue.popleft()
@@ -888,6 +934,14 @@ class BytecodeVerifier:
                 instruction = instructions[index]
                 opcode = instruction.opcode
                 before = depths[index]
+                scope_before = scope_depths.get(index, 0)
+                scope_delta = 1 if opcode is Opcode.TASK_SCOPE_ENTER else -1 if opcode is Opcode.TASK_SCOPE_EXIT else 0
+                if opcode is Opcode.TASK_SCOPE_EXIT and scope_before <= 0:
+                    report("TASK_SCOPE_EXIT has no matching active scope.", instruction)
+                    continue
+                if opcode in (Opcode.TASK_SPAWN, Opcode.TASK_AWAIT, Opcode.TASK_CANCEL) and scope_before <= 0:
+                    report(f"{opcode.value} requires an active task scope.", instruction)
+                    continue
 
                 if opcode is Opcode.ENUM_NEW_PAYLOAD:
                     payload_text = instruction.operand.split("|", 2)[2]
@@ -909,6 +963,16 @@ class BytecodeVerifier:
                     parameter_types, return_type, _declared_effects = parsed_signature
                     required = len(parameter_types) + 1
                     delta = -required + (1 if return_type != "void" else 0)
+                elif opcode is Opcode.TASK_SPAWN:
+                    target = function_by_name.get(instruction.operand)
+                    required = target.arity if target is not None else 0
+                    delta = 1 - required
+                elif opcode is Opcode.TASK_AWAIT:
+                    required = 1
+                    delta = -1 + (1 if instruction.operand != "void" else 0)
+                elif opcode is Opcode.TASK_CANCEL:
+                    required = 1
+                    delta = -1
                 elif opcode is Opcode.CALL:
                     target = function_by_name.get(instruction.operand)
                     required = target.arity if target is not None else BUILTIN_ARITIES.get(instruction.operand, 0)
@@ -951,6 +1015,8 @@ class BytecodeVerifier:
                 elif opcode is Opcode.HALT:
                     if before != 0:
                         report(f"Stack must be empty at HALT; found depth {before}.", instruction)
+                    if scope_before != 0:
+                        report("Main chunk terminates with an unclosed task scope.", instruction)
                     successors = ()
                 elif opcode is Opcode.JUMP:
                     successors = (instruction.operand,)
@@ -960,12 +1026,21 @@ class BytecodeVerifier:
                     successors = (index + 1,)
 
                 after = before + delta
+                scope_after = scope_before + scope_delta
                 for successor in successors:
                     if successor >= len(instructions):
                         report(f"Execution can fall off the end of '{chunk_name}' after instruction {index}.", instruction)
                         continue
                     if successor not in structurally_valid:
                         continue
+                    known_scope = scope_depths.get(successor)
+                    if known_scope is None:
+                        scope_depths[successor] = scope_after
+                    elif known_scope != scope_after:
+                        report(
+                            f"Inconsistent task-scope depth at control-flow merge in '{chunk_name}' instruction {successor}.",
+                            instructions[successor],
+                        )
                     known = depths.get(successor)
                     if known is None:
                         depths[successor] = after
@@ -1007,6 +1082,9 @@ class BytecodeVerifier:
                         Opcode.FIELD_SET,
                     }:
                         direct.add("State")
+                    elif opcode is Opcode.TASK_SPAWN and isinstance(operand, str):
+                        if operand in function_by_name:
+                            calls.add(operand)
                     elif opcode is Opcode.CALL and isinstance(operand, str):
                         if operand in {"read_text", "file_exists"}:
                             direct.add("FileRead")

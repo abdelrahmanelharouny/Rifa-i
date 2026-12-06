@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import pytest
 
+from rifai.bytecode.module import FORMAT_VERSION
 from rifai.compiler import Compiler
 from rifai.frontend.ast_nodes import AssignmentStatement, ForStatement, VariableDeclaration
 from rifai.frontend.lexer import Lexer
@@ -52,7 +53,7 @@ print(odd_sum);
     result = Compiler(optimize=optimize).compile(source)
     assert result.is_success, result.diagnostics
     assert result.module is not None
-    assert result.module.format_version == 9
+    assert result.module.format_version == FORMAT_VERSION
     execution = VirtualMachine().execute(result.module)
     assert execution.output == ("false", "true", "1", "13", "9")
 

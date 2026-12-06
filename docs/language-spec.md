@@ -1,6 +1,6 @@
-# Rifa'i Language Specification (Bytecode v9 — Phase 54)
+# Rifa'i Language Specification (Bytecode v10 — Phase 55)
 
-Rifa'i (.rif) is a statically typed, block-structured language compiled through verified typed IR. The default compiler emits portable stack bytecode v9 for the reference Python-hosted VM; the optional Native C11 target compiles the same verified IR directly into a standalone executable. Phase 54 adds optional closed effect rows and host-controlled capability grants as an approved pre-1.0 language/runtime extension. Bytecode container compatibility is versioned separately: the serializer, verifier, and VM read versions 1–9, while the compiler emits v9.
+Rifa'i (.rif) is a statically typed, block-structured language compiled through verified typed IR. The default compiler emits portable stack bytecode v10 for the reference Python-hosted VM; the optional Native C11 target compiles supported verified IR directly into a standalone executable. Phase 54 adds optional closed effect rows and host-controlled capability grants; Phase 55 adds scope-owned tasks and deterministic cooperative scheduling in the Python VM. Bytecode container compatibility is versioned separately: the serializer, verifier, and VM read versions 1–10, while the compiler emits v10.
 
 ## 1. Lexical structure
 
@@ -289,11 +289,11 @@ Array element types may be primitive values, structs, enums, or other arrays. Ex
 
 ## 8. Bytecode compatibility
 
-Generic functions, structs, and enums are specialized into ordinary concrete declarations before IR generation. Type constraints remain compile-time checks and add no runtime generic dispatch. Bytecode v7 adds `ARRAY_NEW_TYPED` for nested arrays and arrays containing nominal values; bytecode v8 adds closure metadata and the `MAKE_CLOSURE` / `CALL_INDIRECT` instructions; bytecode v9 adds inferred function-effect rows and entry-point effect requirements.
+Generic functions, structs, and enums are specialized into ordinary concrete declarations before IR generation. Type constraints remain compile-time checks and add no runtime generic dispatch. Bytecode v7 adds `ARRAY_NEW_TYPED` for nested arrays and arrays containing nominal values; bytecode v8 adds closure metadata and the `MAKE_CLOSURE` / `CALL_INDIRECT` instructions; bytecode v9 adds inferred function-effect rows and entry-point effect requirements; bytecode v10 adds task-function metadata and the structured-concurrency opcodes.
 
 Bytecode v5 introduced `STRUCT_NEW`, `FIELD_GET`, `FIELD_SET`, and unit `ENUM_NEW`. Bytecode v6 adds `ENUM_NEW_PAYLOAD`, `ENUM_IS`, and `ENUM_GET`. Bytecode v7 adds generic typed-array construction. Bytecode v8 stores each function's hidden `capture_types` after its explicit parameters; a function chunk's arity therefore equals the explicit parameter count plus the capture count. `MAKE_CLOSURE` consumes the declared capture values and creates a callable object; `CALL_INDIRECT` consumes a callable and its explicit arguments. Direct `CALL` cannot invoke a function body that requires hidden captures.
 
-The serializer, verifier, and VM accept versions 1–9. Versions 1–8 retain their original schema and remain readable; only v9 carries function and entry-point effect metadata. The compiler emits v9 modules by default.
+The serializer, verifier, and VM accept versions 1–10. Versions 1–9 retain their original schemas and remain readable; v9 carries function and entry-point effect metadata, while v10 adds the `is_task` function marker and `TASK_SCOPE_ENTER`, `TASK_SCOPE_EXIT`, `TASK_SPAWN`, `TASK_AWAIT`, and `TASK_CANCEL`. The compiler emits v10 modules by default.
 
 ## 9. Evaluation order and runtime limits
 
@@ -543,3 +543,64 @@ libraries may differ by a final floating-point unit in the last place.
 Unsupported native IR operations fail explicitly; native compilation never
 silently falls back to VM execution. These boundaries are part of the public
 runtime contract, not undocumented gaps.
+
+
+## 16. Structured concurrency and task functions
+
+Phase 55 adds lexically scoped tasks to the source language. A task function is
+declared with the task fn prefix; it is not an ordinary callable function and
+cannot be called or captured as a first-class function value. It must be
+started through spawn while a task scope is active.
+
+~~~rifai
+task fn calculate(value: int) -> int {
+    return value * 2;
+}
+
+scope {
+    let pending: Task<int> = spawn calculate(21);
+    print(await pending);
+}
+~~~
+
+Task<T> is a compiler-managed handle type. A handle can only be initialized
+directly from spawn and used within the lexical scope that owns it. Handles
+cannot be reassigned, returned, passed as function arguments, stored in
+arrays or nominal fields, or captured by closures. This deliberately
+conservative ownership rule prevents a handle from outliving its owner scope.
+
+await handle joins the task and yields its result of type T; awaiting a
+Task<void> produces no value. A scope joins every child that has not already
+completed or been cancelled before it exits. The same join guarantee applies
+when a function returns from an active task scope, or when break or continue
+leaves a nested scope.
+
+cancel handle; requests cancellation of a queued task that has not started.
+The Python VM does not preempt a running task: task bodies run to completion
+once selected by the scheduler. Cancelling a terminal task is harmless.
+Failure of an awaited task or a child being joined at scope exit propagates to
+the owning execution; pending siblings are cancelled while scopes unwind.
+
+The Python VM uses a deterministic per-scope FIFO scheduler. An await advances
+the ready queue of the awaited handle's owning scope, so earlier siblings in
+that scope complete first. Leaving a nested scope joins only its direct
+children; queued work owned by an ancestor scope remains under that ancestor's
+control. Task bodies run serially to completion when selected. The scheduler
+does not create operating-system threads or promise parallel execution; this
+cooperative contract makes execution order reproducible.
+
+Task function effect rows participate in ordinary effect inference. Spawned
+tasks inherit the same immutable, host-owned CapabilityPolicy as their
+parent VM; task creation does not widen filesystem roots or grant effects.
+The VM checks the task's inferred requirements before accepting a spawn and
+again when executing the task body.
+
+Task handles are runtime-only values. Bytecode v10 records which functions
+are task functions and permits Task<T> debugger-local type names. The
+serializer/verifier/VM continue to read bytecode versions 1–9 without changing
+their original schemas; newly compiled modules use v10.
+
+The Native C11 backend does not implement this runtime in Phase 55. It rejects
+task-bearing IR explicitly with NativeBackendUnsupported; it never emits
+incorrect sequential C code or silently falls back to the Python VM. Native
+task scheduling and parallelism remain separate future work.

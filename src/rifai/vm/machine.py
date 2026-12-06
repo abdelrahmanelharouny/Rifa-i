@@ -6,7 +6,7 @@ from collections.abc import Callable, Mapping
 import os
 from pathlib import Path
 import tempfile
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import math
 import re
 
@@ -18,9 +18,11 @@ from rifai.capabilities import CapabilityError, CapabilityPolicy
 from rifai.stdlib import BUILTIN_ARITIES, FILE_IO_FUNCTIONS
 from rifai.vm.heap import ManagedHeap
 from rifai.vm.observability import RuntimeProfiler
+from rifai.vm.tasks import TaskExecutionError, TaskScheduler
 from rifai.vm.runtime import (
     ArrayValue,
     ClosureValue,
+    TaskHandle,
     StructValue,
     EnumValue,
     BytecodeValidationError,
@@ -149,6 +151,7 @@ class VirtualMachine:
         gc_threshold: int = 512,
         gc_enabled: bool = True,
         enable_superinstructions: bool = True,
+        max_task_depth: int = 64,
     ) -> None:
         limits = {
             "max_steps": max_steps,
@@ -159,6 +162,7 @@ class VirtualMachine:
             "max_integer_bits": max_integer_bits,
             "max_array_items": max_array_items,
             "max_file_bytes": max_file_bytes,
+            "max_task_depth": max_task_depth,
         }
         for name, value in limits.items():
             if type(value) is not int or value < 1:
@@ -170,6 +174,8 @@ class VirtualMachine:
         self.max_output_chars = max_output_chars
         self.max_integer_bits = max_integer_bits
         self.max_array_items = max_array_items
+        self.max_task_depth = max_task_depth
+        self._task_depth = 0
         if type(allow_file_io) is not bool:
             raise ValueError("allow_file_io must be a boolean.")
         if capabilities is not None:
@@ -312,6 +318,9 @@ class VirtualMachine:
             return all(VirtualMachine._valid_runtime_type_name(item) and item != "void" for item in parts) and (
                 result == "void" or VirtualMachine._valid_runtime_type_name(result)
             )
+        if type_name.startswith("Task<") and type_name.endswith(">"):
+            inner = type_name[5:-1]
+            return bool(inner) and not inner.startswith("Task<") and (inner == "void" or VirtualMachine._valid_runtime_type_name(inner))
         if type_name.endswith("[]"):
             return VirtualMachine._valid_runtime_type_name(type_name[:-2])
         return type_name in {"int", "float", "bool", "string"} or (
@@ -334,6 +343,8 @@ class VirtualMachine:
             parameters, result, _effects = parsed
             base_signature = "fn(" + ",".join(parameters) + ")->" + result
             return isinstance(value, ClosureValue) and value.signature == base_signature
+        if type_name.startswith("Task<") and type_name.endswith(">"):
+            return isinstance(value, TaskHandle) and value.result_type == type_name[5:-1]
         if type_name.endswith("[]"):
             element_type = type_name[:-2]
             return (
@@ -443,6 +454,7 @@ class VirtualMachine:
         functions: dict[str, BytecodeFunction] = {
             function.name: function for function in module.functions
         }
+        scheduler = TaskScheduler()
 
         def prepare_execution_stream(chunk: CodeChunk) -> tuple[_RuntimeInstruction, ...]:
             """Build a private dispatch stream without changing serialized bytecode.
@@ -686,6 +698,7 @@ class VirtualMachine:
 
         def runtime_roots():
             yield from globals_.values()
+            yield from scheduler.roots
             yield from stack
             for active_frame in frames:
                 for local_value in active_frame.locals:
@@ -697,6 +710,7 @@ class VirtualMachine:
             profiler._begin(module.source_name)
 
         def fault(message: str, instruction: Instruction) -> VMRuntimeError:
+            scheduler.cancel_all()
             location = instruction.location
             stack_frames: list[RuntimeStackFrame] = []
             for index, active_frame in enumerate(frames):
@@ -786,6 +800,109 @@ class VirtualMachine:
             # the overwhelmingly common scalar push path.
             if isinstance(value, (ArrayValue, StructValue, ClosureValue)):
                 heap.track(value, runtime_roots() if self.gc_enabled else ())
+
+        def run_task(handle: TaskHandle) -> RuntimeValue | None:
+            nonlocal executed, output_chars
+            target = functions.get(handle.function_name)
+            if target is None or not target.is_task:
+                raise RuntimeError(f"Task target '{handle.function_name}' is missing or is not a task function.")
+            if self._task_depth >= self.max_task_depth:
+                raise RuntimeError(f"Task nesting limit ({self.max_task_depth}) exceeded.")
+            missing = self.capability_policy.missing(target.effects)
+            if missing:
+                raise CapabilityError(
+                    "Task requires capability grant(s) not provided by the host: "
+                    + ", ".join(missing) + "."
+                )
+            if len(handle.arguments) != target.arity:
+                raise RuntimeError("Task argument metadata does not match its target function.")
+            hidden_names = tuple(f"__rifai_internal_task_arg_{index}" for index in range(target.arity))
+            task_entry_name = f"__rifai_internal_task_entry_{handle.task_id}"
+            existing_names = {item.name for item in module.functions}
+            while task_entry_name in existing_names:
+                task_entry_name += "_"
+            task_entry = replace(
+                target,
+                name=task_entry_name,
+                chunk=replace(target.chunk, name=task_entry_name),
+                is_task=False,
+            )
+            task_functions = (*module.functions, task_entry)
+            result_slot = 0 if target.returns_value else None
+            wrapper_instructions: list[Instruction] = [
+                *(Instruction(Opcode.LOAD_GLOBAL, name) for name in hidden_names),
+                Instruction(Opcode.CALL, task_entry_name),
+            ]
+            if result_slot is not None:
+                wrapper_instructions.append(Instruction(Opcode.STORE_LOCAL, result_slot))
+            wrapper_instructions.append(Instruction(Opcode.HALT))
+            wrapper = CodeChunk("<task-entry>", tuple(wrapper_instructions), local_count=1 if result_slot is not None else 0)
+            task_module = BytecodeModule(
+                constants=module.constants,
+                main=wrapper,
+                source_name=module.source_name,
+                format_version=module.format_version,
+                functions=task_functions,
+                debug_info=None,
+                required_effects=target.effects,
+            )
+            remaining_steps = self.max_steps - executed
+            if remaining_steps < 1:
+                raise RuntimeError(f"Instruction limit ({self.max_steps}) exceeded before executing a child task.")
+            child = VirtualMachine(
+                max_steps=remaining_steps,
+                max_stack_depth=self.max_stack_depth,
+                max_call_depth=self.max_call_depth,
+                max_string_length=self.max_string_length,
+                max_output_chars=max(1, self.max_output_chars - output_chars),
+                max_integer_bits=self.max_integer_bits,
+                max_array_items=self.max_array_items,
+                capabilities=self.capability_policy,
+                max_file_bytes=self.max_file_bytes,
+                gc_threshold=self.gc_threshold,
+                gc_enabled=self.gc_enabled,
+                enable_superinstructions=self.enable_superinstructions,
+                max_task_depth=self.max_task_depth,
+            )
+            child._task_depth = self._task_depth + 1
+            child_globals = dict(globals_)
+            for name, value in zip(hidden_names, handle.arguments):
+                child_globals[name] = value
+            captured: list[RuntimeValue] = []
+
+            def capture_result(snapshot: InstructionSnapshot) -> None:
+                if result_slot is None or snapshot.frame_name != "<main>" or snapshot.instruction.opcode is not Opcode.HALT:
+                    return
+                local = snapshot.frames[-1].locals[result_slot]
+                if local.initialized and local.value is not None:
+                    captured.append(local.value)
+
+            remaining_steps = self.max_steps - executed
+            if remaining_steps < 1:
+                raise RuntimeError(f"Instruction limit ({self.max_steps}) exceeded while executing a child task.")
+            result = child.execute(
+                task_module,
+                initial_globals=child_globals,
+                on_instruction=capture_result,
+                debug_symbols={"<main>": {0: ("_rifai_task_result", target.return_type)}} if result_slot is not None else None,
+            )
+            executed += result.instructions_executed
+            for name, value in result.globals.items():
+                if name not in hidden_names:
+                    globals_[name] = value
+            for line in result.output:
+                output_chars += len(line)
+                if output_chars > self.max_output_chars:
+                    raise RuntimeError(f"Output limit ({self.max_output_chars} characters) exceeded by a child task.")
+                output.append(line)
+            if result_slot is not None:
+                if not captured:
+                    raise RuntimeError("Task completed without capturing its declared result.")
+                value = captured[-1]
+                if not self._matches_type(value, target.return_type):
+                    raise RuntimeError("Task result type does not match its declaration.")
+                return value
+            return None
 
         while frames:
             frame = frames[-1]
@@ -973,7 +1090,10 @@ class VirtualMachine:
                 push(globals_[instruction.operand], instruction)
             elif opcode is Opcode.STORE_GLOBAL:
                 require_capability("State", instruction)
-                globals_[instruction.operand] = pop(instruction)
+                value = pop(instruction)
+                if isinstance(value, TaskHandle):
+                    raise fault("Task handles cannot escape their owning scope through global state.", instruction)
+                globals_[instruction.operand] = value
             elif opcode in _ARRAY_OPCODE_TYPES or opcode is Opcode.ARRAY_NEW_TYPED:
                 if opcode is Opcode.ARRAY_NEW_TYPED:
                     element_type, count_text = instruction.operand.rsplit("|", 1)
@@ -1232,7 +1352,10 @@ class VirtualMachine:
                 push((left and right) if opcode is Opcode.AND else (left or right), instruction)
             elif opcode is Opcode.PRINT:
                 require_capability("ConsoleWrite", instruction)
-                rendered = format_value(pop(instruction))
+                value = pop(instruction)
+                if isinstance(value, TaskHandle):
+                    raise fault("Task handles are not printable values.", instruction)
+                rendered = format_value(value)
                 if output_chars + len(rendered) > self.max_output_chars:
                     raise fault(
                         f"Captured output limit ({self.max_output_chars} characters) exceeded.",
@@ -1250,6 +1373,62 @@ class VirtualMachine:
                     raise fault("JUMP_IF_FALSE requires a boolean condition.", instruction)
                 if not condition:
                     next_ip = instruction.operand
+            elif opcode is Opcode.TASK_SCOPE_ENTER:
+                try:
+                    scheduler.begin_scope(len(frames) - 1)
+                except (TypeError, ValueError, RuntimeError) as exc:
+                    raise fault(str(exc), instruction) from None
+            elif opcode is Opcode.TASK_SCOPE_EXIT:
+                try:
+                    scheduler.end_scope(run_task)
+                except (TaskExecutionError, RuntimeError, CapabilityError) as exc:
+                    raise fault(str(exc), instruction) from None
+            elif opcode is Opcode.TASK_SPAWN:
+                target = functions.get(instruction.operand)
+                if target is None or not target.is_task:
+                    raise fault("TASK_SPAWN target is missing or is not a task function.", instruction)
+                if target.capture_types:
+                    raise fault("Task functions cannot be spawned as closure bodies.", instruction)
+                if self._task_depth >= self.max_task_depth:
+                    raise fault(f"Task nesting limit ({self.max_task_depth}) exceeded.", instruction)
+                missing = self.capability_policy.missing(target.effects)
+                if missing:
+                    raise fault("Task requires capability grant(s) not provided by the host: " + ", ".join(missing) + ".", instruction)
+                if len(stack) < target.arity:
+                    raise fault("Not enough arguments for task spawn.", instruction)
+                base = len(stack) - target.arity
+                arguments = tuple(stack[base:])
+                del stack[base:]
+                for index, (value, expected) in enumerate(zip(arguments, target.parameter_types), start=1):
+                    if not self._matches_type(value, expected):
+                        raise fault(f"Argument {index} of task '{target.name}' expected '{expected}'.", instruction)
+                try:
+                    handle = scheduler.spawn(target.name, arguments, target.return_type, target.effects)
+                except (TypeError, ValueError, RuntimeError) as exc:
+                    raise fault(str(exc), instruction) from None
+                push(handle, instruction)
+            elif opcode is Opcode.TASK_AWAIT:
+                handle = pop(instruction)
+                if not isinstance(handle, TaskHandle):
+                    raise fault("TASK_AWAIT requires a Task<T> handle.", instruction)
+                if instruction.operand != handle.result_type:
+                    raise fault("Task result type does not match TASK_AWAIT metadata.", instruction)
+                try:
+                    value = scheduler.await_task(handle, run_task)
+                except (TaskExecutionError, RuntimeError, CapabilityError) as exc:
+                    raise fault(str(exc), instruction) from None
+                if handle.result_type != "void":
+                    if value is None or not self._matches_type(value, handle.result_type):
+                        raise fault("Task returned a value with an invalid result type.", instruction)
+                    push(value, instruction)
+            elif opcode is Opcode.TASK_CANCEL:
+                handle = pop(instruction)
+                if not isinstance(handle, TaskHandle):
+                    raise fault("TASK_CANCEL requires a Task<T> handle.", instruction)
+                try:
+                    scheduler.cancel(handle)
+                except (TypeError, ValueError, RuntimeError) as exc:
+                    raise fault(str(exc), instruction) from None
             elif opcode is Opcode.MAKE_CLOSURE:
                 target = functions.get(instruction.operand)
                 if target is None:
@@ -1521,6 +1700,10 @@ class VirtualMachine:
                         f"Function '{frame.name}' left an invalid operand stack state.",
                         instruction,
                     )
+                try:
+                    scheduler.unwind_frame(len(frames) - 1, run_task)
+                except (TaskExecutionError, RuntimeError, CapabilityError) as exc:
+                    raise fault(str(exc), instruction) from None
                 frames.pop()
                 if returned is not None:
                     if not frames:
@@ -1530,6 +1713,9 @@ class VirtualMachine:
             elif opcode is Opcode.HALT:
                 if not frame.is_main:
                     raise fault("HALT cannot execute inside a function.", instruction)
+                if scheduler.depth:
+                    raise fault("Main program terminated with an active task scope.", instruction)
+                scheduler.cancel_all()
                 break
             else:
                 raise fault(f"Unsupported opcode {opcode!r}.", instruction)

@@ -19,6 +19,7 @@ from rifai.bytecode.module import (
     GENERIC_TYPES_FORMAT_VERSION,
     CLOSURES_FORMAT_VERSION,
     EFFECTS_FORMAT_VERSION,
+    TASKS_FORMAT_VERSION,
     FUNCTIONS_FORMAT_VERSION,
     LEGACY_FORMAT_VERSION,
 )
@@ -62,6 +63,7 @@ __all__ = [
     "GENERIC_TYPES_FORMAT_VERSION",
     "CLOSURES_FORMAT_VERSION",
     "EFFECTS_FORMAT_VERSION",
+    "TASKS_FORMAT_VERSION",
     "Opcode",
     "OptimizationResult",
     "OptimizationStats",

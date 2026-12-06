@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from rifai.bytecode import (
+    FORMAT_VERSION,
     BytecodeDebugInfo,
     BytecodeDebugLocal,
     BytecodeModule,
@@ -29,7 +30,7 @@ def test_compiler_embeds_source_and_local_symbols_and_rbc_round_trips() -> None:
     assert compiled.is_success and compiled.module is not None
     module = compiled.module
 
-    assert module.format_version == 9
+    assert module.format_version == FORMAT_VERSION
     assert module.debug_info is not None
     assert module.debug_info.source_text == SOURCE
     symbols = module.debug_info.as_mapping()

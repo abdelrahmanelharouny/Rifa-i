@@ -398,6 +398,7 @@ class BytecodeOptimizer:
                 return_type=function.return_type,
                 capture_types=function.capture_types,
                 effects=function.effects,
+                is_task=function.is_task,
             )
             for function in module.functions
         )

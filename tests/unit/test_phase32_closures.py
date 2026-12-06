@@ -6,6 +6,7 @@ import pytest
 
 from rifai import Compiler, VirtualMachine
 from rifai.bytecode import BytecodeSerializer
+from rifai.bytecode.module import FORMAT_VERSION
 from rifai.ir import BytecodeToIR, IRToBytecode, IRVerifier
 
 
@@ -150,7 +151,7 @@ print(get_value());
     encoded = BytecodeSerializer.to_bytes(compiled.module)
     decoded = BytecodeSerializer.from_bytes(encoded)
     assert decoded == compiled.module
-    assert decoded.format_version == 9
+    assert decoded.format_version == FORMAT_VERSION
     assert any(function.capture_types for function in decoded.functions)
     assert VirtualMachine().execute(decoded).output == ("42",)
 
@@ -249,7 +250,7 @@ print(add(2));
     assert IRVerifier().verify(lifted).is_valid
 
     rebuilt = IRToBytecode().lower(lifted)
-    assert rebuilt.format_version == 9
+    assert rebuilt.format_version == FORMAT_VERSION
     assert any(function.capture_types for function in rebuilt.functions)
     assert VirtualMachine().execute(rebuilt).output == ("42",)
 

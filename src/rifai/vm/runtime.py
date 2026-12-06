@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from enum import Enum
 from types import MappingProxyType
 from typing import Mapping
 
@@ -50,7 +51,37 @@ class ClosureValue:
         object.__setattr__(self, "captures", tuple(self.captures))
 
 
-RuntimeValue = int | float | bool | str | ArrayValue | StructValue | EnumValue | ClosureValue
+class TaskStatus(str, Enum):
+    """Lifecycle states for a lexically owned VM task."""
+
+    CREATED = "created"
+    QUEUED = "queued"
+    RUNNING = "running"
+    SUCCEEDED = "succeeded"
+    FAILED = "failed"
+    CANCELLED = "cancelled"
+
+
+@dataclass(slots=True, eq=False)
+class TaskHandle:
+    """Opaque, non-serializable task handle owned by one lexical scope."""
+
+    task_id: int
+    function_name: str
+    arguments: tuple[object, ...]
+    result_type: str
+    effects: tuple[str, ...]
+    owner_scope_id: int
+    state: TaskStatus = TaskStatus.QUEUED
+    result: object | None = None
+    error: BaseException | None = None
+    awaited: bool = False
+
+    def __repr__(self) -> str:
+        return f"<task {self.task_id} {self.state.value}>"
+
+
+RuntimeValue = int | float | bool | str | ArrayValue | StructValue | EnumValue | ClosureValue | TaskHandle
 
 
 @dataclass(frozen=True, slots=True)
@@ -289,4 +320,6 @@ def format_value(value: RuntimeValue) -> str:
         return f"{value.type_name}.{value.variant}"
     if isinstance(value, ClosureValue):
         return f"<closure {value.signature}>"
+    if isinstance(value, TaskHandle):
+        return repr(value)
     return str(value)

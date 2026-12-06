@@ -268,10 +268,11 @@ def collect_findings(
         "tests/unit/test_phase52_assurance_reports.py",
         "tests/unit/test_phase53_consolidated.py",
         "tests/unit/test_phase54_effects_capabilities.py",
+        "tests/unit/test_phase55_structured_concurrency.py",
     ]
     missing_tests = [item for item in required_tests if not (root / item).is_file()]
     if not missing_tests:
-        add("quality.regression_suites", "PASS", "repository", "TwinSpec, security, observability, performance, production-acceptance, Phase 51 collections, Phase 52/53 Assurance/consolidation, and Phase 54 effect/capability regressions are present.")
+        add("quality.regression_suites", "PASS", "repository", "TwinSpec, security, observability, performance, production-acceptance, Phase 51 collections, Phase 52/53 Assurance/consolidation, Phase 54 effect/capability, and Phase 55 structured-concurrency regressions are present.")
     else:
         add("quality.regression_suites", "FAIL", "repository", f"Missing regression suites: {missing_tests}")
 
@@ -373,17 +374,75 @@ def collect_findings(
             "One or more Phase 54 effect inference, bytecode metadata, scoped capability, backend enforcement, CLI, test, or documentation integrations are missing.",
         )
 
+    task_runtime = _read(root, "src/rifai/vm/tasks.py") or ""
+    task_vm = _read(root, "src/rifai/vm/machine.py") or ""
+    task_frontend = _read(root, "src/rifai/frontend/semantic.py") or ""
+    task_types = _read(root, "src/rifai/frontend/types.py") or ""
+    task_ir = _read(root, "src/rifai/ir/ast_to_ir.py") or ""
+    task_ir_verifier = _read(root, "src/rifai/ir/verifier.py") or ""
+    task_instructions = _read(root, "src/rifai/bytecode/instructions.py") or ""
+    task_bytecode_module = _read(root, "src/rifai/bytecode/module.py") or ""
+    task_serializer = _read(root, "src/rifai/bytecode/serializer.py") or ""
+    task_bytecode_verifier = _read(root, "src/rifai/bytecode/verifier.py") or ""
+    task_native = _read(root, "src/rifai/native/c_backend.py") or ""
+    task_guide = _read(root, "docs/structured-concurrency.md") or ""
+    task_rfc = _read(root, "docs/phase55-structured-concurrency-rfc.md") or ""
+    task_report = _read(root, "docs/phase55-report.md") or ""
+    task_grammar = _read(root, "docs/grammar.ebnf") or ""
+    task_tests = root / "tests/unit/test_phase55_structured_concurrency.py"
+    phase55_ok = (
+        "class TaskType" in task_types
+        and "def _analyze_spawn_expression" in task_frontend
+        and "cannot be reassigned" in task_frontend
+        and "class TaskScheduler" in task_runtime
+        and "def unwind_frame" in task_runtime
+        and "TaskExecutionError" in task_runtime
+        and "TASK_SCOPE_ENTER" in task_instructions
+        and "TASK_SPAWN" in task_instructions
+        and "TASK_AWAIT" in task_instructions
+        and "TASK_CANCEL" in task_instructions
+        and "TASKS_FORMAT_VERSION = 10" in task_bytecode_module
+        and "allow_tasks" in task_serializer
+        and "supports_tasks" in task_bytecode_verifier
+        and "scope_depths" in task_bytecode_verifier
+        and "scheduler.unwind_frame" in task_vm
+        and "scheduler.roots" in task_vm
+        and "is_task" in task_ir
+        and "TASK_SPAWN" in task_ir_verifier
+        and "Python VM only" in task_native
+        and "task_scope_stmt" in task_grammar
+        and task_tests.is_file()
+        and bool(task_guide)
+        and bool(task_rfc)
+        and bool(task_report)
+    )
+    if phase55_ok:
+        add(
+            "quality.phase55_structured_concurrency",
+            "PASS",
+            "repository",
+            "Task<T> typing and ownership, deterministic FIFO scheduler, scope join/cancel/failure propagation, effect/capability inheritance, Bytecode v10 serialization/verification, VM GC roots, explicit Native boundary, and Phase 55 tests/docs are present.",
+        )
+    else:
+        add(
+            "quality.phase55_structured_concurrency",
+            "FAIL",
+            "repository",
+            "One or more Phase 55 task typing, scheduler, VM, effect/capability, Bytecode v10, Native boundary, regression, or documentation integrations are missing.",
+        )
+
     release_docs = _read(root, "docs/release-process.md") or ""
     freeze_ok = (
         "1.0 candidate feature freeze" in release_docs
-        and "bytecode v9" in release_docs.casefold()
-        and "v1–v9" in release_docs
+        and "bytecode v10" in release_docs.casefold()
+        and "v1–v10" in release_docs
         and "closed effect rows" in release_docs.casefold()
+        and "structured concurrency" in release_docs.casefold()
     )
     if freeze_ok:
-        add("compatibility.feature_freeze", "PASS", "repository", "The post-Phase-54 1.0 candidate freeze documents closed effect rows, Bytecode v9 emission, and v1–v9 reader compatibility.")
+        add("compatibility.feature_freeze", "PASS", "repository", "The post-Phase-55 1.0 candidate freeze documents closed effect rows, structured concurrency, Bytecode v10 emission, and v1–v10 reader compatibility.")
     else:
-        add("compatibility.feature_freeze", "FAIL", "repository", "The release documentation must retain the post-Phase-54 language/ABI freeze and Bytecode v9/v1–v9 compatibility policy.")
+        add("compatibility.feature_freeze", "FAIL", "repository", "The release documentation must retain the post-Phase-55 language/ABI freeze and Bytecode v10/v1–v10 compatibility policy.")
 
     for key, (variable, description) in ATTESTATIONS.items():
         if _is_attested(env, variable):

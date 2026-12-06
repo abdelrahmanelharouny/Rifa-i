@@ -13,6 +13,10 @@ from rifai.frontend.ast_nodes import (
     AssignmentStatement,
     BinaryExpression,
     BlockStatement,
+    TaskScopeStatement,
+    CancelStatement,
+    SpawnExpression,
+    AwaitExpression,
     Expression,
     ExpressionStatement,
     FunctionCallExpression,
@@ -90,6 +94,9 @@ def _bounded_nesting(method):
 _SYNC_STARTERS: Final[frozenset[TokenType]] = frozenset(
     {
         TokenType.FN,
+        TokenType.TASK,
+        TokenType.SCOPE,
+        TokenType.CANCEL,
         TokenType.TRAIT,
         TokenType.IMPL,
         TokenType.LET,
@@ -248,6 +255,11 @@ class Parser:
                 return self._parse_struct_declaration()
             if self._check(TokenType.ENUM):
                 return self._parse_enum_declaration()
+            if self._check(TokenType.TASK):
+                task_token = self._advance()
+                if not self._check(TokenType.FN):
+                    raise self._error(self._peek(), "Expected 'fn' after 'task'.")
+                return self._parse_function_declaration(is_task=True, task_token=task_token)
             if self._check(TokenType.FN):
                 return self._parse_function_declaration()
             return self._parse_statement()
@@ -477,7 +489,9 @@ class Parser:
         self._consume(TokenType.RIGHT_BRACE, "Expected '}' after effect annotation.")
         return tuple(sorted(effects))
 
-    def _parse_function_declaration(self) -> FunctionDeclaration:
+    def _parse_function_declaration(
+        self, *, is_task: bool = False, task_token: Token | None = None
+    ) -> FunctionDeclaration:
         fn_token = self._consume(TokenType.FN, "Expected 'fn' keyword.")
         name_token = self._consume(TokenType.IDENTIFIER, "Expected function name.")
         type_parameters, type_parameter_bounds = self._parse_generic_parameters()
@@ -516,10 +530,11 @@ class Parser:
             params=tuple(params),
             return_type=return_type,
             body=body,
-            span=SourceSpan.between(fn_token, body.span),
+            span=SourceSpan.between(task_token or fn_token, body.span),
             type_parameters=type_parameters,
             type_parameter_bounds=type_parameter_bounds,
             effect_annotation=effect_annotation,
+            is_task=is_task,
         )
 
     def _parse_generic_parameters(self) -> tuple[tuple[Token, ...], tuple[tuple[str, ...], ...]]:
@@ -630,6 +645,10 @@ class Parser:
             raise self._error(
                 self._peek(), "Nested function declarations are not allowed."
             )
+        if self._check(TokenType.SCOPE):
+            return self._parse_task_scope_statement()
+        if self._check(TokenType.CANCEL):
+            return self._parse_cancel_statement()
         if self._check(TokenType.LET):
             return self._parse_variable_declaration()
         if self._check(TokenType.IF):
@@ -656,6 +675,17 @@ class Parser:
         if self._check(TokenType.IDENTIFIER):
             return self._parse_index_or_expression_statement()
         return self._parse_expression_statement()
+
+    def _parse_task_scope_statement(self) -> TaskScopeStatement:
+        keyword = self._consume(TokenType.SCOPE, "Expected 'scope'.")
+        body = self._parse_block()
+        return TaskScopeStatement(body=body, span=SourceSpan.between(keyword, body.span))
+
+    def _parse_cancel_statement(self) -> CancelStatement:
+        keyword = self._consume(TokenType.CANCEL, "Expected 'cancel'.")
+        task = self._parse_expression()
+        semi = self._consume(TokenType.SEMICOLON, "Expected ';' after task cancellation.")
+        return CancelStatement(keyword=keyword, task=task, span=SourceSpan.between(keyword, semi))
 
     def _parse_variable_declaration(self) -> VariableDeclaration:
         let_token = self._consume(TokenType.LET, "Expected 'let'.")
@@ -1028,6 +1058,14 @@ class Parser:
 
     @_bounded_nesting
     def _parse_unary(self) -> Expression:
+        if (keyword := self._match(TokenType.AWAIT)) is not None:
+            task = self._parse_unary()
+            return AwaitExpression(task=task, span=SourceSpan.between(keyword, task.span))
+        if (keyword := self._match(TokenType.SPAWN)) is not None:
+            call = self._parse_unary()
+            if not isinstance(call, FunctionCallExpression):
+                raise self._error(keyword, "The operand of 'spawn' must be a call to a task function.")
+            return SpawnExpression(call=call, span=SourceSpan.between(keyword, call.span))
         if (op := self._match(TokenType.MINUS, TokenType.NOT)) is not None:
             operand = self._parse_unary()
             return UnaryExpression(

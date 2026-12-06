@@ -35,7 +35,7 @@ The `debug_info` object contains:
 
 Debug metadata is optional for hand-authored bytecode, but compiler-produced source programs embed it by default. Embedded source text is limited to 8 Mi characters and the complete bytecode file is limited to 16 MiB. The verifier rejects unknown chunks, duplicate chunk entries, duplicate slots, invalid names/types, and slots outside their owning chunk. Metadata is informational and does not affect VM execution semantics.
 
-The serializer writes version 9 by default and reads versions 1–8 using their original schemas. Version 4 adds primitive typed-array instructions; version 5 adds nominal structs, unit enums, and intrinsic standard-library CALL targets; version 6 adds typed enum payload construction and pattern matching; version 7 adds recursive/nominal typed-array construction; version 8 adds first-class function values and lexical closures; version 9 adds function effect rows and entry-point capability requirements. The reader and verifier accept versions 1 through 9. Constants are tagged as int, float, bool, or string; non-finite floats are forbidden. JSON keys must be unique.
+The serializer writes version 10 by default and reads versions 1–9 using their original schemas. Version 4 adds primitive typed-array instructions; version 5 adds nominal structs, unit enums, and intrinsic standard-library CALL targets; version 6 adds typed enum payload construction and pattern matching; version 7 adds recursive/nominal typed-array construction; version 8 adds first-class function values and lexical closures; version 9 adds function effect rows and entry-point capability requirements; version 10 adds structured task metadata and task-scope instructions. The reader and verifier accept versions 1 through 10. Constants are tagged as int, float, bool, or string; non-finite floats are forbidden. JSON keys must be unique.
 
 ## 2. Code Chunks and Frames
 
@@ -45,7 +45,7 @@ A code chunk contains:
 - `local_count`: number of local slots
 - `instructions`: ordered instruction array
 
-For a function chunk in versions 2–7, arity equals the explicit parameter signature length. In versions 8–9, arity equals the explicit parameter count plus the hidden capture count. Explicit parameters occupy the first slots; hidden captures follow them in capture_types order. Other locals use the remaining zero-based slots.
+For a function chunk in versions 2–7, arity equals the explicit parameter signature length. In versions 8–10, arity equals the explicit parameter count plus the hidden capture count. Explicit parameters occupy the first slots; hidden captures follow them in capture_types order. Other locals use the remaining zero-based slots.
 
 Version 1 modules contain only the main chunk. Version 2–9 modules contain one main chunk and zero or more function chunks.
 
@@ -193,3 +193,44 @@ Version 6 adds:
 | ENUM_GET | Enum`|`Variant`|`index`|`type | 0 | Extract one payload position after validating enum type, active variant, index, and runtime payload type |
 
 The constructor schema is bounded and names a nominal enum, a variant identifier, and an ordered payload type list. Pattern tests and payload access operands are also validated before stack analysis. Runtime extraction checks the active case again so untrusted bytecode cannot read from a different variant. These new opcodes are rejected in versions 1–5.
+
+
+### Version 10 Structured Concurrency
+
+Bytecode v10 adds structured task metadata and five VM instructions. Earlier
+container/function schemas are not rewritten: versions 1–9 retain their
+original decoding rules and remain readable by the v10 serializer/verifier.
+
+The BytecodeFunction.is_task metadata field is a strict boolean present in
+v10 function records. It marks a callable as a task target; the verifier
+rejects ordinary CALL and MAKE_CLOSURE operations targeting such a
+function. Task functions cannot carry closure captures or expose task handles
+through parameter or return signatures. Debug-local metadata may represent an
+owned handle as Task<T> (including Task<void>).
+
+| Opcode | Operand | Stack effect | Behavior |
+|---|---|---:|---|
+| TASK_SCOPE_ENTER | none | 0 | Begin a lexical task scope owned by the current VM frame |
+| TASK_SCOPE_EXIT | none | 0 | Join pending children in deterministic FIFO order and close the scope |
+| TASK_SPAWN | task function name | 1 - arity | Pop target arguments and push an opaque Task<T> handle |
+| TASK_AWAIT | task result type | -1 for void; otherwise 0 | Pop a matching handle, join it, and push its result when non-void |
+| TASK_CANCEL | none | -1 | Pop a handle and cancel it if it has not started |
+
+The verifier requires these operations to appear only in v10 modules. It
+checks task targets, arities, operand kinds, result types, stack heights, and
+consistent task-scope depth across control-flow merges. A main chunk cannot
+halt with an unclosed scope. Function returns may unwind scopes owned by that
+function; runtime unwinding joins or cancels the remaining children according
+to the task failure/cancellation rules.
+
+Effect inference treats TASK_SPAWN as a call-graph edge, so effects from a
+spawned child contribute to the enclosing function and module entry-point
+effect rows. The VM checks the inherited host capability policy at spawn and
+at child execution. Task handles are opaque runtime-only values and are not
+serialized as live execution state.
+
+The Python VM implements deterministic FIFO run-to-completion scheduling at
+await/scope-exit boundaries. This is cooperative scheduling, not parallel
+execution. The Native C11 backend rejects task-bearing IR explicitly in this
+phase. Bytecode v10 is emitted by the current source compiler; readers remain
+compatible with versions 1–10.

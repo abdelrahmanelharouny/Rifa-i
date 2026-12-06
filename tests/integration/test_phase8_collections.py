@@ -1,3 +1,4 @@
+from rifai.bytecode.module import FORMAT_VERSION
 from rifai.cli import main
 
 
@@ -22,6 +23,6 @@ def test_compile_command_emits_current_bytecode_v9_with_collections(tmp_path, ca
     assert main(["compile", str(source)]) == 0
     capsys.readouterr()
     module = BytecodeSerializer.read(source.with_suffix(".rbc"))
-    assert module.format_version == 9
+    assert module.format_version == FORMAT_VERSION
     assert any(instruction.opcode.value == "ARRAY_NEW_INT" for instruction in module.main.instructions)
     assert any(instruction.opcode.value == "LENGTH" for instruction in module.main.instructions)

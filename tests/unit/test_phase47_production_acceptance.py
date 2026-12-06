@@ -22,6 +22,7 @@ def test_repository_audit_has_no_internal_integrity_failures() -> None:
     statuses = {item.key: item.status for item in findings}
     assert statuses["quality.phase53_consolidation"] == "PASS"
     assert statuses["quality.phase54_effects_capabilities"] == "PASS"
+    assert statuses["quality.phase55_structured_concurrency"] == "PASS"
     assert statuses["compatibility.feature_freeze"] == "PASS"
     assert statuses["quality.regression_suites"] == "PASS"
 

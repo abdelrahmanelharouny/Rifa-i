@@ -39,6 +39,11 @@ class TokenType(str, Enum):
     TRAIT = "TRAIT"
     IMPL = "IMPL"
     MATCH = "MATCH"
+    TASK = "TASK"
+    SCOPE = "SCOPE"
+    SPAWN = "SPAWN"
+    AWAIT = "AWAIT"
+    CANCEL = "CANCEL"
 
     # Keywords — boolean literals
     TRUE = "TRUE"
@@ -108,6 +113,11 @@ KEYWORDS: Final[dict[str, TokenType]] = {
     "trait": TokenType.TRAIT,
     "impl": TokenType.IMPL,
     "match": TokenType.MATCH,
+    "task": TokenType.TASK,
+    "scope": TokenType.SCOPE,
+    "spawn": TokenType.SPAWN,
+    "await": TokenType.AWAIT,
+    "cancel": TokenType.CANCEL,
     "int": TokenType.TYPE_INT,
     "float": TokenType.TYPE_FLOAT,
     "bool": TokenType.TYPE_BOOL,

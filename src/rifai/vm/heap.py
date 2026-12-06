@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 
-from rifai.vm.runtime import ArrayValue, ClosureValue, EnumValue, HeapStatistics, RuntimeValue, StructValue
+from rifai.vm.runtime import ArrayValue, ClosureValue, EnumValue, HeapStatistics, RuntimeValue, StructValue, TaskHandle
 
 
 class ManagedHeap:
@@ -38,6 +38,8 @@ class ManagedHeap:
             return tuple(value.payloads)
         if isinstance(value, ClosureValue):
             return tuple(value.captures)
+        if isinstance(value, TaskHandle):
+            return tuple(value.arguments) + ((value.result,) if value.result is not None else ())
         return ()
 
     def _reachable_ids(self, roots: Iterable[RuntimeValue]) -> set[int]:
@@ -53,6 +55,8 @@ class ManagedHeap:
                 pending.extend(self._children(value))
             elif isinstance(value, EnumValue):
                 marked.add(identity)
+                pending.extend(self._children(value))
+            elif isinstance(value, TaskHandle):
                 pending.extend(self._children(value))
         return marked
 
@@ -70,6 +74,8 @@ class ManagedHeap:
                 self._objects[identity] = value
                 pending.extend(self._children(value))
             elif isinstance(value, EnumValue):
+                pending.extend(self._children(value))
+            elif isinstance(value, TaskHandle):
                 pending.extend(self._children(value))
         self._peak = max(self._peak, len(self._objects))
 

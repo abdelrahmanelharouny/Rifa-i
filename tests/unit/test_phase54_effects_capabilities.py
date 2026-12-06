@@ -53,7 +53,7 @@ def _write_policy(root: Path) -> CapabilityPolicy:
     )
 
 
-def test_effect_rows_are_inferred_and_written_to_bytecode_v9() -> None:
+def test_effect_rows_are_inferred_and_written_to_bytecode_v9_or_newer() -> None:
     compiled = _compile(
         """
 fn load_secret(path: string) -> string!{FileRead} {
@@ -65,7 +65,7 @@ print(content);
     )
 
     module = compiled.module
-    assert module.format_version == EFFECTS_FORMAT_VERSION
+    assert module.format_version >= EFFECTS_FORMAT_VERSION
     assert "FileRead" in module.required_effects
     assert "ConsoleWrite" in module.required_effects
     loader = next(item for item in module.functions if item.name == "load_secret")

@@ -16,7 +16,8 @@ ALGEBRAIC_TYPES_FORMAT_VERSION = 6
 GENERIC_TYPES_FORMAT_VERSION = 7
 CLOSURES_FORMAT_VERSION = 8
 EFFECTS_FORMAT_VERSION = 9
-FORMAT_VERSION = EFFECTS_FORMAT_VERSION
+TASKS_FORMAT_VERSION = 10
+FORMAT_VERSION = TASKS_FORMAT_VERSION
 MAGIC = b"RIFAI-RBC\n"
 
 Constant = int | float | bool | str
@@ -75,8 +76,8 @@ class BytecodeModule:
     main: CodeChunk
     source_name: str | None = None
     # Hand-authored modules remain on the latest fully specified legacy format
-    # unless the caller explicitly opts into v9 effect metadata. The source
-    # compiler always supplies FORMAT_VERSION (v9) through IR lowering.
+    # unless the caller explicitly opts into v9 effect or v10 task metadata.
+    # The source compiler always supplies the current FORMAT_VERSION.
     format_version: int = CLOSURES_FORMAT_VERSION
     functions: tuple[BytecodeFunction, ...] = ()
     debug_info: BytecodeDebugInfo | None = None

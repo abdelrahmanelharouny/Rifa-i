@@ -8,8 +8,6 @@ from typing import Iterable
 from rifai.errors.diagnostics import Diagnostic, DiagnosticPhase
 from rifai.frontend.ast_nodes import (
     ASTNode,
-    ActorAskExpression,
-    ActorSendExpression,
     AssignmentStatement,
     FunctionCallExpression,
     FunctionDeclaration,

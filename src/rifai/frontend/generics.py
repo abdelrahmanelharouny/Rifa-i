@@ -18,6 +18,8 @@ from rifai.frontend.ast_nodes import (
     Statement, StructDeclaration, TraitMethodSignature, TypeAnnotation, TypeApplicationExpression, UnaryExpression,
     VariableDeclaration, VariableExpression, WhileStatement, TraitDeclaration,
     TraitImplementation,
+    ActorDeclaration, ActorMethodDeclaration, ActorAskExpression, ActorSendExpression,
+    ActorStateField, StructField,
 )
 from rifai.frontend.tokens import Token, TokenType
 from rifai.frontend.types import type_from_name
@@ -73,6 +75,9 @@ class GenericSpecializer:
         self._method_return_types: dict[tuple[str, str], str] = {}
         self._associated_type_bindings: dict[tuple[str, str], dict[str, str]] = {}
         self._trait_method_functions: list[FunctionDeclaration] = []
+        self._actors: dict[str, ActorDeclaration] = {}
+        self._actor_state_structs: list[StructDeclaration] = []
+        self._actor_method_functions: list[FunctionDeclaration] = []
         self._current_return_type: str | None = None
 
     def specialize(self, program: Program) -> GenericSpecializationResult:
@@ -98,6 +103,10 @@ class GenericSpecializer:
                 self._enum_type_names.add(declaration.name)
                 if declaration.type_parameters:
                     self._generic_enums[declaration.name] = declaration
+            elif isinstance(declaration, ActorDeclaration):
+                if declaration.name in self._actors:
+                    self._error(SourceSpan.from_token(declaration.name_token), f"Duplicate actor declaration '{declaration.name}'.")
+                self._actors[declaration.name] = declaration
             elif isinstance(declaration, TraitDeclaration):
                 if declaration.name in self._custom_traits:
                     self._error(SourceSpan.from_token(declaration.name_token),
@@ -105,7 +114,8 @@ class GenericSpecializer:
                 self._custom_traits.add(declaration.name)
                 self._trait_declarations[declaration.name] = declaration
 
-        self._reserved_names = set(self._functions) | self._nominal_names | self._custom_traits
+        self._prepare_actors()
+        self._reserved_names = set(self._functions) | self._nominal_names | self._custom_traits | set(self._actors) | {function.name for function in self._actor_method_functions}
         for trait_name, trait_declaration in self._trait_declarations.items():
             if (
                 trait_name in self._functions
@@ -156,10 +166,14 @@ class GenericSpecializer:
                 rewritten.append(self._rewrite_enum_declaration(declaration, {}))
             elif isinstance(declaration, (TraitDeclaration, TraitImplementation)):
                 continue
+            elif isinstance(declaration, ActorDeclaration):
+                rewritten.append(self._specialize_actor_metadata(declaration))
             else:
                 rewritten.append(self._rewrite_statement(declaration, globals_, {}))
 
+        rewritten.extend(self._rewrite_function(method) for method in self._actor_method_functions)
         rewritten.extend(self._rewrite_function(method) for method in self._trait_method_functions)
+        rewritten.extend(self._actor_state_structs)
 
         if self._diagnostics:
             return GenericSpecializationResult(program, tuple(self._diagnostics))
@@ -659,6 +673,8 @@ class GenericSpecializer:
         )
 
     def _is_known_concrete_type(self, name: str) -> bool:
+        if name.startswith('Actor<') and name.endswith('>'):
+            return name[6:-1] in self._actors
         base, arguments, rank = self._parse_type_shape(name)
         if rank:
             return self._is_known_concrete_type(base + (("<" + ",".join(arguments) + ">") if arguments else ""))
@@ -698,6 +714,8 @@ class GenericSpecializer:
         """Prove that a concrete aggregate is explicitly opted into safe copying."""
         if type_name in {"int", "float", "bool", "string"}:
             return True, "primitive values are transferable by value"
+        if type_name.startswith('Actor<') and type_name.endswith('>'):
+            return (type_name[6:-1] in self._actors, "actor references are local-system capabilities")
 
         if not isinstance(type_name, str) or not type_name or type_name == "void":
             return False, "void and unresolved types are not transferable"
@@ -847,6 +865,12 @@ class GenericSpecializer:
         substitutions: dict[str, str],
     ) -> str:
         """Resolve type variables and create concrete nominal generic instances."""
+        if name.startswith('Actor<') and name.endswith('>'):
+            actor_name = name[6:-1]
+            if actor_name in self._actors:
+                return name
+            self._error(span, f"Unknown actor type '{actor_name}'.")
+            return name
         function_signature = self._parse_function_signature(name)
         if function_signature is not None:
             parameters, return_type, effects = function_signature

@@ -594,3 +594,37 @@ fn create() -> Actor<Counter> !{} {
         and "State" in item.message
         for item in result.diagnostics
     )
+
+
+
+def test_sendable_aggregates_can_carry_same_system_actor_references() -> None:
+    compiled = _compile(
+        """
+actor Worker {
+    state total: int = 0;
+    fn add(self: Self, amount: int) -> void {
+        self.total = self.total + amount;
+    }
+    fn current(self: Self) -> int { return self.total; }
+}
+struct Delivery {
+    primary: Actor<Worker>,
+    replicas: Actor<Worker>[],
+}
+impl Sendable for Delivery;
+actor Broker {
+    state forwarded: int = 0;
+    fn forward(self: Self, delivery: Delivery, amount: int) -> void {
+        self.forwarded = self.forwarded + 1;
+        send delivery.primary.add(amount);
+        send delivery.replicas[0].add(amount);
+    }
+}
+let worker = spawn Worker();
+let broker = spawn Broker();
+let delivery = Delivery(worker, [worker]);
+send broker.forward(delivery, 4);
+print(ask worker.current());
+"""
+    )
+    assert VirtualMachine().execute(compiled.module).output == ("8",)

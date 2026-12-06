@@ -115,7 +115,7 @@ def test_task_failure_propagates_to_awaiting_parent() -> None:
         """
 task fn fail() -> int {
     print("started");
-    return 10 / 0;
+    return 10 % 0;
 }
 scope {
     let handle: Task<int> = spawn fail();

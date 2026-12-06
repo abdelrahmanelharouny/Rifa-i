@@ -348,6 +348,21 @@ class EffectAnalyzer:
         def scan_scope(root: ASTNode, owner: str | None) -> tuple[set[str], set[str]]:
             effects: set[str] = set()
             calls: set[str] = set()
+            # Collect actor message edges in a dedicated pass. These source
+            # expressions carry a nested MethodCallExpression, not a normal
+            # FunctionCallExpression, so keep their effect propagation explicit.
+            for message in _walk_nodes(root, skip_lambdas=True):
+                if not isinstance(message, (ActorAskExpression, ActorSendExpression)):
+                    continue
+                effects.add("State")
+                actor_method = semantic.actor_method_bindings.get(id(message.call))
+                if actor_method is None or not actor_method.function_name:
+                    effects.update(_DYNAMIC_EFFECTS)
+                elif actor_method.function_name in units:
+                    calls.add(actor_method.function_name)
+                else:
+                    effects.update(_DYNAMIC_EFFECTS)
+
             for node in _walk_nodes(root, skip_lambdas=True):
                 if isinstance(node, PrintStatement):
                     effects.add("ConsoleWrite")
@@ -418,22 +433,6 @@ class EffectAnalyzer:
                         )
                         effects.update(stated)
                         if unknown:
-                            effects.update(_DYNAMIC_EFFECTS)
-                elif isinstance(node, (ActorAskExpression, ActorSendExpression)):
-                    # The wrapper node is the stable source-level representation
-                    # of an actor message. Resolve its contained method call here
-                    # rather than relying on generic traversal of its receiver.
-                    effects.add("State")
-                    actor_method = semantic.actor_method_bindings.get(id(node.call))
-                    if actor_method is None:
-                        # A validated actor message must have a handler binding.
-                        # Fail closed if the semantic binding is unexpectedly absent.
-                        effects.update(_DYNAMIC_EFFECTS)
-                    else:
-                        target_name = actor_method.function_name
-                        if target_name in units:
-                            calls.add(target_name)
-                        else:
                             effects.update(_DYNAMIC_EFFECTS)
                 elif isinstance(node, MethodCallExpression):
                     # Trait dispatch can hide the concrete implementation at this

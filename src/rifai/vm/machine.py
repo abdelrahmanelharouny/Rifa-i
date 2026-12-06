@@ -6,7 +6,7 @@ from collections.abc import Callable, Mapping
 import os
 from pathlib import Path
 import tempfile
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import math
 import re
 
@@ -18,9 +18,11 @@ from rifai.capabilities import CapabilityError, CapabilityPolicy
 from rifai.stdlib import BUILTIN_ARITIES, FILE_IO_FUNCTIONS
 from rifai.vm.heap import ManagedHeap
 from rifai.vm.observability import RuntimeProfiler
+from rifai.vm.tasks import TaskExecutionError, TaskScheduler
 from rifai.vm.runtime import (
     ArrayValue,
     ClosureValue,
+    TaskHandle,
     StructValue,
     EnumValue,
     BytecodeValidationError,
@@ -149,6 +151,7 @@ class VirtualMachine:
         gc_threshold: int = 512,
         gc_enabled: bool = True,
         enable_superinstructions: bool = True,
+        max_task_depth: int = 64,
     ) -> None:
         limits = {
             "max_steps": max_steps,
@@ -159,6 +162,7 @@ class VirtualMachine:
             "max_integer_bits": max_integer_bits,
             "max_array_items": max_array_items,
             "max_file_bytes": max_file_bytes,
+            "max_task_depth": max_task_depth,
         }
         for name, value in limits.items():
             if type(value) is not int or value < 1:
@@ -170,6 +174,8 @@ class VirtualMachine:
         self.max_output_chars = max_output_chars
         self.max_integer_bits = max_integer_bits
         self.max_array_items = max_array_items
+        self.max_task_depth = max_task_depth
+        self._task_depth = 0
         if type(allow_file_io) is not bool:
             raise ValueError("allow_file_io must be a boolean.")
         if capabilities is not None:
@@ -443,6 +449,7 @@ class VirtualMachine:
         functions: dict[str, BytecodeFunction] = {
             function.name: function for function in module.functions
         }
+        scheduler = TaskScheduler()
 
         def prepare_execution_stream(chunk: CodeChunk) -> tuple[_RuntimeInstruction, ...]:
             """Build a private dispatch stream without changing serialized bytecode.
@@ -697,6 +704,7 @@ class VirtualMachine:
             profiler._begin(module.source_name)
 
         def fault(message: str, instruction: Instruction) -> VMRuntimeError:
+            scheduler.cancel_all()
             location = instruction.location
             stack_frames: list[RuntimeStackFrame] = []
             for index, active_frame in enumerate(frames):

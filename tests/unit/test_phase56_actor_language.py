@@ -614,17 +614,18 @@ struct Delivery {
 impl Sendable for Delivery;
 actor Broker {
     state forwarded: int = 0;
-    fn forward(self: Self, delivery: Delivery, amount: int) -> void {
+    fn forward(self: Self, delivery: Delivery, amount: int) -> int {
         self.forwarded = self.forwarded + 1;
         send delivery.primary.add(amount);
         send delivery.replicas[0].add(amount);
+        return self.forwarded;
     }
 }
 let worker = spawn Worker();
 let broker = spawn Broker();
 let delivery = Delivery(worker, [worker]);
-send broker.forward(delivery, 4);
+print(ask broker.forward(delivery, 4));
 print(ask worker.current());
 """
     )
-    assert VirtualMachine().execute(compiled.module).output == ("8",)
+    assert VirtualMachine().execute(compiled.module).output == ("1", "8")

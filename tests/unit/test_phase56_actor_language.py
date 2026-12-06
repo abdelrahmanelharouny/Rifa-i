@@ -462,8 +462,7 @@ print(await pending);
 
 
 def test_actor_message_effects_flow_into_caller_and_bytecode_metadata() -> None:
-    compiled = Compiler(optimize=False).compile(
-        """
+    source = """
 actor Reader {
     state reads: int = 0;
     fn load(self: Self, path: string) -> string {
@@ -475,7 +474,49 @@ fn request(reader: Actor<Reader>, path: string) -> string {
 }
 let reader = spawn Reader();
 let value = ask reader.load("private.txt");
-""",
+"""
+    # Inspect the binding path separately from final compilation so this test
+    # distinguishes AST traversal, semantic binding, and call-graph propagation.
+    from rifai.frontend.ast_nodes import ActorAskExpression, FunctionDeclaration
+    from rifai.frontend.effect_system import EffectAnalyzer, _walk_nodes
+    from rifai.frontend.generics import GenericSpecializer
+    from rifai.frontend.lexer import Lexer
+    from rifai.frontend.parser import Parser
+    from rifai.frontend.semantic import SemanticAnalyzer
+
+    lexed = Lexer(source).scan_tokens()
+    assert not lexed.has_errors, lexed.diagnostics
+    parsed = Parser(lexed.tokens).parse()
+    assert not parsed.has_errors, parsed.diagnostics
+    specialized = GenericSpecializer().specialize(parsed.program)
+    assert specialized.is_valid, specialized.diagnostics
+    semantic = SemanticAnalyzer().analyze(specialized.program)
+    assert semantic.is_valid, semantic.diagnostics
+
+    request_decl = next(
+        item for item in specialized.program.declarations
+        if isinstance(item, FunctionDeclaration) and item.name == "request"
+    )
+    actor_asks = [
+        item for item in _walk_nodes(request_decl.body)
+        if isinstance(item, ActorAskExpression)
+    ]
+    assert len(actor_asks) == 1
+    method = semantic.actor_method_bindings.get(id(actor_asks[0].call))
+    assert method is not None
+    assert method.function_name
+    handler_names = {
+        item.name for item in specialized.program.declarations
+        if isinstance(item, FunctionDeclaration)
+    }
+    assert method.function_name in handler_names
+
+    effect_analysis = EffectAnalyzer().analyze(specialized.program, semantic)
+    inferred = dict(effect_analysis.function_effects)
+    assert {"FileRead", "State"}.issubset(set(inferred["request"]))
+
+    compiled = Compiler(optimize=False).compile(
+        source,
         source_name="actor-effect-propagation.rif",
     )
     assert compiled.is_success, compiled.diagnostics

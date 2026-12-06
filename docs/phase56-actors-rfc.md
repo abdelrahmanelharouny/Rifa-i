@@ -85,8 +85,11 @@ capability that remains bound to one ActorSystem. Closures, tasks, futures,
 unknown Python objects, cyclic graphs, and resource-limit violations fail
 closed.
 
-The runtime checks are authoritative at the host boundary. They do not amount
-to a compiler-proven Sendable trait for Rifa'i source types.
+The runtime exposes classify_sendability() with IMMUTABLE, COPIED,
+ACTOR_REFERENCE, and UNSENDABLE outcomes, and is_sendable() uses the exact same
+validation as the copy operation. The runtime checks are authoritative at the
+host boundary. They do not amount to a compiler-proven Sendable trait for
+Rifa'i source types.
 
 ## Explicit implementation boundary
 

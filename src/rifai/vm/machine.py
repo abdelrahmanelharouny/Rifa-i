@@ -1090,7 +1090,10 @@ class VirtualMachine:
                 push(globals_[instruction.operand], instruction)
             elif opcode is Opcode.STORE_GLOBAL:
                 require_capability("State", instruction)
-                globals_[instruction.operand] = pop(instruction)
+                value = pop(instruction)
+                if isinstance(value, TaskHandle):
+                    raise fault("Task handles cannot escape their owning scope through global state.", instruction)
+                globals_[instruction.operand] = value
             elif opcode in _ARRAY_OPCODE_TYPES or opcode is Opcode.ARRAY_NEW_TYPED:
                 if opcode is Opcode.ARRAY_NEW_TYPED:
                     element_type, count_text = instruction.operand.rsplit("|", 1)
@@ -1349,7 +1352,10 @@ class VirtualMachine:
                 push((left and right) if opcode is Opcode.AND else (left or right), instruction)
             elif opcode is Opcode.PRINT:
                 require_capability("ConsoleWrite", instruction)
-                rendered = format_value(pop(instruction))
+                value = pop(instruction)
+                if isinstance(value, TaskHandle):
+                    raise fault("Task handles are not printable values.", instruction)
+                rendered = format_value(value)
                 if output_chars + len(rendered) > self.max_output_chars:
                     raise fault(
                         f"Captured output limit ({self.max_output_chars} characters) exceeded.",

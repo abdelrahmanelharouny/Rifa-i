@@ -12,6 +12,9 @@ import tempfile
 from rifai.bytecode.chunk import BytecodeFunction, CodeChunk
 from rifai.bytecode.instructions import Instruction, Opcode, SourceLocation
 from rifai.bytecode.module import (
+    ActorDefinition,
+    ActorFieldDefinition,
+    ActorMethodDefinition,
     BytecodeDebugInfo,
     BytecodeDebugLocal,
     BytecodeModule,
@@ -22,6 +25,7 @@ from rifai.bytecode.module import (
     CLOSURES_FORMAT_VERSION,
     EFFECTS_FORMAT_VERSION,
     TASKS_FORMAT_VERSION,
+    ACTORS_FORMAT_VERSION,
     DEBUG_INFO_FORMAT_VERSION,
     FORMAT_VERSION,
     FUNCTIONS_FORMAT_VERSION,
@@ -64,6 +68,84 @@ def _constant_from_json(raw: object) -> int | float | bool | str:
     if kind == "string" and isinstance(value, str):
         return value
     raise BytecodeFormatError("Constant entry type and value do not match.")
+
+
+
+def _actor_default_to_json(value: object) -> dict[str, object]:
+    if isinstance(value, tuple):
+        return {"kind": "array", "items": [_constant_to_json(item) for item in value]}
+    return {"kind": "scalar", "value": _constant_to_json(value)}
+
+
+def _actor_default_from_json(raw: object) -> object:
+    if not isinstance(raw, dict):
+        raise BytecodeFormatError("Actor field default must be an object.")
+    if set(raw) == {"kind", "value"} and raw["kind"] == "scalar":
+        return _constant_from_json(raw["value"])
+    if set(raw) == {"kind", "items"} and raw["kind"] == "array" and isinstance(raw["items"], list):
+        return tuple(_constant_from_json(item) for item in raw["items"])
+    raise BytecodeFormatError("Actor field default has an invalid structure.")
+
+
+def _actor_to_json(actor: ActorDefinition) -> dict[str, object]:
+    if not isinstance(actor, ActorDefinition):
+        raise BytecodeFormatError("Actor metadata entry must be an ActorDefinition.")
+    return {
+        "name": actor.name,
+        "state_type": actor.state_type,
+        "fields": [
+            {"name": item.name, "type": item.type_name, "default": _actor_default_to_json(item.default_value)}
+            for item in actor.fields
+        ],
+        "methods": [
+            {
+                "name": item.name,
+                "function": item.function_name,
+                "parameters": list(item.parameter_types),
+                "return": item.return_type,
+                "effects": list(item.effects),
+            }
+            for item in actor.methods
+        ],
+    }
+
+
+def _actor_from_json(raw: object) -> ActorDefinition:
+    if not isinstance(raw, dict) or set(raw) != {"name", "state_type", "fields", "methods"}:
+        raise BytecodeFormatError("Malformed actor metadata.")
+    name = raw["name"]
+    state_type = raw["state_type"]
+    raw_fields = raw["fields"]
+    raw_methods = raw["methods"]
+    if not isinstance(name, str) or not isinstance(state_type, str):
+        raise BytecodeFormatError("Actor name and state_type must be strings.")
+    if not isinstance(raw_fields, list) or not raw_fields:
+        raise BytecodeFormatError("Actor fields must be a non-empty array.")
+    if not isinstance(raw_methods, list) or not raw_methods:
+        raise BytecodeFormatError("Actor methods must be a non-empty array.")
+    fields: list[ActorFieldDefinition] = []
+    for item in raw_fields:
+        if not isinstance(item, dict) or set(item) != {"name", "type", "default"}:
+            raise BytecodeFormatError("Malformed actor state field.")
+        if not isinstance(item["name"], str) or not isinstance(item["type"], str):
+            raise BytecodeFormatError("Actor state field name and type must be strings.")
+        fields.append(ActorFieldDefinition(item["name"], item["type"], _actor_default_from_json(item["default"])))
+    methods: list[ActorMethodDefinition] = []
+    for item in raw_methods:
+        if not isinstance(item, dict) or set(item) != {"name", "function", "parameters", "return", "effects"}:
+            raise BytecodeFormatError("Malformed actor message method.")
+        if not isinstance(item["name"], str) or not isinstance(item["function"], str):
+            raise BytecodeFormatError("Actor method names must be strings.")
+        if not isinstance(item["parameters"], list) or any(not isinstance(value, str) for value in item["parameters"]):
+            raise BytecodeFormatError("Actor method parameters must be a string array.")
+        if not isinstance(item["return"], str):
+            raise BytecodeFormatError("Actor method return type must be a string.")
+        if not isinstance(item["effects"], list) or any(not isinstance(value, str) for value in item["effects"]):
+            raise BytecodeFormatError("Actor method effects must be a string array.")
+        methods.append(ActorMethodDefinition(
+            item["name"], item["function"], tuple(item["parameters"]), item["return"], tuple(item["effects"])
+        ))
+    return ActorDefinition(name, state_type, tuple(fields), tuple(methods))
 
 
 def _location_to_json(location: SourceLocation | None) -> dict[str, int] | None:
@@ -485,7 +567,7 @@ class BytecodeSerializer:
             ALGEBRAIC_TYPES_FORMAT_VERSION,
             GENERIC_TYPES_FORMAT_VERSION, CLOSURES_FORMAT_VERSION,
             EFFECTS_FORMAT_VERSION,
-            TASKS_FORMAT_VERSION,
+            TASKS_FORMAT_VERSION, ACTORS_FORMAT_VERSION,
         ):
             raise BytecodeFormatError(
                 f"Cannot write bytecode version {module.format_version}; "
@@ -496,6 +578,8 @@ class BytecodeSerializer:
         if module.format_version < DEBUG_INFO_FORMAT_VERSION and module.debug_info is not None:
             raise BytecodeFormatError("Embedded debug metadata requires bytecode version 3.")
         allowed_effects = {"ConsoleWrite", "FileRead", "FileWrite", "State"}
+        if module.format_version < ACTORS_FORMAT_VERSION and module.actor_definitions:
+            raise BytecodeFormatError("Actor metadata requires bytecode version 11.")
         if module.format_version < EFFECTS_FORMAT_VERSION and (
             module.required_effects or any(function.effects for function in module.functions)
         ):
@@ -516,6 +600,8 @@ class BytecodeSerializer:
                 "constants": [_constant_to_json(value) for value in module.constants],
                 "main": _chunk_to_json(module.main),
             }
+            if module.format_version >= ACTORS_FORMAT_VERSION:
+                payload["actors"] = [_actor_to_json(item) for item in module.actor_definitions]
             if module.format_version >= EFFECTS_FORMAT_VERSION:
                 payload["required_effects"] = list(module.required_effects)
             if module.format_version >= FUNCTIONS_FORMAT_VERSION:
@@ -581,7 +667,7 @@ class BytecodeSerializer:
             ALGEBRAIC_TYPES_FORMAT_VERSION,
             GENERIC_TYPES_FORMAT_VERSION, CLOSURES_FORMAT_VERSION,
             EFFECTS_FORMAT_VERSION,
-            TASKS_FORMAT_VERSION,
+            TASKS_FORMAT_VERSION, ACTORS_FORMAT_VERSION,
         ):
             raise BytecodeFormatError(
                 f"Unsupported bytecode version {version!r}; supported versions are 1 through 10."
@@ -594,6 +680,8 @@ class BytecodeSerializer:
             expected_fields.add("debug_info")
         if version >= EFFECTS_FORMAT_VERSION:
             expected_fields.add("required_effects")
+        if version >= ACTORS_FORMAT_VERSION:
+            expected_fields.add("actors")
         if set(payload) != expected_fields:
             raise BytecodeFormatError("Bytecode module has an invalid top-level structure.")
         if payload["magic"] != "RIFAI":
@@ -636,6 +724,10 @@ class BytecodeSerializer:
             or set(raw_required_effects) - allowed_effects
         ):
             raise BytecodeFormatError("Module required_effects must be a sorted array of known effects.")
+        raw_actors = payload.get("actors", [])
+        if not isinstance(raw_actors, list):
+            raise BytecodeFormatError("Actor metadata must be an array.")
+        actors = tuple(_actor_from_json(item) for item in raw_actors)
         return BytecodeModule(
             constants=constants,
             main=main,
@@ -644,6 +736,7 @@ class BytecodeSerializer:
             functions=functions,
             debug_info=debug_info,
             required_effects=tuple(raw_required_effects),
+            actor_definitions=actors,
         )
 
     @classmethod

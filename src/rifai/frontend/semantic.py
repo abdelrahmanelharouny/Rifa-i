@@ -1252,10 +1252,10 @@ class SemanticAnalyzer:
 
     def _capture_if_needed(self, symbol: VariableSymbol) -> VariableSymbol:
         """Forward an outer symbol through every intervening closure environment."""
+        if not self._lambda_contexts or symbol.is_global:
+            return symbol
         if self._contains_task_type(symbol.rifai_type):
             self._error(symbol.declaration_span, "Task handles cannot be captured by closures.")
-            return symbol
-        if not self._lambda_contexts or symbol.is_global:
             return symbol
         captured = symbol
         for context in self._lambda_contexts:

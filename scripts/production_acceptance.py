@@ -272,7 +272,7 @@ def collect_findings(
     ]
     missing_tests = [item for item in required_tests if not (root / item).is_file()]
     if not missing_tests:
-        add("quality.regression_suites", "PASS", "repository", "TwinSpec, security, observability, performance, production-acceptance, Phase 51 collections, Phase 52/53 Assurance/consolidation, Phase 54 effect/capability, and Phase 55 structured-concurrency regressions are present.")
+        add("quality.regression_suites", "PASS", "repository", "TwinSpec, security, observability, performance, production-acceptance, Phase 51 collections, Phase 52/53 Assurance/consolidation, Phase 54 effect/capability, Phase 55 structured-concurrency, and Phase 56 actor-isolation regressions are present.")
     else:
         add("quality.regression_suites", "FAIL", "repository", f"Missing regression suites: {missing_tests}")
 
@@ -429,6 +429,51 @@ def collect_findings(
             "FAIL",
             "repository",
             "One or more Phase 55 task typing, scheduler, VM, effect/capability, Bytecode v10, Native boundary, regression, or documentation integrations are missing.",
+        )
+
+
+    actor_runtime = _read(root, "src/rifai/vm/actors.py") or ""
+    actor_vm_exports = _read(root, "src/rifai/vm/__init__.py") or ""
+    actor_package_exports = _read(root, "src/rifai/__init__.py") or ""
+    actor_guide = _read(root, "docs/actor-model.md") or ""
+    actor_rfc = _read(root, "docs/phase56-actors-rfc.md") or ""
+    actor_report = _read(root, "docs/phase56-report.md") or ""
+    actor_tests = root / "tests/unit/test_phase56_actors.py"
+    sendable_compiler = _read(root, "src/rifai/frontend/generics.py") or ""
+    sendable_tests = root / "tests/unit/test_phase56_sendable.py"
+    phase56_ok = (
+        "class ActorSystem" in actor_runtime
+        and "class ActorRef" in actor_runtime
+        and "class ActorFuture" in actor_runtime
+        and "class ActorTransition" in actor_runtime
+        and "def copy_for_transfer" in actor_runtime
+        and "def classify_sendability" in actor_runtime
+        and "ActorBackpressureError" in actor_runtime
+        and "ActorStatus.FAILED" in actor_runtime
+        and "ActorSystem" in actor_vm_exports
+        and "ActorSystem" in actor_package_exports
+        and actor_tests.is_file()
+        and "def _sendable_type_details" in sendable_compiler
+        and 'constraint == "Sendable"' in sendable_compiler
+        and sendable_tests.is_file()
+        and bool(actor_guide)
+        and bool(actor_rfc)
+        and bool(actor_report)
+        and "source-language integration is not complete" in actor_report
+    )
+    if phase56_ok:
+        add(
+            "quality.phase56_actor_runtime_isolation",
+            "PASS",
+            "repository",
+            "Deterministic ActorSystem, bounded FIFO mailboxes, request/reply, lifecycle/failure handling, fail-closed runtime copying, compiler-checked Sendable aggregate opt-in, Phase 56 runtime/compiler tests and docs, and explicit actor-syntax boundary are present.",
+        )
+    else:
+        add(
+            "quality.phase56_actor_runtime_isolation",
+            "FAIL",
+            "repository",
+            "One or more Phase 56 ActorSystem, isolation, lifecycle, compiler Sendable, exports, regression, or documentation requirements are missing.",
         )
 
     release_docs = _read(root, "docs/release-process.md") or ""

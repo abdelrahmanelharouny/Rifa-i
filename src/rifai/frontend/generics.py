@@ -110,6 +110,7 @@ class GenericSpecializer:
             if (
                 trait_name in self._functions
                 or trait_name in self._nominal_names
+                or trait_name == "Sendable"
                 or trait_name.startswith(_TRAIT_PREFIX)
                 or type_from_name(trait_name) is not None
             ):
@@ -305,6 +306,28 @@ class GenericSpecializer:
             trait_name = declaration.trait_name
             concrete_type = declaration.type_annotation.name
             trait = self._trait_declarations.get(trait_name)
+            if trait_name == "Sendable":
+                if not self._is_known_concrete_type(concrete_type) or concrete_type == "void":
+                    self._error(
+                        declaration.type_annotation.span,
+                        f"Sendable implementation target '{concrete_type}' is not a known concrete value type.",
+                    )
+                    continue
+                if declaration.methods or declaration.associated_types:
+                    self._error(
+                        declaration.span,
+                        "Sendable is a built-in marker capability and cannot define methods or associated types.",
+                    )
+                    continue
+                implementation_key = ("Sendable", self._canonical_type_name(concrete_type))
+                if implementation_key in self._trait_implementations:
+                    self._error(
+                        declaration.span,
+                        f"Duplicate implementation of trait 'Sendable' for '{concrete_type}'.",
+                    )
+                    continue
+                self._trait_implementations.add(implementation_key)
+                continue
             if trait is None:
                 self._error(declaration.span, f"Unknown trait '{trait_name}' in implementation.")
                 continue
@@ -472,6 +495,19 @@ class GenericSpecializer:
                     self._method_dispatch[dispatch_key] = generated_name
                     self._method_return_types[dispatch_key] = return_type.name
 
+        # Validate Sendable implementations only after every marker impl has
+        # been registered, so nested aggregate order does not affect safety.
+        for declaration in program.declarations:
+            if not isinstance(declaration, TraitImplementation) or declaration.trait_name != "Sendable":
+                continue
+            concrete_type = declaration.type_annotation.name
+            is_sendable, reason = self._sendable_type_details(concrete_type)
+            if not is_sendable:
+                self._error(
+                    declaration.type_annotation.span,
+                    f"Type '{concrete_type}' cannot implement Sendable: {reason}.",
+                )
+
         # Validate generic target bounds after every impl has been registered so
         # forward trait implementations are independent of declaration order.
         for declaration in program.declarations:
@@ -501,7 +537,7 @@ class GenericSpecializer:
 
     _KNOWN_CONSTRAINTS = frozenset({
         "Numeric", "Integral", "Addable", "Comparable", "Ordered",
-        "Equatable", "Display", "Printable", "ArrayElement", "Copy",
+        "Equatable", "Display", "Printable", "ArrayElement", "Copy", "Sendable",
     })
 
     @staticmethod
@@ -634,8 +670,109 @@ class GenericSpecializer:
             or base in self._specialized_type_names
         )
 
+    def _substitute_type_name(
+        self, type_name: str, substitutions: dict[str, str]
+    ) -> str:
+        """Substitute generic type variables in nested value type names."""
+        function = self._parse_function_signature(type_name)
+        if function is not None:
+            parameters, result, effects = function
+            rewritten = tuple(self._substitute_type_name(item, substitutions) for item in parameters)
+            rewritten_result = self._substitute_type_name(result, substitutions)
+            suffix = "!{" + ",".join(effects) + "}" if effects is not None else ""
+            return "fn(" + ",".join(rewritten) + ")->" + rewritten_result + suffix
+
+        base, arguments, rank = self._parse_type_shape(type_name)
+        if base in substitutions and not arguments:
+            return substitutions[base] + "[]" * rank
+        if arguments:
+            nested = tuple(self._substitute_type_name(item, substitutions) for item in arguments)
+            return base + "<" + ",".join(nested) + ">" + "[]" * rank
+        return base + "[]" * rank
+
+    def _sendable_type_details(
+        self,
+        type_name: str,
+        visiting: set[str] | None = None,
+    ) -> tuple[bool, str]:
+        """Prove that a concrete aggregate is explicitly opted into safe copying."""
+        if type_name in {"int", "float", "bool", "string"}:
+            return True, "primitive values are transferable by value"
+
+        if not isinstance(type_name, str) or not type_name or type_name == "void":
+            return False, "void and unresolved types are not transferable"
+        if type_name.startswith("fn("):
+            return False, "function and closure values cannot cross actor boundaries"
+
+        base, arguments, rank = self._parse_type_shape(type_name)
+        if rank:
+            element = base + (("<" + ",".join(arguments) + ">") if arguments else "") + "[]" * (rank - 1)
+            return self._sendable_type_details(element, visiting)
+
+        canonical = self._canonical_type_name(type_name)
+        if visiting is None:
+            visiting = set()
+        if canonical in visiting:
+            return False, "recursive aggregate layouts are rejected by the transfer policy"
+
+        if ("Sendable", type_name) not in self._trait_implementations and (
+            "Sendable", canonical
+        ) not in self._trait_implementations:
+            return False, "aggregate types require an explicit 'impl Sendable for Type;' declaration"
+
+        descriptor = self._type_descriptors.get(type_name)
+        if descriptor is not None:
+            owner, concrete_arguments, kind = descriptor
+            template = self._structs.get(owner) or self._enums.get(owner)
+        elif arguments:
+            template = self._generic_structs.get(base) or self._generic_enums.get(base)
+            concrete_arguments = arguments
+            kind = "struct" if base in self._generic_structs else "enum" if base in self._generic_enums else ""
+        else:
+            template = self._structs.get(base) or self._enums.get(base)
+            concrete_arguments = ()
+            kind = "struct" if base in self._structs else "enum" if base in self._enums else ""
+
+        if template is None:
+            return False, "only declared structs and enums can opt into aggregate transfer"
+        parameters = getattr(template, "type_parameters", ())
+        if len(parameters) != len(concrete_arguments):
+            return False, "generic aggregate type arguments are incomplete"
+
+        substitutions = {
+            token.lexeme: argument
+            for token, argument in zip(parameters, concrete_arguments)
+        }
+        visiting.add(canonical)
+        try:
+            if kind == "struct":
+                for field in template.fields:
+                    field_type = self._substitute_type_name(field.type_annotation.name, substitutions)
+                    valid, reason = self._sendable_type_details(field_type, visiting)
+                    if not valid:
+                        return False, (
+                            f"field '{field.name}' has non-Sendable type '{field_type}' ({reason})"
+                        )
+            elif kind == "enum":
+                for variant in template.variants:
+                    for payload in variant.payload_types:
+                        payload_type = self._substitute_type_name(payload.name, substitutions)
+                        valid, reason = self._sendable_type_details(payload_type, visiting)
+                        if not valid:
+                            return False, (
+                                f"variant '{variant.name}' contains non-Sendable type "
+                                f"'{payload_type}' ({reason})"
+                            )
+            else:
+                return False, "unsupported aggregate kind"
+        finally:
+            visiting.remove(canonical)
+        return True, "all nested fields are transferable"
+
     def _satisfies_constraint(self, type_name: str, constraint: str) -> bool:
         """Evaluate a built-in static capability against one concrete type."""
+        if constraint == "Sendable":
+            return self._sendable_type_details(type_name)[0]
         if constraint in self._custom_traits:
             canonical_type = self._canonical_type_name(type_name)
             return (

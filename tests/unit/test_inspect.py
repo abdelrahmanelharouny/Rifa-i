@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 
+from rifai.bytecode.module import FORMAT_VERSION
 from rifai.inspect import inspect_source
 
 PROGRAM = """fn twice(value: int) -> int {
@@ -24,7 +25,7 @@ def test_inspect_exports_all_pipeline_stages_as_json_safe_data() -> None:
     assert snapshot["stages"]["ir_pipeline"]["passes"]
     assert snapshot["stages"]["ir_analysis"]["functions"]["<main>"]["dominators"]
     bytecode = snapshot["stages"]["bytecode"]
-    assert bytecode["format_version"] == 9
+    assert bytecode["format_version"] == FORMAT_VERSION
     assert bytecode["functions"][0]["name"] == "twice"
     assert bytecode["disassembly"].startswith("Rifa'i Bytecode")
     assert bytecode["optimization"] is not None
@@ -49,7 +50,7 @@ print(match (value) {
     snapshot = inspect_source(source, source_name="phase34-inspect.rif")
     assert snapshot["success"] is True, snapshot["diagnostics"]
     assert snapshot["stages"]["modules"]["success"] is True
-    assert snapshot["stages"]["bytecode"]["format_version"] == 9
+    assert snapshot["stages"]["bytecode"]["format_version"] == FORMAT_VERSION
 
 
 def test_inspect_reports_frontend_errors_without_claiming_success() -> None:

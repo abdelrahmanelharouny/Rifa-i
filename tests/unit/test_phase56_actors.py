@@ -12,6 +12,7 @@ from rifai.vm.actors import (
     ActorRuntimeError,
     ActorStatus,
     ActorSystem,
+    Sendability,
     ActorTerminatedError,
     ActorTransition,
 )
@@ -244,6 +245,7 @@ def test_actor_handler_cannot_reenter_or_block_the_scheduler() -> None:
             holder["system"].run_one()
         with pytest.raises(ActorRuntimeError, match="synchronously wait"):
             holder["system"].ask(holder["actor"], "nested")
+        assert holder["system"].mailbox_size(holder["actor"]) == 0
         nested_errors.append("guarded")
         return "ok"
 
@@ -266,3 +268,33 @@ def test_foreign_actor_refs_and_futures_cannot_be_used_with_another_system() -> 
         second.send(actor, "forged")
     with pytest.raises(ActorIsolationError, match="different ActorSystem"):
         second.await_result(future)
+
+
+def test_sendability_classification_uses_transfer_policy() -> None:
+    system = ActorSystem()
+    actor = system.spawn(lambda state, message: message)
+    assert system.classify_sendability(42) is Sendability.IMMUTABLE
+    assert system.classify_sendability([1, 2]) is Sendability.COPIED
+    assert system.classify_sendability(actor) is Sendability.ACTOR_REFERENCE
+    assert system.classify_sendability(object()) is Sendability.UNSENDABLE
+
+
+def test_malformed_typed_arrays_and_structs_are_rejected() -> None:
+    system = ActorSystem()
+    actor = system.spawn(lambda state, message: message)
+    malformed_array = ArrayValue("int", [1, "not-an-int"])
+    malformed_struct = StructValue("Point", {"x": "int"}, {"x": 1, "extra": 2})
+    wrong_struct_field = StructValue("Point", {"x": "int"}, {"x": "not-an-int"})
+
+    for value in (malformed_array, malformed_struct, wrong_struct_field):
+        with pytest.raises(ActorIsolationError):
+            system.send(actor, value)
+
+
+def test_transfer_limits_cover_bytes_and_tuple_width() -> None:
+    system = ActorSystem(max_bytes_length=2, max_transfer_items=3)
+    actor = system.spawn(lambda state, message: message)
+    with pytest.raises(ActorIsolationError, match="Byte string"):
+        system.send(actor, b"too long")
+    with pytest.raises(ActorIsolationError, match="Tuple"):
+        system.send(actor, (1, 2, 3, 4))

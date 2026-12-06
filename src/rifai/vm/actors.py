@@ -187,6 +187,7 @@ class ActorSystem:
         max_transfer_depth: int = 64,
         max_transfer_items: int = 100_000,
         max_string_length: int = 16 * 1024 * 1024,
+        max_bytes_length: int = 16 * 1024 * 1024,
         max_integer_bits: int = 1_000_000,
     ) -> None:
         limits = {
@@ -196,6 +197,7 @@ class ActorSystem:
             "max_transfer_depth": max_transfer_depth,
             "max_transfer_items": max_transfer_items,
             "max_string_length": max_string_length,
+            "max_bytes_length": max_bytes_length,
             "max_integer_bits": max_integer_bits,
         }
         for name, value in limits.items():
@@ -208,6 +210,7 @@ class ActorSystem:
         self.max_transfer_depth = max_transfer_depth
         self.max_transfer_items = max_transfer_items
         self.max_string_length = max_string_length
+        self.max_bytes_length = max_bytes_length
         self.max_integer_bits = max_integer_bits
 
         self._token = object()
@@ -434,7 +437,11 @@ class ActorSystem:
                 )
 
             kind = type(item)
-            if item is None or kind in (bool, bytes):
+            if item is None or kind is bool:
+                return item
+            if kind is bytes:
+                if len(item) > self.max_bytes_length:
+                    raise ActorIsolationError("Byte string exceeds the actor transfer length limit.")
                 return item
             if kind is int:
                 if item.bit_length() > self.max_integer_bits:
@@ -470,6 +477,10 @@ class ActorSystem:
                         raise ActorIsolationError("Malformed runtime array cannot cross actor boundaries.")
                     if len(item.items) > self.max_transfer_items:
                         raise ActorIsolationError("Runtime array exceeds the actor transfer item limit.")
+                    if not all(self._matches_transfer_type(value, item.element_type) for value in item.items):
+                        raise ActorIsolationError(
+                            f"Runtime array contains a value that does not match '{item.element_type}'."
+                        )
                     return ArrayValue(
                         item.element_type,
                         [visit(value, depth + 1) for value in item.items],
@@ -488,10 +499,13 @@ class ActorSystem:
                         if not isinstance(field_name, str) or not isinstance(field_type, str):
                             raise ActorIsolationError("Malformed runtime struct schema.")
                         copied_types[field_name] = field_type
+                    if set(item.fields) != set(copied_types):
+                        raise ActorIsolationError("Runtime struct fields do not match its declared schema.")
                     for field_name, field_value in item.fields.items():
-                        if field_name not in copied_types:
+                        expected_type = copied_types[field_name]
+                        if not self._matches_transfer_type(field_value, expected_type):
                             raise ActorIsolationError(
-                                f"Struct field {field_name!r} is absent from its declared schema."
+                                f"Struct field '{field_name}' does not match declared type '{expected_type}'."
                             )
                         copied_fields[field_name] = visit(field_value, depth + 1)
                     return StructValue(item.type_name, copied_types, copied_fields)
@@ -506,6 +520,8 @@ class ActorSystem:
                     )
 
                 if kind is tuple:
+                    if len(item) > self.max_transfer_items:
+                        raise ActorIsolationError("Tuple exceeds the actor transfer item limit.")
                     return tuple(visit(value, depth + 1) for value in item)
                 if kind is list:
                     if len(item) > self.max_transfer_items:
@@ -518,6 +534,8 @@ class ActorSystem:
                     for key, value in item.items():
                         if type(key) is not str:
                             raise ActorIsolationError("Transferred dictionary keys must be strings.")
+                        if len(key) > self.max_string_length:
+                            raise ActorIsolationError("Dictionary key exceeds the actor transfer length limit.")
                         copied[key] = visit(value, depth + 1)
                     return copied
             finally:
@@ -531,11 +549,50 @@ class ActorSystem:
 
     def is_sendable(self, value: object) -> bool:
         """Return whether a value passes this ActorSystem's transfer validation."""
+        return self.classify_sendability(value) is not Sendability.UNSENDABLE
+
+    @staticmethod
+    def _matches_transfer_type(value: object, type_name: str, *, depth: int = 0) -> bool:
+        """Check runtime aggregate metadata before accepting it across a boundary."""
+        if depth > 64 or not isinstance(type_name, str) or not type_name:
+            return False
+        if type_name == "int":
+            return type(value) is int
+        if type_name == "float":
+            return type(value) is float and math.isfinite(value)
+        if type_name == "bool":
+            return type(value) is bool
+        if type_name == "string":
+            return type(value) is str
+        if type_name.endswith("[]"):
+            element_type = type_name[:-2]
+            return (
+                bool(element_type)
+                and isinstance(value, ArrayValue)
+                and value.element_type == element_type
+                and type(value.items) is list
+                and all(
+                    ActorSystem._matches_transfer_type(item, element_type, depth=depth + 1)
+                    for item in value.items
+                )
+            )
+        return (
+            isinstance(value, (StructValue, EnumValue))
+            and value.type_name == type_name
+        )
+
+    def classify_sendability(self, value: object) -> Sendability:
+        """Classify a value using the same fail-closed rules as actual transfer."""
         try:
             self.copy_for_transfer(value)
         except ActorIsolationError:
-            return False
-        return True
+            return Sendability.UNSENDABLE
+        if isinstance(value, ActorRef):
+            return Sendability.ACTOR_REFERENCE
+        if value is None or type(value) in (bool, int, float, str, bytes):
+            return Sendability.IMMUTABLE
+        return Sendability.COPIED
+
 
     @property
     def statistics(self) -> ActorSystemStatistics:

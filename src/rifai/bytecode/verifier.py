@@ -1242,8 +1242,23 @@ class BytecodeVerifier:
                         Opcode.ARRAY_PUSH,
                         Opcode.ARRAY_POP,
                         Opcode.FIELD_SET,
+                        Opcode.ACTOR_NEW,
                     }:
                         direct.add("State")
+                    elif opcode in (Opcode.ACTOR_SEND, Opcode.ACTOR_ASK):
+                        direct.add("State")
+                        parts = operand.split("|", 2) if isinstance(operand, str) else ()
+                        actor = actor_by_name.get(parts[0]) if len(parts) == 3 else None
+                        method = next(
+                            (item for item in actor.methods if item.name == parts[1]),
+                            None,
+                        ) if actor is not None else None
+                        if method is not None and method.function_name in function_by_name:
+                            calls.add(method.function_name)
+                        else:
+                            # Malformed or unresolved actor dispatch must never
+                            # be treated as a pure operation by verification.
+                            direct.update(dynamic_effects)
                     elif opcode is Opcode.TASK_SPAWN and isinstance(operand, str):
                         if operand in function_by_name:
                             calls.add(operand)

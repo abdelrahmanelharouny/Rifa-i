@@ -142,7 +142,7 @@ def test_lsp_reports_type_errors_in_importing_document_coordinates(tmp_path: Pat
 
 
 def test_lsp_completes_task_and_actor_keywords_and_types(tmp_path: Path):
-    source = "print(42);\\n"
+    source = "actor Counter { state value: int = 0; fn add(self: Self, amount: int) -> int { return self.value + amount; } }\nprint(42);\n"
     path = tmp_path / "completion.rif"
     server = LanguageServer()
     uri = _open_document(server, path, source)
@@ -159,6 +159,14 @@ def test_lsp_completes_task_and_actor_keywords_and_types(tmp_path: Path):
         assert keyword in labels
     for type_name in ("Task", "Actor"):
         assert type_name in labels
+    assert "Counter" in labels
+
+    symbols = server.handle_request(
+        "textDocument/documentSymbol",
+        {"textDocument": {"uri": uri}},
+    )
+    actor = next(item for item in symbols if item["name"] == "Counter")
+    assert any(item["name"] == "add" for item in actor["children"])
 
 def test_vscode_grammar_covers_current_language_syntax():
     grammar_path = ROOT / "editors" / "vscode" / "syntaxes" / "rifai.tmLanguage.json"

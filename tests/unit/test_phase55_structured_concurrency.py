@@ -240,6 +240,13 @@ scope {
 task fn child() -> int { return 1; }
 scope {
     let handle: Task<int> = spawn child();
+    let alias: Task<int> = handle;
+}
+""",
+        """
+task fn child() -> int { return 1; }
+scope {
+    let handle: Task<int> = spawn child();
     let callback: fn() -> int = fn() -> int { return await handle; };
 }
 """,

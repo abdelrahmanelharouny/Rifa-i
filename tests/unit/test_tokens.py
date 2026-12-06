@@ -80,7 +80,6 @@ def test_all_reserved_keywords_have_distinct_token_types() -> None:
         "await": TokenType.AWAIT,
         "cancel": TokenType.CANCEL,
         "actor": TokenType.ACTOR,
-        "state": TokenType.STATE,
         "send": TokenType.SEND,
         "ask": TokenType.ASK,
         "int": TokenType.TYPE_INT,

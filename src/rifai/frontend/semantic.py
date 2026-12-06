@@ -1028,6 +1028,12 @@ class SemanticAnalyzer:
 
 
     def _analyze_actor_message(self, call: MethodCallExpression, *, expects_reply: bool) -> StaticType:
+        if (
+            expects_reply
+            and self._current_function is not None
+            and self._current_function.name.startswith("__rifai_actor_")
+        ):
+            self._error(call.span, "Actor handlers cannot synchronously 'ask' another actor; use 'send' to avoid scheduler re-entry.")
         receiver_type = self._analyze_expression(call.receiver)
         if not isinstance(receiver_type, ActorType):
             if not is_error_type(receiver_type):

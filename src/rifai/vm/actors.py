@@ -125,6 +125,7 @@ class _Envelope:
 class _ActorCell:
     actor_id: int
     name: str
+    actor_type: str | None
     handler: Callable[[object, object], object]
     state: object
     mailbox: Deque[_Envelope] = field(default_factory=deque)
@@ -243,7 +244,7 @@ class ActorSystem:
         owned_state = self.copy_for_transfer(state)
         actor_id = self._next_actor_id
         self._next_actor_id += 1
-        cell = _ActorCell(actor_id, name, handler, owned_state)
+        cell = _ActorCell(actor_id, name, actor_type, handler, owned_state)
         self._cells[actor_id] = cell
         self._order.append(actor_id)
         return ActorRef(self._token, actor_id, name, actor_type)
@@ -402,7 +403,7 @@ class ActorSystem:
         for cell in self._cells.values():
             if cell.status is ActorStatus.RUNNING:
                 self.stop(
-                    ActorRef(self._token, cell.actor_id, cell.name, None),
+                    ActorRef(self._token, cell.actor_id, cell.name, cell.actor_type),
                     graceful=graceful,
                 )
         if graceful:
@@ -696,8 +697,8 @@ class ActorSystem:
         if actor._system_token is not self._token:
             raise ActorIsolationError("ActorRef belongs to a different ActorSystem.")
         cell = self._cells.get(actor.actor_id)
-        if cell is None or cell.name != actor.name:
-            raise ActorIsolationError("ActorRef identity is invalid.")
+        if cell is None or cell.name != actor.name or cell.actor_type != actor.actor_type:
+            raise ActorIsolationError("ActorRef identity or declared actor type is invalid.")
         return cell
 
     def _assert_future(self, future: ActorFuture) -> None:

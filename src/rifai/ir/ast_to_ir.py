@@ -118,6 +118,10 @@ def _walk(root: ASTNode):
         yield from _walk(root.task)
     elif isinstance(root, SpawnExpression):
         yield from _walk(root.call)
+    elif isinstance(root, (ActorAskExpression, ActorSendExpression)):
+        yield from _walk(root.call.receiver)
+        for argument in root.call.arguments:
+            yield from _walk(argument)
     elif isinstance(root, AwaitExpression):
         yield from _walk(root.task)
     elif isinstance(root, VariableDeclaration):

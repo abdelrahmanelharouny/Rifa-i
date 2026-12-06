@@ -571,7 +571,7 @@ class BytecodeSerializer:
         ):
             raise BytecodeFormatError(
                 f"Cannot write bytecode version {module.format_version}; "
-                "supported versions are 1 through 10."
+                "supported versions are 1 through 11."
             )
         if module.format_version < FUNCTIONS_FORMAT_VERSION and module.functions:
             raise BytecodeFormatError("Version 1 bytecode cannot contain function chunks.")
@@ -670,7 +670,7 @@ class BytecodeSerializer:
             TASKS_FORMAT_VERSION, ACTORS_FORMAT_VERSION,
         ):
             raise BytecodeFormatError(
-                f"Unsupported bytecode version {version!r}; supported versions are 1 through 10."
+                f"Unsupported bytecode version {version!r}; supported versions are 1 through 11."
             )
 
         expected_fields = {"magic", "format_version", "source_name", "constants", "main"}

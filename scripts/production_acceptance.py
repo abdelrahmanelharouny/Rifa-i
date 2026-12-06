@@ -433,17 +433,27 @@ def collect_findings(
 
 
     actor_runtime = _read(root, "src/rifai/vm/actors.py") or ""
+    actor_value_runtime = _read(root, "src/rifai/vm/runtime.py") or ""
+    actor_machine = _read(root, "src/rifai/vm/machine.py") or ""
+    actor_ast = _read(root, "src/rifai/frontend/ast_nodes.py") or ""
+    actor_parser = _read(root, "src/rifai/frontend/parser.py") or ""
+    actor_specializer = _read(root, "src/rifai/frontend/generics.py") or ""
+    actor_semantic = _read(root, "src/rifai/frontend/semantic.py") or ""
+    actor_bytecode = _read(root, "src/rifai/bytecode/instructions.py") or ""
+    actor_verifier = _read(root, "src/rifai/bytecode/verifier.py") or ""
+    actor_module = _read(root, "src/rifai/bytecode/module.py") or ""
     actor_vm_exports = _read(root, "src/rifai/vm/__init__.py") or ""
     actor_package_exports = _read(root, "src/rifai/__init__.py") or ""
     actor_guide = _read(root, "docs/actor-model.md") or ""
     actor_rfc = _read(root, "docs/phase56-actors-rfc.md") or ""
     actor_report = _read(root, "docs/phase56-report.md") or ""
     actor_tests = root / "tests/unit/test_phase56_actors.py"
-    sendable_compiler = _read(root, "src/rifai/frontend/generics.py") or ""
+    actor_language_tests = root / "tests/unit/test_phase56_actor_language.py"
+    sendable_compiler = actor_specializer
     sendable_tests = root / "tests/unit/test_phase56_sendable.py"
     phase56_ok = (
         "class ActorSystem" in actor_runtime
-        and "class ActorRef" in actor_runtime
+        and "class ActorRef" in actor_value_runtime
         and "class ActorFuture" in actor_runtime
         and "class ActorTransition" in actor_runtime
         and "def copy_for_transfer" in actor_runtime
@@ -453,27 +463,39 @@ def collect_findings(
         and "ActorSystem" in actor_vm_exports
         and "ActorSystem" in actor_package_exports
         and actor_tests.is_file()
+        and actor_language_tests.is_file()
+        and "class ActorDeclaration" in actor_ast
+        and "def _parse_actor_declaration" in actor_parser
+        and "class ActorType" in (_read(root, "src/rifai/frontend/types.py") or "")
+        and "def _analyze_actor_message" in actor_semantic
+        and "def _prepare_actors" in actor_specializer
+        and "def run_actor_handler" in actor_machine
+        and "ACTOR_NEW" in actor_bytecode
+        and "ACTOR_ASK" in actor_bytecode
+        and "ACTORS_FORMAT_VERSION = 11" in actor_module
+        and "actor_by_name: dict[str, ActorDefinition]" in actor_verifier
         and "def _sendable_type_details" in sendable_compiler
         and 'constraint == "Sendable"' in sendable_compiler
         and sendable_tests.is_file()
         and bool(actor_guide)
         and bool(actor_rfc)
         and bool(actor_report)
-        and "source-language integration is not complete" in actor_report
+        and "actor-aware IR" in actor_report
+        and "Native parallel execution is out of scope" in actor_report
     )
     if phase56_ok:
         add(
             "quality.phase56_actor_runtime_isolation",
             "PASS",
             "repository",
-            "Deterministic ActorSystem, bounded FIFO mailboxes, request/reply, lifecycle/failure handling, fail-closed runtime copying, compiler-checked Sendable aggregate opt-in, Phase 56 runtime/compiler tests and docs, and explicit actor-syntax boundary are present.",
+            "Deterministic ActorSystem, actor AST/parser and static type checking, compiler-checked Sendable, actor-aware IR, bytecode v11 metadata/opcodes/verifier, VM actor handler execution, runtime isolation, Phase 56 runtime/language tests and docs are present; Native parallel execution remains out of scope.",
         )
     else:
         add(
             "quality.phase56_actor_runtime_isolation",
             "FAIL",
             "repository",
-            "One or more Phase 56 ActorSystem, isolation, lifecycle, compiler Sendable, exports, regression, or documentation requirements are missing.",
+            "One or more Phase 56 ActorSystem, language syntax, semantic checks, actor IR/bytecode/VM, Sendable, verifier, regression, exports, or documentation requirements are missing.",
         )
 
     release_docs = _read(root, "docs/release-process.md") or ""

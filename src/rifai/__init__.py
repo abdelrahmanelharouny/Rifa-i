@@ -92,7 +92,7 @@ from rifai.frontend.lexer import Lexer, LexResult
 from rifai.frontend.parser import Parser, ParseResult
 from rifai.frontend.semantic import SemanticAnalyzer, SemanticResult
 from rifai.frontend.tokens import KEYWORDS, Token, TokenType
-from rifai.frontend.types import ArrayType, FunctionType, TaskType, RifaiType, StaticType, UserDefinedType
+from rifai.frontend.types import ArrayType, FunctionType, TaskType, ActorType, RifaiType, StaticType, UserDefinedType
 from rifai.vm import (
     ActorBackpressureError,
     ActorExecutionError,
@@ -181,6 +181,7 @@ __all__ = [
     "CLOSURES_FORMAT_VERSION",
     "EFFECTS_FORMAT_VERSION",
     "TASKS_FORMAT_VERSION",
+    "ACTORS_FORMAT_VERSION",
     "DEBUG_INFO_FORMAT_VERSION",
     "ActorBackpressureError",
     "ActorExecutionError",
@@ -203,11 +204,15 @@ __all__ = [
     "EnumValue",
     "ArrayType",
     "TaskType",
+    "ActorType",
     "FunctionType",
     "StaticType",
     "UserDefinedType",
     "BytecodeFunction",
     "BytecodeModule",
+    "ActorDefinition",
+    "ActorFieldDefinition",
+    "ActorMethodDefinition",
     "BytecodeOptimizer",
     "BytecodeSerializer",
     "BytecodeVerifier",

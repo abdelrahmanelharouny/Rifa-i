@@ -42,7 +42,7 @@ Phase 56 adds isolated actors to Rifa'i. An actor owns private mutable state and
 ### Python VM and ActorSystem
 
 - Connected the VM to an owned ActorSystem. \`spawn\` creates an independent actor instance; \`send\` enqueues a one-way message; \`ask\` drives the scheduler until the requested reply is available.
-- Actor handlers run as VM bytecode functions against copied state snapshots. A successful handler result is committed only after the handler and response validation complete.
+- Actor handlers run as VM bytecode functions against private per-message state snapshots. Host ActorSystem handlers also receive a private working copy. State is committed only after handler completion and successful response transfer; handler exceptions and failed reply transfers cannot leak partial state changes.
 - Preserved the same ActorSystem when structured Task child VMs execute, allowing Sendable actor references to be passed through task parameters without creating a second scheduler.
 - Added bounded actor count, per-mailbox capacity, total queued-message limits, transfer depth/item limits, and payload size/integer limits.
 - Implemented FIFO mailboxes, fair round-robin actor selection, graceful/immediate stop, join, actor failure state, queued-request failure propagation, and scheduler re-entry protection.
@@ -68,7 +68,7 @@ These limits are explicit language/runtime boundaries, not functionality that th
 
 The final pre-merge Phase 56 head \`a51f73a39f55443c78ca6922341b40e839beca62\` passed the repository CI:
 
-- Python test suite: **794 passed** on each of Python 3.11, 3.12, 3.13, and 3.14.
+- Python test suite: **796 passed** on each of Python 3.11, 3.12, 3.13, and 3.14.
 - Windows Native runtime tests: passed.
 - Production Acceptance and committed Assurance/project report workflow: passed, including \`quality.phase56_actor_runtime_isolation\`.
 - Deterministic source/bytecode fuzz smoke: passed.
@@ -77,8 +77,8 @@ The final pre-merge Phase 56 head \`a51f73a39f55443c78ca6922341b40e839beca62\` p
 
 Workflow evidence:
 
-- Python Tests: https://github.com/abdelrahmanelharouny/Rifa-i/actions/runs/47687516654
-- Deterministic Fuzzing: https://github.com/abdelrahmanelharouny/Rifa-i/actions/runs/47687516643
+- Python Tests: https://github.com/abdelrahmanelharouny/Rifa-i/actions/runs/47689176599
+- Deterministic Fuzzing: https://github.com/abdelrahmanelharouny/Rifa-i/actions/runs/47689176547
 
 Phase 56 regression coverage includes the host ActorSystem lifecycle/isolation suite, Sendable compiler suite, and source-language tests for parsing and semantic failures, actor construction, independent instances, ask/send, FIFO behavior, actor-to-actor messaging, structured-task integration, Sendable aggregate copy isolation, forged bytecode rejection, Native boundary rejection, GC roots, debugger snapshots, and actor-aware disassembly.
 

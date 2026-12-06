@@ -66,7 +66,7 @@ These limits are explicit language/runtime boundaries, not functionality that th
 
 ## Validation evidence
 
-The final pre-merge Phase 56 head \`a51f73a39f55443c78ca6922341b40e839beca62\` passed the repository CI:
+The final Phase 56 code head \`08f536aa89b2f2008fb79d6b4121e95c56215aab\` passed the repository CI; the current documentation-only head follows this validated code commit:
 
 - Python test suite: **796 passed** on each of Python 3.11, 3.12, 3.13, and 3.14.
 - Windows Native runtime tests: passed.

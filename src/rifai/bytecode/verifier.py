@@ -16,6 +16,7 @@ from rifai.bytecode.instructions import (
     stack_requirement,
 )
 from rifai.bytecode.module import (
+    ActorDefinition,
     BytecodeDebugInfo,
     BytecodeDebugLocal,
     BytecodeModule,
@@ -26,6 +27,7 @@ from rifai.bytecode.module import (
     CLOSURES_FORMAT_VERSION,
     EFFECTS_FORMAT_VERSION,
     TASKS_FORMAT_VERSION,
+    ACTORS_FORMAT_VERSION,
     DEBUG_INFO_FORMAT_VERSION,
     FORMAT_VERSION,
     FUNCTIONS_FORMAT_VERSION,
@@ -94,17 +96,21 @@ def _valid_versioned_type_name(
     supports_closures: bool = False,
     supports_effects: bool = False,
     supports_tasks: bool = False,
+    supports_actors: bool = False,
 ) -> bool:
     if not isinstance(value, str) or not value or len(value) > MAX_TYPE_NAME_CHARS:
         return False
     if value == "void":
         return False
+    if value.startswith("Actor<") and value.endswith(">"):
+        inner_actor = value[6:-1]
+        return supports_actors and _is_identifier(inner_actor)
     if value.startswith("Task<") and value.endswith(">"):
         inner = value[5:-1]
         if not supports_tasks or not inner or inner.startswith("Task<"):
             return False
         return inner == "void" or _valid_versioned_type_name(
-            inner, supports_nominal, supports_generic, supports_closures, supports_effects, False
+            inner, supports_nominal, supports_generic, supports_closures, supports_effects, False, supports_actors
         )
     if value in _ALLOWED_VALUE_TYPES:
         return True
@@ -383,6 +389,7 @@ class BytecodeVerifier:
             CLOSURES_FORMAT_VERSION,
             EFFECTS_FORMAT_VERSION,
             TASKS_FORMAT_VERSION,
+            ACTORS_FORMAT_VERSION,
         ):
             report(f"Unsupported bytecode version {module.format_version!r}.")
         if module.source_name is not None and not isinstance(module.source_name, str):
@@ -446,6 +453,10 @@ class BytecodeVerifier:
         supports_tasks = (
             type(module.format_version) is int
             and module.format_version >= TASKS_FORMAT_VERSION
+        )
+        supports_actors = (
+            type(module.format_version) is int
+            and module.format_version >= ACTORS_FORMAT_VERSION
         )
         allowed_effects = {"ConsoleWrite", "FileRead", "FileWrite", "State"}
         if not isinstance(module.required_effects, tuple):

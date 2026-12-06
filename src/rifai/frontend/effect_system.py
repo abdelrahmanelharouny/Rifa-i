@@ -346,22 +346,6 @@ class EffectAnalyzer:
         def scan_scope(root: ASTNode, owner: str | None) -> tuple[set[str], set[str]]:
             effects: set[str] = set()
             calls: set[str] = set()
-            # Actor message calls are MethodCallExpression nodes with a
-            # semantic handler binding. Resolve through that binding directly;
-            # this avoids treating actor dispatch as an ordinary trait method.
-            for message_call in _walk_nodes(root, skip_lambdas=True):
-                if not isinstance(message_call, MethodCallExpression):
-                    continue
-                actor_method = semantic.actor_method_bindings.get(id(message_call))
-                if actor_method is None:
-                    continue
-                effects.add("State")
-                target_name = actor_method.function_name
-                if not target_name or target_name not in units:
-                    effects.update(_DYNAMIC_EFFECTS)
-                else:
-                    calls.add(target_name)
-
             for node in _walk_nodes(root, skip_lambdas=True):
                 if isinstance(node, PrintStatement):
                     effects.add("ConsoleWrite")
@@ -439,10 +423,32 @@ class EffectAnalyzer:
                     effects.add("State")
             return effects, calls
 
+        def collect_actor_dispatch_effects(root: ASTNode) -> tuple[set[str], set[str]]:
+            """Resolve actor message calls by the semantic binding's expression identity."""
+            node_ids = {
+                id(node)
+                for node in _walk_nodes(root, skip_lambdas=True)
+            }
+            effects: set[str] = set()
+            calls: set[str] = set()
+            for expression_id, actor_method in semantic.actor_method_bindings.items():
+                if expression_id not in node_ids:
+                    continue
+                effects.add("State")
+                target_name = actor_method.function_name
+                if not target_name or target_name not in units:
+                    effects.update(_DYNAMIC_EFFECTS)
+                else:
+                    calls.add(target_name)
+            return effects, calls
+
         for name, unit in units.items():
             effects, calls = scan_scope(unit.body, name)
+            actor_effects, actor_calls = collect_actor_dispatch_effects(unit.body)
             direct_effects[name].update(effects)
+            direct_effects[name].update(actor_effects)
             call_edges[name].update(calls)
+            call_edges[name].update(actor_calls)
 
         main_root = Program(
             declarations=tuple(
@@ -462,6 +468,9 @@ class EffectAnalyzer:
             span=program.span,
         )
         entry_direct, entry_calls = scan_scope(main_root, None)
+        actor_entry_effects, actor_entry_calls = collect_actor_dispatch_effects(main_root)
+        entry_direct.update(actor_entry_effects)
+        entry_calls.update(actor_entry_calls)
 
         inferred = {name: set(effects) for name, effects in direct_effects.items()}
         changed = True

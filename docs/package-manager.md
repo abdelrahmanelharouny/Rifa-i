@@ -249,7 +249,7 @@ A workspace build validates the full local dependency graph, computes a determin
     rifai pkg --project ./workspace workspace build --locked
     rifai pkg --project ./workspace workspace build --no-optimize
 
-Each package is compiled from its own manifest entry and receives its own `build/rifai/<package-name>.rbc` artifact. Workspace cycles and invalid graph declarations fail before compilation begins. The command produces portable bytecode v8; it does not build native executables. Use `rifai native` separately when a native C11 executable is required.
+Each package is compiled from its own manifest entry and receives its own `build/rifai/<package-name>.rbc` artifact. Workspace cycles and invalid graph declarations fail before compilation begins. The command produces the current portable bytecode format (v11); it does not build native executables. The compiler's v1–v11 serialization compatibility is described in the [bytecode specification](bytecode-spec.md). Use `rifai native` separately when a native C11 executable is required.
 
 ## Registry protocol v1 and reference server
 

@@ -928,6 +928,132 @@ class VirtualMachine:
                 return value
             return None
 
+
+        def run_actor_handler(actor_name: str, method_name: str, state: object, arguments: tuple[object, ...]):
+            nonlocal executed, output_chars
+            if actor_system is None:
+                raise ActorRuntimeError("Actor bytecode requires an active ActorSystem.")
+            actor = actor_definitions.get(actor_name)
+            if actor is None:
+                raise ActorRuntimeError(f"Actor definition '{actor_name}' is missing.")
+            method = next((item for item in actor.methods if item.name == method_name), None)
+            if method is None:
+                raise ActorRuntimeError(f"Actor '{actor_name}' has no message '{method_name}'.")
+            target = functions.get(method.function_name)
+            if target is None or target.is_task or target.capture_types:
+                raise ActorRuntimeError(f"Actor handler '{method.function_name}' is missing or invalid.")
+            if len(arguments) != len(method.parameter_types):
+                raise ActorRuntimeError(f"Actor message '{actor_name}.{method_name}' received an invalid argument count.")
+            for index, (value, expected) in enumerate(zip(arguments, method.parameter_types), start=1):
+                if not self._matches_type(value, expected):
+                    raise ActorRuntimeError(f"Actor message argument {index} expected '{expected}'.")
+            missing = self.capability_policy.missing(target.effects)
+            if missing:
+                raise CapabilityError(
+                    "Actor handler requires capability grant(s) not provided by the host: "
+                    + ", ".join(missing) + "."
+                )
+
+            # Work on a private state snapshot. ActorSystem commits this
+            # replacement only after the handler and reply are validated.
+            working_state = actor_system.copy_for_transfer(state)
+            hidden_names = (
+                "__rifai_internal_actor_state",
+                *(f"__rifai_internal_actor_arg_{index}" for index in range(target.arity - 1)),
+            )
+            wrapper_name = f"__rifai_internal_actor_entry_{actor_name}_{method_name}"
+            reserved_names = {item.name for item in module.functions}
+            while wrapper_name in reserved_names:
+                wrapper_name += "_"
+            wrapper_target = replace(
+                target,
+                name=wrapper_name,
+                chunk=replace(target.chunk, name=wrapper_name),
+                is_task=False,
+            )
+            instructions: list[Instruction] = [
+                *(Instruction(Opcode.LOAD_GLOBAL, name) for name in hidden_names),
+                Instruction(Opcode.CALL, wrapper_name),
+            ]
+            result_slot = 0 if target.returns_value else None
+            if result_slot is not None:
+                instructions.append(Instruction(Opcode.STORE_LOCAL, result_slot))
+            instructions.append(Instruction(Opcode.HALT))
+            wrapper = CodeChunk(
+                "<actor-entry>",
+                tuple(instructions),
+                local_count=1 if result_slot is not None else 0,
+            )
+            actor_module = BytecodeModule(
+                constants=module.constants,
+                main=wrapper,
+                source_name=module.source_name,
+                format_version=module.format_version,
+                functions=(*module.functions, wrapper_target),
+                debug_info=None,
+                required_effects=target.effects,
+                actor_definitions=module.actor_definitions,
+            )
+
+            child_globals: dict[str, RuntimeValue] = {}
+            # Globals are snapshotted at the boundary as well: actor handlers
+            # cannot mutate objects shared with the outer VM through globals.
+            for name, value in globals_.items():
+                if name not in hidden_names:
+                    child_globals[name] = actor_system.copy_for_transfer(value)
+            child_globals[hidden_names[0]] = working_state
+            for name, value in zip(hidden_names[1:], arguments):
+                child_globals[name] = value
+
+            captured: list[RuntimeValue] = []
+            def capture_actor_result(snapshot: InstructionSnapshot) -> None:
+                if result_slot is None or snapshot.frame_name != "<main>" or snapshot.instruction.opcode is not Opcode.HALT:
+                    return
+                local = snapshot.frames[-1].locals[result_slot]
+                if local.initialized and local.value is not None:
+                    captured.append(local.value)
+
+            remaining_steps = self.max_steps - executed
+            if remaining_steps < 1:
+                raise RuntimeError("Instruction limit exceeded before executing an actor handler.")
+            child = VirtualMachine(
+                max_steps=remaining_steps,
+                max_stack_depth=self.max_stack_depth,
+                max_call_depth=self.max_call_depth,
+                max_string_length=self.max_string_length,
+                max_output_chars=max(1, self.max_output_chars - output_chars),
+                max_integer_bits=self.max_integer_bits,
+                max_array_items=self.max_array_items,
+                capabilities=self.capability_policy,
+                max_file_bytes=self.max_file_bytes,
+                gc_threshold=self.gc_threshold,
+                gc_enabled=self.gc_enabled,
+                enable_superinstructions=self.enable_superinstructions,
+                max_task_depth=self.max_task_depth,
+                actor_system=actor_system,
+            )
+            result = child.execute(
+                actor_module,
+                initial_globals=child_globals,
+                on_instruction=capture_actor_result,
+                debug_symbols={"<main>": {0: ("_rifai_actor_result", target.return_type)}} if result_slot is not None else None,
+            )
+            executed += result.instructions_executed
+            for line in result.output:
+                output_chars += len(line)
+                if output_chars > self.max_output_chars:
+                    raise RuntimeError(f"Output limit ({self.max_output_chars} characters) exceeded by an actor handler.")
+                output.append(line)
+            response = None
+            if result_slot is not None:
+                if not captured:
+                    raise ActorRuntimeError("Actor handler completed without a response value.")
+                response = captured[-1]
+                if not self._matches_type(response, target.return_type):
+                    raise ActorRuntimeError("Actor handler returned a value with an invalid type.")
+            return ActorTransition(working_state, response)
+
+
         while frames:
             frame = frames[-1]
             if frame.ip < 0 or frame.ip >= len(frame.instructions):

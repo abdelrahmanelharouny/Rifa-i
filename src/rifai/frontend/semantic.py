@@ -1026,6 +1026,47 @@ class SemanticAnalyzer:
         self._expression_types[id(expr)] = result_type
         return result_type
 
+
+    def _analyze_actor_message(self, call: MethodCallExpression, *, expects_reply: bool) -> StaticType:
+        receiver_type = self._analyze_expression(call.receiver)
+        if not isinstance(receiver_type, ActorType):
+            if not is_error_type(receiver_type):
+                self._error(call.receiver.span, f"Actor message receiver must be an Actor<T> reference, got '{receiver_type.value}'.")
+            for argument in call.arguments:
+                self._analyze_expression(argument)
+            return RifaiType.ERROR
+
+        actor = self._actor_declarations.get(receiver_type.actor_name)
+        method = next((item for item in actor.methods if item.name == call.name), None) if actor else None
+        if method is None:
+            self._error(call.span, f"Actor '{receiver_type.actor_name}' has no message handler '{call.name}'.")
+            for argument in call.arguments:
+                self._analyze_expression(argument)
+            return RifaiType.ERROR
+
+        if len(call.arguments) != len(method.params):
+            self._error(call.span, f"Actor message '{actor.name}.{method.name}' expects {len(method.params)} argument(s), got {len(call.arguments)}.")
+        for index, argument in enumerate(call.arguments):
+            expected = self._resolve_type(method.params[index].type_annotation.name) if index < len(method.params) else None
+            actual = self._analyze_expression(
+                argument,
+                expected_type=expected if expected is not None and is_array_type(expected) else None,
+            )
+            if self._contains_task_type(actual):
+                self._error(argument.span, "Task handles cannot cross actor message boundaries.")
+            if expected is not None and not is_error_type(actual) and not self._types_compatible(actual, expected):
+                self._error(argument.span, f"Actor message argument {index + 1} expects '{expected.value}', got '{actual.value}'.")
+
+        response_type = self._resolve_type(method.return_type.name)
+        if response_type is None:
+            self._error(method.return_type.span, f"Actor message '{actor.name}.{method.name}' has unknown response type '{method.return_type.name}'.")
+            return RifaiType.ERROR
+        self._actor_method_bindings[id(call)] = method
+        if expects_reply and response_type is RifaiType.VOID:
+            self._error(call.span, f"Actor message '{actor.name}.{method.name}' returns void; use 'send' instead of 'ask'.")
+            return RifaiType.ERROR
+        return response_type
+
     def _analyze_enum_constructor(self, expr: EnumConstructorExpression) -> StaticType:
         declaration = self._enum_declarations.get(expr.enum_name)
         if declaration is None:

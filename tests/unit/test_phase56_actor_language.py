@@ -513,6 +513,8 @@ let value = ask reader.load("private.txt");
 
     effect_analysis = EffectAnalyzer().analyze(specialized.program, semantic)
     inferred = dict(effect_analysis.function_effects)
+    assert method.function_name in inferred
+    assert "FileRead" in inferred[method.function_name]
     assert {"FileRead", "State"}.issubset(set(inferred["request"]))
 
     compiled = Compiler(optimize=False).compile(

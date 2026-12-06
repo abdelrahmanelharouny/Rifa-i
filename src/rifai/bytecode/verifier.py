@@ -939,6 +939,9 @@ class BytecodeVerifier:
                 if opcode is Opcode.TASK_SCOPE_EXIT and scope_before <= 0:
                     report("TASK_SCOPE_EXIT has no matching active scope.", instruction)
                     continue
+                if opcode in (Opcode.TASK_SPAWN, Opcode.TASK_AWAIT, Opcode.TASK_CANCEL) and scope_before <= 0:
+                    report(f"{opcode.value} requires an active task scope.", instruction)
+                    continue
 
                 if opcode is Opcode.ENUM_NEW_PAYLOAD:
                     payload_text = instruction.operand.split("|", 2)[2]

@@ -650,6 +650,11 @@ class SemanticAnalyzer:
         )
         if declared_type is None:
             declared_type = init_type
+        if isinstance(init_type, TaskType) and not isinstance(stmt.initializer, SpawnExpression):
+            self._error(
+                stmt.initializer.span,
+                "Task handles cannot be copied or moved into another variable; initialize them directly from 'spawn'.",
+            )
         if isinstance(init_type, TaskType) and self._task_scope_depth == 0:
             self._error(stmt.initializer.span, "Task handles must be stored inside the task scope that owns them.")
         if isinstance(declared_type, TaskType) and self._task_scope_depth == 0:

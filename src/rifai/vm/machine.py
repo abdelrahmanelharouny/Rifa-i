@@ -464,6 +464,17 @@ class VirtualMachine:
         functions: dict[str, BytecodeFunction] = {
             function.name: function for function in module.functions
         }
+        actor_definitions: dict[str, ActorDefinition] = {
+            actor.name: actor for actor in module.actor_definitions
+        }
+        actor_system = self.actor_system
+        if actor_definitions and actor_system is None:
+            actor_system = ActorSystem(
+                max_transfer_items=max(1, self.max_array_items),
+                max_integer_bits=self.max_integer_bits,
+                max_string_length=self.max_string_length,
+            )
+            self.actor_system = actor_system
         scheduler = TaskScheduler()
 
         def prepare_execution_stream(chunk: CodeChunk) -> tuple[_RuntimeInstruction, ...]:
@@ -709,6 +720,8 @@ class VirtualMachine:
         def runtime_roots():
             yield from globals_.values()
             yield from scheduler.roots
+            if actor_system is not None:
+                yield from actor_system.roots
             yield from stack
             for active_frame in frames:
                 for local_value in active_frame.locals:
@@ -873,6 +886,7 @@ class VirtualMachine:
                 gc_enabled=self.gc_enabled,
                 enable_superinstructions=self.enable_superinstructions,
                 max_task_depth=self.max_task_depth,
+                actor_system=actor_system,
             )
             child._task_depth = self._task_depth + 1
             child_globals = dict(globals_)

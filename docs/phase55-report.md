@@ -2,7 +2,7 @@
 
 **Repository phase:** 55  
 **Roadmap phase:** 54  
-**Status:** Implemented on the Phase 55 feature branch; complete CI validation is pending the pull-request workflows.
+**Status:** Implemented and CI-validated on the Phase 55 feature branch (2026-12-06). Pull request #57 remains open for review.
 
 ## Summary
 
@@ -63,9 +63,34 @@ parallelism or task ABI is claimed in this phase.
 
 The Phase 55 suite covers typed spawn/await and v10 round-trip, FIFO ordering,
 scope-exit joins, cancellation before first scheduling, failure propagation,
-capability inheritance, break/continue scope unwinding, function-return unwinding, nested-scope
-scheduling isolation, non-copyable/non-escaping handles, forged-bytecode
-handle-escape rejection, and explicit Native rejection.
+capability inheritance, break/continue scope unwinding, function-return
+unwinding, nested-scope scheduling isolation, task nesting limits,
+non-copyable/non-escaping handles, forged-bytecode handle-escape rejection,
+and explicit Native rejection.
 
-**CI result:** Pending the complete Phase 55 pull-request workflow. This
-report must not be treated as a CI pass until every required job completes.
+## CI validation — 2026-12-06
+
+The latest validated source/documentation commit at the time of this report
+was `b7e1cd8e090a966843dcf1e1b72dd0aac9e55026`.
+
+- Python 3.11: **748 passed**.
+- Python 3.12: **748 passed**.
+- Python 3.13: **748 passed**.
+- Python 3.14: **748 passed**.
+- Windows Native runtime test job: **passed**.
+- VS Code extension VSIX packaging: **passed**.
+- Assurance manifest, report contract validation, and generic-collection
+  benchmark: **passed**.
+- Wheel and source distribution build, metadata/license checks, isolated wheel
+  installation, and installed-command smoke checks: **passed**.
+- Deterministic fuzzing workflow: **passed**.
+
+The Python test matrix therefore completed 2,992 successful test executions
+(748 tests on each of four supported Python versions), in addition to the
+platform, packaging, assurance, and fuzz checks above. GitHub Actions run IDs:
+Python/assurance/distribution `47630616033`; deterministic fuzzing `47630616006`.
+
+**Scope boundary:** These results validate the Python VM implementation and
+its CI/package surfaces. They do not claim native C11 task support or
+operating-system parallel execution. The Native backend explicitly rejects
+task-bearing IR; the Python scheduler is deterministic and serial.

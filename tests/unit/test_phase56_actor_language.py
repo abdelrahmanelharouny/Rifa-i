@@ -477,7 +477,7 @@ let value = ask reader.load("private.txt");
 """
     # Inspect the binding path separately from final compilation so this test
     # distinguishes AST traversal, semantic binding, and call-graph propagation.
-    from rifai.frontend.ast_nodes import ActorAskExpression, FunctionDeclaration
+    from rifai.frontend.ast_nodes import ActorAskExpression, FunctionDeclaration, MethodCallExpression
     from rifai.frontend.effect_system import EffectAnalyzer, _walk_nodes
     from rifai.frontend.generics import GenericSpecializer
     from rifai.frontend.lexer import Lexer
@@ -502,8 +502,15 @@ let value = ask reader.load("private.txt");
         if isinstance(item, ActorAskExpression)
     ]
     assert len(actor_asks) == 1
+    method_calls = [
+        item for item in _walk_nodes(request_decl.body, skip_lambdas=True)
+        if isinstance(item, MethodCallExpression)
+        and id(item) in semantic.actor_method_bindings
+    ]
+    assert len(method_calls) == 1
     method = semantic.actor_method_bindings.get(id(actor_asks[0].call))
     assert method is not None
+    assert method_calls[0] is actor_asks[0].call
     assert method.function_name
     handler_names = {
         item.name for item in specialized.program.declarations

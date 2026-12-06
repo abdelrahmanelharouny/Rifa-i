@@ -629,3 +629,66 @@ print(ask worker.current());
 """
     )
     assert VirtualMachine().execute(compiled.module).output == ("1", "8")
+
+
+
+def test_bytecode_verifier_reconstructs_actor_handler_effect_edges() -> None:
+    compiled = _compile(
+        """
+actor Reader {
+    state reads: int = 0;
+    fn load(self: Self, path: string) -> string {
+        return read_text(path);
+    }
+}
+let reader = spawn Reader();
+print(ask reader.load("private.txt"));
+"""
+    )
+    module = compiled.module
+    assert module is not None
+    assert BytecodeVerifier().verify(module).is_valid
+    assert "FileRead" in module.required_effects
+
+    forged_entry = replace(
+        module,
+        required_effects=tuple(
+            item for item in module.required_effects if item != "FileRead"
+        ),
+    )
+    validation = BytecodeVerifier().verify(forged_entry)
+    assert not validation.is_valid
+    assert any(
+        "Module required_effects under-reports" in item.message
+        and "FileRead" in item.message
+        for item in validation.diagnostics
+    )
+
+    actor = module.actor_definitions[0]
+    method = actor.methods[0]
+    handler = next(
+        item for item in module.functions
+        if item.name == method.function_name
+    )
+    underreported_effects = tuple(
+        item for item in handler.effects if item != "FileRead"
+    )
+    forged_handler = replace(handler, effects=underreported_effects)
+    forged_method = replace(method, effects=underreported_effects)
+    forged_actor = replace(actor, methods=(forged_method,))
+    forged_functions = tuple(
+        forged_handler if item.name == handler.name else item
+        for item in module.functions
+    )
+    forged_handler_module = replace(
+        module,
+        functions=forged_functions,
+        actor_definitions=(forged_actor,),
+    )
+    validation = BytecodeVerifier().verify(forged_handler_module)
+    assert not validation.is_valid
+    assert any(
+        f"Function '{handler.name}' effect metadata under-reports" in item.message
+        and "FileRead" in item.message
+        for item in validation.diagnostics
+    )

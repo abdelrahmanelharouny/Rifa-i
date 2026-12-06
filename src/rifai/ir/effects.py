@@ -337,8 +337,31 @@ def infer_ir_effects(module: IRModule) -> IRCapabilityEffectResult:
                     Opcode.ARRAY_PUSH,
                     Opcode.ARRAY_POP,
                     Opcode.FIELD_SET,
+                    Opcode.ACTOR_NEW,
                 }:
                     effects.add("State")
+                elif opcode in (Opcode.ACTOR_SEND, Opcode.ACTOR_ASK):
+                    # Actor message dispatch is an observable state transition.
+                    # Its handler executes on a later scheduler turn, so model
+                    # it as a call-graph edge before rebuilding closed effect rows.
+                    effects.add("State")
+                    parts = operand.split("|", 2) if isinstance(operand, str) else ()
+                    actor_name, method_name = parts[:2] if len(parts) == 3 else (None, None)
+                    actor = next(
+                        (item for item in module.actor_definitions if item.name == actor_name),
+                        None,
+                    )
+                    method = next(
+                        (item for item in actor.methods if item.name == method_name),
+                        None,
+                    ) if actor is not None else None
+                    target_name = method.function_name if method is not None else None
+                    if target_name in functions:
+                        calls.add(target_name)
+                    else:
+                        # An unresolved actor descriptor is malformed or outside
+                        # the verifier's assumptions; never infer it as pure.
+                        effects.update(_CORE_CAPABILITIES)
                 elif opcode in (Opcode.CALL, Opcode.TASK_SPAWN):
                     if not isinstance(operand, str):
                         effects.update(_CORE_CAPABILITIES)

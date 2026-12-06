@@ -817,15 +817,6 @@ class VirtualMachine:
             if len(handle.arguments) != target.arity:
                 raise RuntimeError("Task argument metadata does not match its target function.")
             hidden_names = tuple(f"__rifai_internal_task_arg_{index}" for index in range(target.arity))
-            result_slot = 0 if target.returns_value else None
-            wrapper_instructions: list[Instruction] = [
-                *(Instruction(Opcode.LOAD_GLOBAL, name) for name in hidden_names),
-            ]
-            wrapper_instructions.append(Instruction(Opcode.CALL, target.name))
-            if result_slot is not None:
-                wrapper_instructions.append(Instruction(Opcode.STORE_LOCAL, result_slot))
-            wrapper_instructions.append(Instruction(Opcode.HALT))
-            wrapper = CodeChunk("<task-entry>", tuple(wrapper_instructions), local_count=1 if result_slot is not None else 0)
             task_entry_name = f"__rifai_internal_task_entry_{handle.task_id}"
             existing_names = {item.name for item in module.functions}
             while task_entry_name in existing_names:
@@ -837,6 +828,15 @@ class VirtualMachine:
                 is_task=False,
             )
             task_functions = (*module.functions, task_entry)
+            result_slot = 0 if target.returns_value else None
+            wrapper_instructions: list[Instruction] = [
+                *(Instruction(Opcode.LOAD_GLOBAL, name) for name in hidden_names),
+                Instruction(Opcode.CALL, task_entry_name),
+            ]
+            if result_slot is not None:
+                wrapper_instructions.append(Instruction(Opcode.STORE_LOCAL, result_slot))
+            wrapper_instructions.append(Instruction(Opcode.HALT))
+            wrapper = CodeChunk("<task-entry>", tuple(wrapper_instructions), local_count=1 if result_slot is not None else 0)
             task_module = BytecodeModule(
                 constants=module.constants,
                 main=wrapper,

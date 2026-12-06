@@ -300,3 +300,20 @@ def test_transfer_limits_cover_bytes_and_tuple_width() -> None:
         system.send(actor, b"too long")
     with pytest.raises(ActorIsolationError, match="Tuple"):
         system.send(actor, (1, 2, 3, 4))
+
+
+def test_state_transition_is_not_committed_when_reply_transfer_fails() -> None:
+    from rifai.vm.actors import ActorExecutionError
+
+    def bad_reply(state: int, message: int) -> ActorTransition:
+        return ActorTransition(state + message, object())
+
+    system = ActorSystem()
+    actor = system.spawn(bad_reply, state=10)
+
+    with pytest.raises(ActorExecutionError, match="Actor"):
+        system.ask(actor, 5)
+
+    # The actor has failed, but its last committed state is still the original.
+    assert system._cells[actor.actor_id].state == 10
+    assert system.status(actor) is ActorStatus.FAILED

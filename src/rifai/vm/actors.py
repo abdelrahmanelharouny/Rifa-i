@@ -327,15 +327,25 @@ class ActorSystem:
         self._running_actor_id = cell.actor_id
         try:
             outcome = cell.handler(cell.state, envelope.payload)
-            if isinstance(outcome, ActorTransition):
+            replacement = None
+            commits_transition = isinstance(outcome, ActorTransition)
+            if commits_transition:
                 replacement = self.copy_for_transfer(outcome.state)
                 response = outcome.reply
-                cell.state = replacement
             else:
                 response = outcome
 
+            # Validate and materialize the reply before committing actor state.
+            # If response transfer fails, the transition remains uncommitted.
+            transferred_response = (
+                self.copy_for_transfer(response)
+                if envelope.future is not None
+                else None
+            )
+            if commits_transition:
+                cell.state = replacement
             if envelope.future is not None:
-                envelope.future._resolve(self.copy_for_transfer(response))
+                envelope.future._resolve(transferred_response)
             self._messages_processed += 1
         except Exception as exc:
             self._messages_failed += 1

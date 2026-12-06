@@ -974,12 +974,6 @@ class GenericSpecializer:
         substitutions: dict[str, str],
     ) -> str:
         """Resolve type variables and create concrete nominal generic instances."""
-        if name.startswith('Actor<') and name.endswith('>'):
-            actor_name = name[6:-1]
-            if actor_name in self._actors:
-                return name
-            self._error(span, f"Unknown actor type '{actor_name}'.")
-            return name
         function_signature = self._parse_function_signature(name)
         if function_signature is not None:
             parameters, return_type, effects = function_signature
@@ -994,6 +988,12 @@ class GenericSpecializer:
             return "fn(" + ",".join(specialized_parameters) + ")->" + specialized_return + suffix
         base, arguments, rank = self._parse_type_shape(name)
         if not base:
+            return name
+        if base == "Actor" and len(arguments) == 1:
+            actor_name = self._specialize_type_name(arguments[0], span, substitutions)
+            if actor_name in self._actors:
+                return f"Actor<{actor_name}>" + "[]" * rank
+            self._error(span, f"Unknown actor type '{actor_name}'.")
             return name
         if base in substitutions and not arguments:
             return substitutions[base] + "[]" * rank

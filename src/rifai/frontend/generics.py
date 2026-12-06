@@ -187,6 +187,111 @@ class GenericSpecializer:
         )
         return GenericSpecializationResult(expanded, ())
 
+
+    def _prepare_actors(self) -> None:
+        """Create private state structs and ordinary VM functions for actor handlers."""
+        for actor in self._actors.values():
+            if actor.name in self._functions or actor.name in self._nominal_names or actor.name in self._custom_traits:
+                self._error(SourceSpan.from_token(actor.name_token), f"Actor name '{actor.name}' conflicts with another declaration.")
+                continue
+            if not actor.fields:
+                self._error(actor.span, f"Actor '{actor.name}' must declare at least one state field.")
+            state_type = f"__rifai_actor_state_{actor.name}"
+            names: set[str] = set()
+            struct_fields: list[StructField] = []
+            for field in actor.fields:
+                if field.name in names:
+                    self._error(SourceSpan.from_token(field.name_token), f"Duplicate actor state field '{field.name}'.")
+                    continue
+                names.add(field.name)
+                if not self._actor_default_matches(field.initializer, field.type_annotation.name):
+                    self._error(field.initializer.span, f"Actor state field '{field.name}' requires a matching primitive or primitive-array literal default.")
+                if field.type_annotation.name not in {"int", "float", "bool", "string", "int[]", "float[]", "bool[]", "string[]"}:
+                    self._error(field.type_annotation.span, f"Actor state field '{field.name}' must use a primitive or primitive-array type in this version.")
+                struct_fields.append(StructField(field.name, field.name_token, field.type_annotation, field.span))
+                ok, reason = self._sendable_type_details(field.type_annotation.name)
+                if not ok:
+                    self._error(field.type_annotation.span, f"Actor state field '{field.name}' is not Sendable: {reason}.")
+            state_struct = StructDeclaration(
+                name=state_type,
+                name_token=replace(actor.name_token, lexeme=state_type),
+                fields=tuple(struct_fields),
+                span=actor.span,
+                visibility="private",
+            )
+            self._actor_state_structs.append(state_struct)
+            self._structs[state_type] = state_struct
+            self._nominal_names.add(state_type)
+
+            seen_methods: set[str] = set()
+            metadata: list[ActorMethodDeclaration] = []
+            for method in actor.methods:
+                if method.name in seen_methods:
+                    self._error(SourceSpan.from_token(method.name_token), f"Actor '{actor.name}' declares message '{method.name}' more than once.")
+                    continue
+                seen_methods.add(method.name)
+                original = method.function
+                if original is None:
+                    self._error(method.span, f"Actor method '{method.name}' has no function body.")
+                    continue
+                if original.type_parameters or original.is_task:
+                    self._error(original.span, "Actor message handlers cannot be generic or task functions.")
+                    continue
+                if not original.params or original.params[0].name != "self" or original.params[0].type_annotation.name != "Self":
+                    self._error(original.span, f"Actor method '{method.name}' must start with 'self: Self'.")
+                    continue
+                function_name = f"__rifai_actor_{actor.name}_{method.name}"
+                params = list(original.params)
+                params[0] = replace(params[0], type_annotation=replace(params[0].type_annotation, name=state_type))
+                function = replace(
+                    original,
+                    name=function_name,
+                    name_token=replace(original.name_token, lexeme=function_name),
+                    params=tuple(params),
+                    visibility="private",
+                )
+                self._actor_method_functions.append(function)
+                self._functions[function_name] = function
+                self._function_returns[function_name] = function.return_type.name
+                for parameter in function.params[1:]:
+                    ok, reason = self._sendable_type_details(parameter.type_annotation.name)
+                    if not ok:
+                        self._error(parameter.type_annotation.span, f"Actor message parameter '{parameter.name}' is not Sendable: {reason}.")
+                if function.return_type.name != "void":
+                    ok, reason = self._sendable_type_details(function.return_type.name)
+                    if not ok:
+                        self._error(function.return_type.span, f"Actor message response is not Sendable: {reason}.")
+                metadata.append(ActorMethodDeclaration(
+                    name=method.name,
+                    name_token=method.name_token,
+                    function_name=function_name,
+                    params=tuple(function.params[1:]),
+                    return_type=function.return_type,
+                    span=function.span,
+                    effect_annotation=function.effect_annotation,
+                    function=None,
+                ))
+            self._actors[actor.name] = replace(actor, methods=tuple(metadata), state_type_name=state_type)
+
+    @staticmethod
+    def _actor_default_matches(expression: Expression, type_name: str) -> bool:
+        primitive = {
+            "int": int, "float": float, "bool": bool, "string": str,
+        }
+        if isinstance(expression, LiteralExpression):
+            return type_name in primitive and type(expression.value) is primitive[type_name]
+        if isinstance(expression, ArrayLiteralExpression) and type_name.endswith("[]"):
+            element = type_name[:-2]
+            expected = primitive.get(element)
+            return expected is not None and all(
+                isinstance(item, LiteralExpression) and type(item.value) is expected
+                for item in expression.elements
+            )
+        return False
+
+    def _specialize_actor_metadata(self, actor: ActorDeclaration) -> ActorDeclaration:
+        return self._actors.get(actor.name, actor)
+
     def _result_type_arguments(self, type_name: str | None) -> tuple[str, str] | None:
         """Return (T, E) for the imported generic Result<T, E> enum instance."""
         if not type_name:

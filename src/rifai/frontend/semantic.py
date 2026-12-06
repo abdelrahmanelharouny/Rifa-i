@@ -1671,8 +1671,8 @@ class SemanticAnalyzer:
                     expected_type=expected if expected is not None and is_array_type(expected) else None,
                 )
                 if self._contains_task_type(actual):
-                self._error(argument.span, "Task handles cannot be passed to callable values.")
-            if expected is not None and not is_error_type(actual) and not self._types_compatible(actual, expected):
+                    self._error(argument.span, "Task handles cannot be passed to callable values.")
+                if expected is not None and not is_error_type(actual) and not self._types_compatible(actual, expected):
                     self._error(
                         argument.span,
                         f"Argument {index + 1} of callable '{expr.callee}' expects "

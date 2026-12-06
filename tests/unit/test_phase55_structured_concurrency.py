@@ -1,11 +1,12 @@
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
 from rifai import Compiler, VirtualMachine
-from rifai.bytecode import BytecodeSerializer
+from rifai.bytecode import BytecodeSerializer, BytecodeVerifier, Instruction, Opcode
 from rifai.bytecode.module import TASKS_FORMAT_VERSION
 from rifai.capabilities import CapabilityPolicy
 from rifai.native.c_backend import NativeBackendUnsupported, NativeCompiler
@@ -293,6 +294,35 @@ let result: int = child();
         )
         assert not result.is_success
         assert result.diagnostics
+
+
+def test_vm_rejects_forged_bytecode_that_stores_task_handles_globally() -> None:
+    compiled = _compile(
+        """
+task fn child() -> void { }
+scope {
+    let handle: Task<void> = spawn child();
+}
+"""
+    )
+    main = replace(
+        compiled.module.main,
+        instructions=tuple(
+            Instruction(Opcode.STORE_GLOBAL, "escaped")
+            if item.opcode is Opcode.STORE_LOCAL
+            else item
+            for item in compiled.module.main.instructions
+        ),
+    )
+    forged = replace(
+        compiled.module,
+        main=main,
+        required_effects=("State",),
+    )
+
+    assert BytecodeVerifier().verify(forged).is_valid
+    with pytest.raises(Exception, match="cannot escape their owning scope"):
+        VirtualMachine().execute(forged)
 
 
 def test_native_backend_rejects_task_programs_with_explicit_boundary() -> None:

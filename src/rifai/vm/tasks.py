@@ -43,6 +43,11 @@ class TaskScheduler:
         self._queue: list[TaskHandle] = []
 
     @property
+    def roots(self) -> tuple[TaskHandle, ...]:
+        """Return every scope-owned handle so the VM can trace captured values."""
+        return tuple(handle for scope in self._scopes for handle in scope.children)
+
+    @property
     def depth(self) -> int:
         return len(self._scopes)
 

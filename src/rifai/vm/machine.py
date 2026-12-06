@@ -318,6 +318,9 @@ class VirtualMachine:
             return all(VirtualMachine._valid_runtime_type_name(item) and item != "void" for item in parts) and (
                 result == "void" or VirtualMachine._valid_runtime_type_name(result)
             )
+        if type_name.startswith("Task<") and type_name.endswith(">"):
+            inner = type_name[5:-1]
+            return bool(inner) and not inner.startswith("Task<") and (inner == "void" or VirtualMachine._valid_runtime_type_name(inner))
         if type_name.endswith("[]"):
             return VirtualMachine._valid_runtime_type_name(type_name[:-2])
         return type_name in {"int", "float", "bool", "string"} or (
@@ -340,6 +343,8 @@ class VirtualMachine:
             parameters, result, _effects = parsed
             base_signature = "fn(" + ",".join(parameters) + ")->" + result
             return isinstance(value, ClosureValue) and value.signature == base_signature
+        if type_name.startswith("Task<") and type_name.endswith(">"):
+            return isinstance(value, TaskHandle) and value.result_type == type_name[5:-1]
         if type_name.endswith("[]"):
             element_type = type_name[:-2]
             return (
@@ -693,6 +698,7 @@ class VirtualMachine:
 
         def runtime_roots():
             yield from globals_.values()
+            yield from scheduler.roots
             yield from stack
             for active_frame in frames:
                 for local_value in active_frame.locals:
@@ -861,6 +867,9 @@ class VirtualMachine:
                 if local.initialized and local.value is not None:
                     captured.append(local.value)
 
+            remaining_steps = self.max_steps - executed
+            if remaining_steps < 1:
+                raise RuntimeError(f"Instruction limit ({self.max_steps}) exceeded while executing a child task.")
             result = child.execute(
                 task_module,
                 initial_globals=child_globals,

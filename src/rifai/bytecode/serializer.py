@@ -259,7 +259,7 @@ def _valid_debug_type_name(
 ) -> bool:
     if value.startswith("Task<") and value.endswith(">"):
         inner = value[5:-1]
-        return allow_tasks and bool(inner) and not inner.startswith("Task<") and _valid_debug_type_name(inner, allow_nominal=allow_nominal, allow_generic_types=allow_generic_types, allow_function_types=allow_function_types, allow_effects=allow_effects, allow_tasks=allow_tasks)
+        return allow_tasks and bool(inner) and not inner.startswith("Task<") and (inner == "void" or _valid_debug_type_name(inner, allow_nominal=allow_nominal, allow_generic_types=allow_generic_types, allow_function_types=allow_function_types, allow_effects=allow_effects, allow_tasks=allow_tasks))
     if value.endswith("[]"):
         element = value[:-2]
         if allow_generic_types:

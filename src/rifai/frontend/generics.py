@@ -19,7 +19,7 @@ from rifai.frontend.ast_nodes import (
     VariableDeclaration, VariableExpression, WhileStatement, TraitDeclaration,
     TraitImplementation,
     ActorDeclaration, ActorMethodDeclaration, ActorAskExpression, ActorSendExpression,
-    ActorStateField, StructField,
+    ActorStateField, StructField, SpawnExpression,
 )
 from rifai.frontend.tokens import Token, TokenType
 from rifai.frontend.types import type_from_name

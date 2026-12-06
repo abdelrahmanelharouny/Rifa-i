@@ -28,14 +28,15 @@ from rifai.frontend.tokens import Token, TokenType
 MAX_MESSAGE_BYTES = 16 *  1024 * 1024
 MAX_HEADER_BYTES = 8192
 KEYWORDS = (
-    "fn", "let", "return", "if", "else", "while", "for", "in", "break",
+    "fn", "task", "scope", "spawn", "await", "cancel", "actor", "send", "ask",
+    "let", "return", "if", "else", "while", "for", "in", "break",
     "continue", "match", "print", "import", "as", "struct", "enum",
     "trait", "impl", "type", "pub", "public", "private", "true", "false",
     "and", "or", "not", "len", "push", "pop",
 )
 TYPES = (
-    "int", "float", "bool", "string", "void", "Self",
-    "int[]", "float[]", "bool[]", "string[]",
+    "int", "float", "bool", "string", "void", "Self", "Task", "Actor",
+    "Result", "Iterator", "int[]", "float[]", "bool[]", "string[]",
     "int[][]", "float[][]", "bool[][]", "string[][]",
 )
 

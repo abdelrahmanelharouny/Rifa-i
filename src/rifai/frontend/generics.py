@@ -1644,6 +1644,13 @@ class GenericSpecializer:
         env: dict[str, str],
         substitutions: dict[str, str],
     ) -> Expression:
+        if isinstance(expr, (ActorAskExpression, ActorSendExpression)):
+            call = expr.call
+            receiver = self._rewrite_expression(call.receiver, env, substitutions)
+            arguments = tuple(self._rewrite_expression(item, env, substitutions) for item in call.arguments)
+            rewritten_call = replace(call, receiver=receiver, arguments=arguments)
+            return replace(expr, call=rewritten_call) if (receiver, arguments) != (call.receiver, call.arguments) else expr
+
         if isinstance(expr, TryExpression):
             value = self._rewrite_expression(expr.expression, env, substitutions)
             input_type = self._infer_expression_type(value, env)
@@ -2039,6 +2046,19 @@ class GenericSpecializer:
         return self._specialize_annotation(annotation, substitutions)
 
     def _infer_expression_type(self, expr: Expression, env: dict[str, str]) -> str | None:
+        if isinstance(expr, SpawnExpression):
+            if expr.call.callee in self._actors:
+                return f"Actor<{expr.call.callee}>"
+            function = self._functions.get(expr.call.callee)
+            return f"Task<{function.return_type.name}>" if function is not None and function.is_task else None
+        if isinstance(expr, ActorAskExpression):
+            actor_type = self._infer_expression_type(expr.call.receiver, env)
+            actor_name = actor_type[6:-1] if actor_type and actor_type.startswith("Actor<") and actor_type.endswith(">") else None
+            actor = self._actors.get(actor_name) if actor_name else None
+            method = next((item for item in actor.methods if item.name == expr.call.name), None) if actor else None
+            return method.return_type.name if method else None
+        if isinstance(expr, ActorSendExpression):
+            return "void"
         if isinstance(expr, LambdaExpression):
             signature = "fn(" + ",".join(
                 item.type_annotation.name for item in expr.params

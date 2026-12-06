@@ -348,20 +348,21 @@ class EffectAnalyzer:
         def scan_scope(root: ASTNode, owner: str | None) -> tuple[set[str], set[str]]:
             effects: set[str] = set()
             calls: set[str] = set()
-            # Collect actor message edges in a dedicated pass. These source
-            # expressions carry a nested MethodCallExpression, not a normal
-            # FunctionCallExpression, so keep their effect propagation explicit.
-            for message in _walk_nodes(root, skip_lambdas=True):
-                if not isinstance(message, (ActorAskExpression, ActorSendExpression)):
+            # Actor message calls are MethodCallExpression nodes with a
+            # semantic handler binding. Resolve through that binding directly;
+            # this avoids treating actor dispatch as an ordinary trait method.
+            for message_call in _walk_nodes(root, skip_lambdas=True):
+                if not isinstance(message_call, MethodCallExpression):
+                    continue
+                actor_method = semantic.actor_method_bindings.get(id(message_call))
+                if actor_method is None:
                     continue
                 effects.add("State")
-                actor_method = semantic.actor_method_bindings.get(id(message.call))
-                if actor_method is None or not actor_method.function_name:
+                target_name = actor_method.function_name
+                if not target_name or target_name not in units:
                     effects.update(_DYNAMIC_EFFECTS)
-                elif actor_method.function_name in units:
-                    calls.add(actor_method.function_name)
                 else:
-                    effects.update(_DYNAMIC_EFFECTS)
+                    calls.add(target_name)
 
             for node in _walk_nodes(root, skip_lambdas=True):
                 if isinstance(node, PrintStatement):

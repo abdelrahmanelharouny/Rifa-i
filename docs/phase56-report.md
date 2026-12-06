@@ -36,8 +36,27 @@ classification, transfer rejection, and request/reply failure semantics.
 The previous final-head CI run (commit c5fa0fc) passed 768 tests on Python
 3.11, 3.12, 3.13, and 3.14; Windows Native runtime tests, deterministic
 fuzzing, production acceptance, VSIX packaging, and wheel/sdist build plus
-isolated installation also passed. The final post-Sendable CI run is recorded below after the compiler checks,
-acceptance gate, and runtime changes are all validated on one commit.
+isolated installation also passed. Final CI evidence was collected on commit `e95db955f13eb9170e720c40eebf4b4f0f589b00`
+(the code parent of this report update):
+
+- Python Tests workflow: **779 passed** on each of Python 3.11, 3.12, 3.13,
+  and 3.14; all four jobs completed successfully.
+- Production Acceptance audit and the committed Phase 53 Assurance manifest:
+  passed, including `quality.phase56_actor_runtime_isolation`.
+- Windows Native runtime tests: passed.
+- Deterministic source/bytecode fuzz smoke: passed.
+- VS Code extension VSIX packaging: passed.
+- Wheel and source distribution build, metadata/license validation, isolated
+  wheel installation, and installed CLI smoke tests: passed.
+- Generic collection benchmark and Assurance report/TwinSpec evidence upload:
+  passed.
+
+Workflow runs:
+- Python Tests: https://github.com/abdelrahmanelharouny/Rifa-i/actions/runs/47669195742
+- Deterministic Fuzzing: https://github.com/abdelrahmanelharouny/Rifa-i/actions/runs/47669195684
+
+The code change after this evidence collection is limited to this report
+update; the branch CI is also run again for the report-updated head.
 
 ## Explicit gaps
 

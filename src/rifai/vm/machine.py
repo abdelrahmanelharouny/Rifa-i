@@ -839,8 +839,11 @@ class VirtualMachine:
                 debug_info=None,
                 required_effects=target.effects,
             )
+            remaining_steps = self.max_steps - executed
+            if remaining_steps < 1:
+                raise RuntimeError(f"Instruction limit ({self.max_steps}) exceeded before executing a child task.")
             child = VirtualMachine(
-                max_steps=max(1, self.max_steps - executed),
+                max_steps=remaining_steps,
                 max_stack_depth=self.max_stack_depth,
                 max_call_depth=self.max_call_depth,
                 max_string_length=self.max_string_length,

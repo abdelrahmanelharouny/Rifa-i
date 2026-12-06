@@ -1,6 +1,6 @@
-# Rifa'i Language Specification (Bytecode v9 — Phase 54)
+# Rifa'i Language Specification (Bytecode v10 — Phase 55)
 
-Rifa'i (.rif) is a statically typed, block-structured language compiled through verified typed IR. The default compiler emits portable stack bytecode v9 for the reference Python-hosted VM; the optional Native C11 target compiles the same verified IR directly into a standalone executable. Phase 54 adds optional closed effect rows and host-controlled capability grants as an approved pre-1.0 language/runtime extension. Bytecode container compatibility is versioned separately: the serializer, verifier, and VM read versions 1–9, while the compiler emits v9.
+Rifa'i (.rif) is a statically typed, block-structured language compiled through verified typed IR. The default compiler emits portable stack bytecode v10 for the reference Python-hosted VM; the optional Native C11 target compiles supported verified IR directly into a standalone executable. Phase 54 adds optional closed effect rows and host-controlled capability grants; Phase 55 adds scope-owned tasks and deterministic cooperative scheduling in the Python VM. Bytecode container compatibility is versioned separately: the serializer, verifier, and VM read versions 1–10, while the compiler emits v10.
 
 ## 1. Lexical structure
 

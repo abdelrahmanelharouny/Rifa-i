@@ -10,8 +10,6 @@
 - Added explicit Native C11 rejection for structured-task IR; Native task scheduling and parallel execution remain outside this phase.
 - Added Phase 55 runtime, ownership, cancellation, capability, compatibility, and control-flow regression coverage and updated the release baseline.
 
-## 0.55.0 — Phase 54: Effect System & Capability Security
-
 ## 0.55.0 — Phase 54
 
 - Added inferred source-level effect rows and closed effect contracts for functions, lambdas, and callback types (ConsoleWrite, FileRead, FileWrite, and State).

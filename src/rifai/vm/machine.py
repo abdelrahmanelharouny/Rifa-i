@@ -335,8 +335,6 @@ class VirtualMachine:
         if type_name.startswith("Task<") and type_name.endswith(">"):
             inner = type_name[5:-1]
             return bool(inner) and not inner.startswith("Task<") and (inner == "void" or VirtualMachine._valid_runtime_type_name(inner))
-        if type_name.startswith("Actor<") and type_name.endswith(">"):
-            return bool(type_name[6:-1]) and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", type_name[6:-1]) is not None
         if type_name.endswith("[]"):
             return VirtualMachine._valid_runtime_type_name(type_name[:-2])
         return type_name in {"int", "float", "bool", "string"} or (
@@ -359,8 +357,6 @@ class VirtualMachine:
             parameters, result, _effects = parsed
             base_signature = "fn(" + ",".join(parameters) + ")->" + result
             return isinstance(value, ClosureValue) and value.signature == base_signature
-        if type_name.startswith("Actor<") and type_name.endswith(">"):
-            return isinstance(value, ActorRef) and value.actor_type == type_name[6:-1]
         if type_name.startswith("Task<") and type_name.endswith(">"):
             return isinstance(value, TaskHandle) and value.result_type == type_name[5:-1]
         if type_name.startswith("Actor<") and type_name.endswith(">"):

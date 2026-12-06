@@ -2,109 +2,132 @@
 
 **Repository phase:** 56  
 **Roadmap phase:** 55  
-**Implementation branch:** phase56-actor-model-safe-data-isolation  
-**Status:** Runtime foundation implemented; source-language integration remains open.
+**Implementation branch:** \`phase56-actor-model-safe-data-isolation\`  
+**Status:** Source-language, compiler, Bytecode v11, and Python VM integration implemented. Native parallel execution is explicitly deferred.
 
 ## Design goals
 
 Rifa'i actors own their mutable state and communicate through bounded FIFO
-mailboxes. The first runtime implementation uses deterministic cooperative
-scheduling, matching the execution model established by repository Phase 55.
-It does not create operating-system threads and does not claim parallel execution.
+mailboxes. An actor declaration defines its private state and public message
+handlers. Actor references are opaque capabilities, not pointers to state.
+Only Sendable values cross actor boundaries, and every transfer is validated
+and copied by the runtime.
 
-The implementation establishes these runtime invariants:
+The first language runtime is deterministic, cooperative, and serial. One
+scheduler turn runs one complete message handler. This gives a reproducible
+message-processing contract without claiming OS-thread parallelism.
 
-1. An actor handler is the only code that receives its actor-owned state.
-2. Initial state, messages, replacement state, and replies are validated and
-   copied when they cross an actor boundary.
-3. Primitive values and finite numeric values transfer by value.
-4. Runtime arrays and structs transfer as independent copies; immutable enum
-   values are recursively copied when their payloads contain mutable values.
-5. Actor references are opaque capabilities and may only be transferred inside
-   their creating ActorSystem.
-6. ClosureValue, TaskHandle, ActorFuture, arbitrary host objects, cyclic
-   structures, non-finite floats, and over-limit payloads are rejected.
-7. Mailboxes are FIFO and bounded. A full mailbox or system queue produces
-   ActorBackpressureError rather than unbounded memory growth.
-8. One scheduler turn processes one message. Actors are selected round-robin,
-   and each handler runs to completion.
-9. Graceful stop drains accepted messages; immediate stop discards queued
-   messages and fails pending requests. Handler failure terminates the actor
-   and fails every queued request.
-10. The host owns the ActorSystem lifetime; shutdown prevents new actor
-    creation and new messages.
+## Source syntax
 
-## Host embedding API
+~~~rifai
+actor Counter {
+    state value: int = 0;
 
-The Python runtime exports ActorSystem, ActorRef, ActorFuture, ActorStatus,
-ActorTransition, and the actor-specific exceptions from rifai.vm and rifai.
+    fn increment(self: Self) -> int {
+        self.value = self.value + 1;
+        return self.value;
+    }
+}
 
-An actor handler has the shape:
-
-~~~python
-def handler(state, message):
-    # Update this actor's private state.
-    next_state = state + message
-    return ActorTransition(next_state, next_state)
-
-system = ActorSystem(max_mailbox_size=128)
-counter = system.spawn(handler, state=0, name="counter")
-answer = system.ask(counter, 41)
-assert answer == 41
-system.stop(counter)
-system.join(counter)
-system.shutdown()
+let counter: Actor<Counter> = spawn Counter();
+print(ask counter.increment());
+send counter.increment();
 ~~~
 
-For one-way communication, use send() followed by run_one() or
-run_until_idle(). For request/reply, request() returns an ActorFuture and
-await_result() drives deterministic scheduler turns until the reply is ready.
-ask() is the synchronous convenience form for host code outside actor handlers.
+The parser produces dedicated actor declarations, state-field nodes, message
+metadata, and ask/send expressions. The contextual \`state\` introducer is
+recognized only inside actor declarations, preserving its use as an ordinary
+identifier elsewhere.
 
-## Scheduling and failure semantics
+The GenericSpecializer lowers each actor to a private state layout and
+generated handler functions. Semantic analysis binds Actor<T> references and
+message contracts, checks receiver type, method existence, argument arity and
+types, and response types. A void handler must be invoked with \`send\`, not
+\`ask\`. Actor handlers cannot synchronously \`ask\` another actor; one-way
+\`send\` is the non-blocking cross-actor operation.
 
-The runtime is serial and deterministic for a fixed message-enqueue order.
-It is not a preemptive scheduler. A handler cannot recursively enter the
-scheduler or synchronously wait for another actor; it may enqueue a one-way
-message to another actor. Round-robin selection prevents a mailbox with a
-continuous backlog from monopolizing every scheduler turn.
+## Sendable and copy isolation
 
-An exception from a handler fails the actor permanently for this phase.
-Messages already queued for that actor are discarded and pending request
-futures receive ActorExecutionError. Supervision, restart strategies,
-timeouts, remote actors, and durable mailboxes are not implemented here.
+Primitive values transfer by value. Arrays transfer only when their element
+type is Sendable. User-defined structs/enums require explicit
+\`impl Sendable for Type;\` marker conformance and recursive validation of all
+nested fields and enum payloads. Task handles, closures, unresolved types,
+unknown host objects, recursive aggregate layouts, cycles, foreign actor
+references, and over-limit values are rejected.
 
-## Safe transfer rules
+The compiler enforces Sendable on actor state, message arguments, and
+non-void responses. The VM repeats validation at the actual transfer boundary.
+Initial state, message arguments, state replacement, and replies are copied.
+Handlers execute against a private state snapshot; the ActorSystem commits the
+new state only after the handler and reply complete successfully.
 
-Values are accepted only from an explicit allowlist. Rifa'i primitive values
-and finite numbers are passed by value. Arrays, structs, enums, tuples, lists,
-and string-keyed dictionaries are recursively copied. This is a transfer
-policy, not shared-memory synchronization: the sender can continue mutating
-its original object without changing the receiver's message. ActorRef is a
-capability that remains bound to one ActorSystem. Closures, tasks, futures,
-unknown Python objects, cyclic graphs, and resource-limit violations fail
-closed.
+Actor references carry an ActorSystem capability identity and a declared actor
+type. They may be transferred only inside their owning ActorSystem.
 
-The runtime exposes classify_sendability() with IMMUTABLE, COPIED,
-ACTOR_REFERENCE, and UNSENDABLE outcomes, and is_sendable() uses the exact same
-validation as the copy operation. The runtime checks are authoritative at the
-host boundary. They do not amount to a compiler-proven Sendable trait for
-Rifa'i source types.
+## Scheduler and lifecycle invariants
 
-## Explicit implementation boundary
+1. Only one handler runs at a time in the current Python VM scheduler.
+2. A handler receives its own actor state and a copied message.
+3. Each mailbox is FIFO and bounded; the total message queue is also bounded.
+4. Actor selection is round-robin, one message per scheduler turn.
+5. \`ask\` drives scheduler turns until that request future completes.
+6. Handlers cannot re-enter the scheduler or synchronously wait for another
+   actor. They may enqueue one-way messages to other actors.
+7. Graceful stop drains accepted messages; immediate stop discards queued
+   work and fails pending requests.
+8. Handler failure transitions the actor to FAILED and rejects queued requests.
+9. The VM drains one-way messages at the outer execution boundary and surfaces
+   actor failures to the caller.
 
-This phase adds the actor runtime and host embedding API, but does not yet add
-actor declarations, actor state declarations, send/ask syntax, actor-specific
-bytecode operations, or static Sendable trait derivation to .rif source files.
-Those require coordinated frontend, semantic, IR, bytecode, debugger, and
-Native backend integration and must not be represented as supported language
-syntax until implemented and tested. Native parallel execution is separately
-planned for a later repository phase.
+The Python ActorSystem host API additionally exposes request futures, status,
+join, graceful/immediate stop, shutdown, queue statistics, and transfer
+classification. It remains available for Python applications embedding Rifa'i.
+
+## IR, Bytecode, VM, and debugger
+
+IR includes actor descriptors and side-effectful actor creation/send/ask
+operations. The IR verifier checks actor receiver types, handler metadata,
+argument counts, and response types. Actor operations are classified as
+observable and potentially trapping so optimization cannot erase or reorder
+message effects.
+
+Bytecode v11 adds actor descriptors and the \`ACTOR_NEW\`, \`ACTOR_SEND\`, and
+\`ACTOR_ASK\` instructions. The serializer records actor state layouts and
+message signatures. The bytecode verifier rejects unknown actors, missing
+handlers, mismatched handler signatures, wrong message arity, and invalid
+ask-to-void operations. Bytecode v1 through v11 remain readable.
+
+The VM owns the ActorSystem for source execution. Child Task VMs share that
+system, permitting Sendable actor references to cross task boundaries without
+creating a second scheduler. ActorSystem state and pending messages are
+included in GC roots. Instruction snapshots expose read-only actor lifecycle
+and mailbox metadata, while the disassembler lists actor declarations and
+message contracts without exposing runtime state.
+
+## Native boundary and non-goals
+
+The Native C11 backend explicitly rejects actor-bearing IR. Phase 56 does not
+claim worker threads, native parallel actors, lock-free mailboxes, synchronized
+shared allocation/GC, remote actors, durable mailboxes, actor supervision,
+restart policies, or timeouts. Native parallel execution is reserved for the
+next roadmap phase.
+
+The current source syntax also has deliberate boundaries: actor constructors
+have no parameters, and actor state fields use primitive or primitive-array
+literal defaults. Message arguments and non-void responses may use any
+compiler-proven Sendable values supported by the language.
 
 ## Acceptance evidence
 
-The Phase 56 test suite exercises mailbox FIFO, round-robin fairness, request
-and reply copying, mutable state ownership, actor reference confinement,
-rejection of task/closure handles, cycles and transfer limits, backpressure,
-graceful and immediate stop, handler failure, join, shutdown, and scheduler
-re-entry protection.
+The implementation is covered by runtime actor tests for FIFO, round-robin
+fairness, copy isolation, backpressure, request/reply, lifecycle, failure
+propagation, and foreign-reference rejection; source-language tests for
+parser/semantic validation, actor creation, independent instances, ask/send,
+cross-actor sends, Task-child integration, Sendable aggregate messages, and
+negative Sendable cases; and Bytecode v11 serialization/verifier tests,
+forged-metadata rejection, Native boundary tests, GC-root/debugger snapshots,
+and actor-aware disassembly tests.
+
+Repository CI validates Python 3.11–3.14, Windows Native runtime tests,
+deterministic fuzzing, Assurance/production acceptance, VSIX packaging, and
+Python wheel/sdist build plus isolated installation.

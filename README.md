@@ -514,7 +514,7 @@ Pipeline benchmark timing samples now retain raw measurements and report median 
 The comparator refuses cross-environment speed claims when Python, platform, processor, or workload size differ. When sample counts or dispersion are unavailable, it labels the result directional-only rather than implying statistical confidence. Bytecode v8, language semantics, native ABI, and the feature freeze are unchanged.
 
 
-## Actor runtime (host embedding API)
+## Actor Model & Safe Data Isolation
 
 Phase 56 adds a deterministic cooperative ActorSystem for Python applications
 that embed Rifa'i. Actors have private state, bounded FIFO mailboxes, copied

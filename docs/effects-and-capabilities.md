@@ -125,7 +125,7 @@ Bytecode v9 introduced inferred function-effect rows and entry-point requirement
 
 The VM checks module entry-point requirements before execution and checks each effectful operation again at the runtime boundary. Actor handlers additionally carry their own inferred effect rows; the ActorSystem's host-owned capability policy is applied when each handler runs. The Native compiler checks capability requirements and emits runtime guards for the features supported by its backend, but explicitly rejects task-bearing or actor-bearing IR rather than silently compiling those operations as sequential code.
 
-The per-operation checks matter because bytecode is input data: a manually modified module cannot gain permission by omitting or falsifying its entry-effect header. Runtime operations and actor handlers are still checked against the host policy. Native ABI v1, FFI ABI v1, and package registry protocol v1 remain unchanged by Phases 54–56.
+The bytecode verifier independently reconstructs direct effects and call edges from `CALL`, task-spawn, and actor message opcodes. It resolves `ACTOR_SEND`/`ACTOR_ASK` through the serialized actor descriptor to the private handler function, includes `ACTOR_NEW` as `State`, and rejects function or entry-point metadata that under-reports these effects. The per-operation runtime checks matter because bytecode is input data: a manually modified module cannot gain permission by omitting or falsifying its entry-effect header. Runtime operations and actor handlers are still checked against the host policy. Native ABI v1, FFI ABI v1, and package registry protocol v1 remain unchanged by Phases 54–56.
 
 ## Standard-library callback contracts
 

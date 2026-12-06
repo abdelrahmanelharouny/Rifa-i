@@ -117,6 +117,7 @@ class SemanticResult:
     lambda_capture_sources: dict[int, tuple[VariableSymbol, ...]]
     actor_spawn_bindings: dict[int, ActorDeclaration]
     actor_method_bindings: dict[int, ActorMethodDeclaration]
+    actor_message_call_owners: dict[int, str | None]
     actor_declarations: dict[str, ActorDeclaration]
     effect_analysis: object | None = None
 
@@ -168,6 +169,7 @@ class SemanticAnalyzer:
         self._actor_declarations: dict[str, ActorDeclaration] = {}
         self._actor_spawn_bindings: dict[int, ActorDeclaration] = {}
         self._actor_method_bindings: dict[int, ActorMethodDeclaration] = {}
+        self._actor_message_call_owners: dict[int, str | None] = {}
         self._nominal_types: dict[str, UserDefinedType] = {}
         self._constructor_bindings: dict[int, StructDeclaration] = {}
         self._member_bindings: dict[int, StructField] = {}
@@ -201,6 +203,7 @@ class SemanticAnalyzer:
         self._actor_declarations = {}
         self._actor_spawn_bindings = {}
         self._actor_method_bindings = {}
+        self._actor_message_call_owners = {}
         self._nominal_types = {}
         self._constructor_bindings = {}
         self._member_bindings = {}
@@ -266,6 +269,7 @@ class SemanticAnalyzer:
             lambda_capture_sources=dict(self._lambda_capture_sources),
             actor_spawn_bindings=dict(self._actor_spawn_bindings),
             actor_method_bindings=dict(self._actor_method_bindings),
+            actor_message_call_owners=dict(self._actor_message_call_owners),
             actor_declarations=dict(self._actor_declarations),
         )
 
@@ -1068,6 +1072,9 @@ class SemanticAnalyzer:
             self._error(method.return_type.span, f"Actor message '{actor.name}.{method.name}' has unknown response type '{method.return_type.name}'.")
             return RifaiType.ERROR
         self._actor_method_bindings[id(call)] = method
+        self._actor_message_call_owners[id(call)] = (
+            self._current_function.name if self._current_function is not None else None
+        )
         if expects_reply and response_type is RifaiType.VOID:
             self._error(call.span, f"Actor message '{actor.name}.{method.name}' returns void; use 'send' instead of 'ask'.")
             return RifaiType.ERROR

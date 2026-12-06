@@ -17,6 +17,7 @@ from rifai.bytecode import (
     GENERIC_TYPES_FORMAT_VERSION,
     CLOSURES_FORMAT_VERSION,
     EFFECTS_FORMAT_VERSION,
+    TASKS_FORMAT_VERSION,
     DEBUG_INFO_FORMAT_VERSION,
     BytecodeModule,
     BytecodeOptimizer,
@@ -91,7 +92,7 @@ from rifai.frontend.lexer import Lexer, LexResult
 from rifai.frontend.parser import Parser, ParseResult
 from rifai.frontend.semantic import SemanticAnalyzer, SemanticResult
 from rifai.frontend.tokens import KEYWORDS, Token, TokenType
-from rifai.frontend.types import ArrayType, FunctionType, RifaiType, StaticType, UserDefinedType
+from rifai.frontend.types import ArrayType, FunctionType, TaskType, RifaiType, StaticType, UserDefinedType
 from rifai.vm import (
     ArrayValue,
     ClosureValue,
@@ -104,6 +105,8 @@ from rifai.vm import (
     HeapStatistics,
     RuntimeProfile,
     RuntimeProfiler,
+    TaskHandle,
+    TaskStatus,
     RuntimeStackFrame,
     RuntimeTraceEvent,
     ManagedHeap,
@@ -113,7 +116,7 @@ from rifai.vm import (
     VMRuntimeError,
 )
 
-__version__ = "0.55.0"
+__version__ = "0.56.0"
 
 __all__ = [
     "BasicBlock",
@@ -164,12 +167,16 @@ __all__ = [
     "GENERIC_TYPES_FORMAT_VERSION",
     "CLOSURES_FORMAT_VERSION",
     "EFFECTS_FORMAT_VERSION",
+    "TASKS_FORMAT_VERSION",
     "DEBUG_INFO_FORMAT_VERSION",
     "ArrayValue",
+    "TaskHandle",
+    "TaskStatus",
     "ClosureValue",
     "StructValue",
     "EnumValue",
     "ArrayType",
+    "TaskType",
     "FunctionType",
     "StaticType",
     "UserDefinedType",

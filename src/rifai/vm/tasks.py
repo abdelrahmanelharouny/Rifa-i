@@ -113,6 +113,7 @@ class TaskScheduler:
         self._assert_owned_and_active(handle)
         if handle.state in (TaskStatus.CREATED, TaskStatus.QUEUED):
             handle.state = TaskStatus.CANCELLED
+            self._queue = [item for item in self._queue if item is not handle]
         # Running tasks are never interrupted mid-instruction; tasks execute
         # run-to-completion. Cancelling a terminal task is intentionally idempotent.
 
@@ -191,3 +192,4 @@ class TaskScheduler:
         for handle in scope.children:
             if handle.state in (TaskStatus.CREATED, TaskStatus.QUEUED):
                 handle.state = TaskStatus.CANCELLED
+                self._queue = [item for item in self._queue if item is not handle]

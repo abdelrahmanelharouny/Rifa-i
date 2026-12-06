@@ -95,6 +95,21 @@ def _split_signature_types(raw: str) -> tuple[str, ...]:
 
 
 
+def _contains_task_handle_type(value: str) -> bool:
+    """Return whether a type string embeds a Task<T> handle at any depth."""
+    if not isinstance(value, str) or not value:
+        return False
+    if value.startswith("Task<") and value.endswith(">"):
+        return True
+    if value.endswith("[]"):
+        return _contains_task_handle_type(value[:-2])
+    signature = _parse_function_signature(value)
+    if signature is None:
+        return False
+    parameters, result, _effects = signature
+    return any(_contains_task_handle_type(item) for item in parameters) or _contains_task_handle_type(result)
+
+
 def _type_compatible(actual: str, expected: str) -> bool:
     """Compare structural types while respecting closed callback effect bounds."""
     if actual == expected:
@@ -173,6 +188,14 @@ class IRVerifier:
         def report(message: str) -> None:
             errors.append(f"{function.name}: {message}")
 
+        if type(function.is_task) is not bool:
+            report("is_task metadata must be a boolean.")
+        if function.is_task and function.capture_types:
+            report("Task functions cannot have closure captures.")
+        if any(_contains_task_handle_type(item) for item in (*function.parameter_types, *function.capture_types)):
+            report("Task handles cannot cross function parameter or capture boundaries.")
+        if _contains_task_handle_type(function.return_type):
+            report("Functions cannot return Task<T> handles.")
         if type(function.local_count) is not int or function.local_count < 0:
             report("local_count must be a non-negative integer.")
         if type(function.arity) is not int or function.arity < 0 or function.arity > function.local_count:

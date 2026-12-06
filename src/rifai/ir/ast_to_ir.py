@@ -268,7 +268,8 @@ class ASTToIR:
         self._current: int | None = None
         self._next_value = 0
         self._function_name = "<main>"
-        self._loop_stack: list[tuple[int, int]] = []
+        self._loop_stack: list[tuple[int, int, int]] = []
+        self._task_scope_depth = 0
 
     def build(
         self,
@@ -364,6 +365,7 @@ class ASTToIR:
         self._block_order = []
         self._next_value = 0
         self._loop_stack = []
+        self._task_scope_depth = 0
         self._slots = self._allocate_slots(roots, parameters, semantic)
         entry = self._new_block()
         if entry != 0:
@@ -754,9 +756,13 @@ class ASTToIR:
             self._compile_statements(statement.statements)
         elif isinstance(statement, TaskScopeStatement):
             self._emit(Opcode.TASK_SCOPE_ENTER, span=statement.span)
-            self._compile_statements(statement.body.statements)
-            if self._current is not None:
-                self._emit(Opcode.TASK_SCOPE_EXIT, span=statement.span)
+            self._task_scope_depth += 1
+            try:
+                self._compile_statements(statement.body.statements)
+                if self._current is not None:
+                    self._emit(Opcode.TASK_SCOPE_EXIT, span=statement.span)
+            finally:
+                self._task_scope_depth -= 1
         elif isinstance(statement, CancelStatement):
             handle = self._compile_value(statement.task)
             self._emit(Opcode.TASK_CANCEL, (handle,), span=statement.span)
@@ -769,11 +775,17 @@ class ASTToIR:
         elif isinstance(statement, BreakStatement):
             if not self._loop_stack:
                 raise ValueError("'break' reached IR lowering outside a loop.")
+            target_scope_depth = self._loop_stack[-1][2]
+            for _ in range(self._task_scope_depth - target_scope_depth):
+                self._emit(Opcode.TASK_SCOPE_EXIT, span=statement.span)
             self._terminate(IRJump(self._loop_stack[-1][0], (), False, self._location(statement.span)))
             self._set_current(None)
         elif isinstance(statement, ContinueStatement):
             if not self._loop_stack:
                 raise ValueError("'continue' reached IR lowering outside a loop.")
+            target_scope_depth = self._loop_stack[-1][2]
+            for _ in range(self._task_scope_depth - target_scope_depth):
+                self._emit(Opcode.TASK_SCOPE_EXIT, span=statement.span)
             self._terminate(IRJump(self._loop_stack[-1][1], (), False, self._location(statement.span)))
             self._set_current(None)
         elif isinstance(statement, ReturnStatement):
@@ -875,7 +887,7 @@ class ASTToIR:
         )
 
         self._set_current(body_id)
-        self._loop_stack.append((exit_id, condition_id))
+        self._loop_stack.append((exit_id, condition_id, self._task_scope_depth))
         try:
             self._compile_statements(statement.body.statements)
         finally:
@@ -913,7 +925,7 @@ class ASTToIR:
             ))
 
         self._set_current(body_id)
-        self._loop_stack.append((exit_id, increment_id))
+        self._loop_stack.append((exit_id, increment_id, self._task_scope_depth))
         try:
             self._compile_statements(statement.body.statements)
         finally:

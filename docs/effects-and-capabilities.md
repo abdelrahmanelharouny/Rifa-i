@@ -36,7 +36,7 @@ The core effects in this release are:
 | `FileWrite` | Creating or replacing file content |
 | `State` | Mutating globals, arrays, and struct fields |
 
-Effects propagate through direct calls, recursive call groups, and indirect closure calls. Callback types may declare a bound of their own:
+Effects propagate through direct calls, recursive call groups, and indirect closure calls. Actor `ask` and `send` are also statically bound to their declared message handlers: the handler's inferred `FileRead`, `FileWrite`, `ConsoleWrite`, and `State` effects flow into the calling function and then into the module entry-point requirements. This means an explicit caller row is checked against the effects of the actor message it dispatches; a caller cannot hide a file read behind an actor mailbox. The VM independently checks the handler's effect row against the same host-owned capability policy when the handler executes. Callback types may declare a bound of their own:
 
 ```rif
 fn transform(
@@ -121,11 +121,11 @@ That legacy switch intentionally grants both file effects in one root. New integ
 
 ## Runtime enforcement and bytecode
 
-The compiler emits bytecode v9 with inferred effects on functions and the entry point. The VM checks entry-point requirements before starting and checks each effectful operation again at the runtime boundary. The Native compiler checks entry-point requirements before generating C; generated C code also guards console output, state mutation, and file operations.
+Bytecode v9 introduced inferred function-effect rows and entry-point requirements. Bytecode v10 added structured-task metadata, and bytecode v11 added actor descriptors, message signatures, and actor opcodes. The current source compiler emits v11; the serializer, verifier, and VM continue to read v1–v11 while preserving each historical schema.
 
-The per-operation checks matter because bytecode is input data: a manually modified module can omit or falsify its entry-effect header. Such metadata cannot authorize an operation. The runtime still checks the actual operation against the host policy.
+The VM checks module entry-point requirements before execution and checks each effectful operation again at the runtime boundary. Actor handlers additionally carry their own inferred effect rows; the ActorSystem's host-owned capability policy is applied when each handler runs. The Native compiler checks capability requirements and emits runtime guards for the features supported by its backend, but explicitly rejects task-bearing or actor-bearing IR rather than silently compiling those operations as sequential code.
 
-Bytecode v1–v8 remain readable with their original schema. New compilation emits v9. No Native ABI v1, FFI ABI v1, or package registry protocol v1 changes are part of Phase 54.
+The per-operation checks matter because bytecode is input data: a manually modified module cannot gain permission by omitting or falsifying its entry-effect header. Runtime operations and actor handlers are still checked against the host policy. Native ABI v1, FFI ABI v1, and package registry protocol v1 remain unchanged by Phases 54–56.
 
 ## Standard-library callback contracts
 

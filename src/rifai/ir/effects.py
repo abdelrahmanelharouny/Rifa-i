@@ -333,7 +333,7 @@ def infer_ir_effects(module: IRModule) -> IRCapabilityEffectResult:
                     Opcode.FIELD_SET,
                 }:
                     effects.add("State")
-                elif opcode is Opcode.CALL:
+                elif opcode in (Opcode.CALL, Opcode.TASK_SPAWN):
                     if not isinstance(operand, str):
                         effects.update(_CORE_CAPABILITIES)
                     elif operand in FILE_IO_FUNCTIONS:

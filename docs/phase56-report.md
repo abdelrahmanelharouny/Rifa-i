@@ -42,7 +42,7 @@ Phase 56 adds isolated actors to Rifa'i. An actor owns private mutable state and
 - Connected the VM to an owned ActorSystem. \`spawn\` creates an independent actor instance; \`send\` enqueues a one-way message; \`ask\` drives the scheduler until the requested reply is available.
 - Actor handlers run as VM bytecode functions against private per-message state snapshots. Host ActorSystem handlers also receive a private working copy. State is committed only after handler completion and successful response transfer; handler exceptions and failed reply transfers cannot leak partial state changes.
 - Preserved the same ActorSystem when structured Task child VMs execute, allowing Sendable actor references to be passed through task parameters without creating a second scheduler.
-- Added bounded actor count, per-mailbox capacity, total queued-message limits, transfer depth/item limits, and payload size/integer limits.
+- Added bounded concurrent and lifetime actor creation, per-mailbox capacity, total queued-message limits, transfer depth/item limits, and payload size/integer limits. Terminal actors leave the scheduler's round-robin queue while their status identities remain inspectable; stopped actors release their handler closures and state.
 - Implemented FIFO mailboxes, fair round-robin actor selection, graceful/immediate stop, join, actor failure state, queued-request failure propagation, and scheduler re-entry protection.
 - One-way messages are drained at the outer VM execution boundary. A failed one-way handler is surfaced to the VM caller.
 - Actor-owned state and queued message payloads participate in VM GC root enumeration.

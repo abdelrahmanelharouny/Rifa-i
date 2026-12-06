@@ -120,13 +120,17 @@ def _valid_versioned_type_name(
             allow_nominal=supports_nominal,
             allow_closures=True,
             allow_effects=supports_effects,
+            allow_actors=supports_actors,
         )
     if supports_generic and value.endswith("[]"):
-        return _valid_type_name(
+        return _valid_versioned_type_name(
             value[:-2],
-            allow_nominal=True,
-            allow_closures=supports_closures,
-            allow_effects=supports_effects,
+            supports_nominal,
+            supports_generic,
+            supports_closures,
+            supports_effects,
+            supports_tasks,
+            supports_actors,
         )
     return supports_nominal and _is_nominal_type_name(value)
 
@@ -244,6 +248,7 @@ def _valid_struct_schema(
     allow_generic_types: bool = False,
     allow_closures: bool = False,
     allow_effects: bool = False,
+    allow_actors: bool = False,
 ) -> bool:
     if len(value) > 4096 or "|" not in value:
         return False
@@ -263,6 +268,7 @@ def _valid_struct_schema(
             supports_generic=allow_generic_types,
             supports_closures=allow_closures,
             supports_effects=allow_effects,
+            supports_actors=allow_actors,
         ):
             return False
         seen.add(name)
@@ -290,6 +296,7 @@ def _valid_enum_payload_schema(
     allow_generic_types: bool = False,
     allow_closures: bool = False,
     allow_effects: bool = False,
+    allow_actors: bool = False,
 ) -> bool:
     if len(value) > 4096 or value.count("|") != 2:
         return False
@@ -304,6 +311,7 @@ def _valid_enum_payload_schema(
             supports_generic=allow_generic_types,
             supports_closures=allow_closures,
             supports_effects=allow_effects,
+            supports_actors=allow_actors,
         )
         for item in payload_types
     )
@@ -324,6 +332,7 @@ def _valid_enum_payload_access(
     allow_generic_types: bool = False,
     allow_closures: bool = False,
     allow_effects: bool = False,
+    allow_actors: bool = False,
 ) -> bool:
     if len(value) > 1024 or value.count("|") != 3:
         return False
@@ -339,6 +348,7 @@ def _valid_enum_payload_access(
             supports_generic=allow_generic_types,
             supports_closures=allow_closures,
             supports_effects=allow_effects,
+            supports_actors=allow_actors,
         )
     )
 
@@ -545,6 +555,7 @@ class BytecodeVerifier:
                                     allow_nominal=supports_nominal_types,
                                     allow_closures=supports_closures,
                                     allow_effects=supports_effects,
+                                    allow_actors=supports_actors,
                                 )
                                 if symbol.type_name.startswith("fn(")
                                 else _valid_versioned_type_name(
@@ -592,7 +603,7 @@ class BytecodeVerifier:
                 isinstance(function.parameter_types, tuple)
                 and all(
                     isinstance(item, str) and (
-                        _valid_function_type_name(item, allow_nominal=supports_nominal_types, allow_closures=supports_closures, allow_effects=supports_effects)
+                        _valid_function_type_name(item, allow_nominal=supports_nominal_types, allow_closures=supports_closures, allow_effects=supports_effects, allow_actors=supports_actors)
                         if item.startswith("fn(")
                         else _valid_versioned_type_name(
                             item, supports_nominal_types, supports_generic_types,
@@ -607,11 +618,11 @@ class BytecodeVerifier:
                 and (supports_closures or not function.capture_types)
                 and all(
                     isinstance(item, str) and (
-                        _valid_function_type_name(item, allow_nominal=True, allow_closures=True, allow_effects=supports_effects)
+                        _valid_function_type_name(item, allow_nominal=True, allow_closures=True, allow_effects=supports_effects, allow_actors=supports_actors)
                         if item.startswith("fn(")
                         else _valid_versioned_type_name(
                             item, supports_nominal_types, supports_generic_types,
-                            supports_closures, supports_effects
+                            supports_closures, supports_effects, supports_tasks, supports_actors
                         )
                     )
                     for item in function.capture_types
@@ -635,7 +646,7 @@ class BytecodeVerifier:
                 and (
                     function.return_type == "void"
                     or (
-                        _valid_function_type_name(function.return_type, allow_nominal=supports_nominal_types, allow_closures=supports_closures, allow_effects=supports_effects)
+                        _valid_function_type_name(function.return_type, allow_nominal=supports_nominal_types, allow_closures=supports_closures, allow_effects=supports_effects, allow_actors=supports_actors)
                         if function.return_type.startswith("fn(")
                         else _valid_versioned_type_name(
                             function.return_type, supports_nominal_types, supports_generic_types, supports_closures, supports_effects, supports_tasks, supports_actors
@@ -913,11 +924,14 @@ class BytecodeVerifier:
                         continue
                     element_type, count_text = operand.rsplit("|", 1)
                     if (
-                        not _valid_type_name(
+                        not _valid_versioned_type_name(
                             element_type,
-                            allow_nominal=True,
-                            allow_closures=supports_closures,
-                            allow_effects=supports_effects,
+                            supports_nominal_types,
+                            supports_generic_types,
+                            supports_closures,
+                            supports_effects,
+                            supports_tasks,
+                            supports_actors,
                         )
                         or not count_text.isdigit()
                         or int(count_text) > 1_000_000
@@ -936,6 +950,7 @@ class BytecodeVerifier:
                         allow_generic_types=supports_generic_types,
                         allow_closures=supports_closures,
                         allow_effects=supports_effects,
+                        allow_actors=supports_actors,
                     ):
                         report("STRUCT_NEW has an invalid or oversized field schema.", instruction)
                         continue
@@ -958,6 +973,7 @@ class BytecodeVerifier:
                             allow_generic_types=supports_generic_types,
                             allow_closures=supports_closures,
                             allow_effects=supports_effects,
+                            allow_actors=supports_actors,
                         ) if opcode is Opcode.ENUM_NEW_PAYLOAD
                         else _valid_enum_test(operand) if opcode is Opcode.ENUM_IS
                         else _valid_enum_payload_access(
@@ -965,6 +981,7 @@ class BytecodeVerifier:
                             allow_generic_types=supports_generic_types,
                             allow_closures=supports_closures,
                             allow_effects=supports_effects,
+                            allow_actors=supports_actors,
                         )
                     )
                     if not valid:
@@ -982,6 +999,7 @@ class BytecodeVerifier:
                         allow_nominal=True,
                         allow_closures=True,
                         allow_effects=supports_effects,
+                        allow_actors=supports_actors,
                     ):
                         report("CALL_INDIRECT requires a valid function type operand.", instruction)
                         continue

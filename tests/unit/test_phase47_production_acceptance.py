@@ -23,6 +23,7 @@ def test_repository_audit_has_no_internal_integrity_failures() -> None:
     assert statuses["quality.phase53_consolidation"] == "PASS"
     assert statuses["quality.phase54_effects_capabilities"] == "PASS"
     assert statuses["quality.phase55_structured_concurrency"] == "PASS"
+    assert statuses["quality.phase56_actor_runtime_isolation"] == "PASS"
     assert statuses["compatibility.feature_freeze"] == "PASS"
     assert statuses["quality.regression_suites"] == "PASS"
 

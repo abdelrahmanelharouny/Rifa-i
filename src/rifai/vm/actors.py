@@ -595,8 +595,7 @@ class ActorSystem:
         """Return whether a value passes this ActorSystem's transfer validation."""
         return self.classify_sendability(value) is not Sendability.UNSENDABLE
 
-    @staticmethod
-    def _matches_transfer_type(value: object, type_name: str, *, depth: int = 0) -> bool:
+    def _matches_transfer_type(self, value: object, type_name: str, *, depth: int = 0) -> bool:
         """Check runtime aggregate metadata before accepting it across a boundary."""
         if depth > 64 or not isinstance(type_name, str) or not type_name:
             return False
@@ -608,6 +607,14 @@ class ActorSystem:
             return type(value) is bool
         if type_name == "string":
             return type(value) is str
+        if type_name.startswith("Actor<") and type_name.endswith(">"):
+            if not isinstance(value, ActorRef):
+                return False
+            try:
+                cell = self._cell_for(value)
+            except (TypeError, ActorIsolationError):
+                return False
+            return cell.actor_type == type_name[6:-1]
         if type_name.endswith("[]"):
             element_type = type_name[:-2]
             return (
@@ -616,7 +623,7 @@ class ActorSystem:
                 and value.element_type == element_type
                 and type(value.items) is list
                 and all(
-                    ActorSystem._matches_transfer_type(item, element_type, depth=depth + 1)
+                    self._matches_transfer_type(item, element_type, depth=depth + 1)
                     for item in value.items
                 )
             )

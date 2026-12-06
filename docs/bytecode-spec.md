@@ -35,7 +35,7 @@ The `debug_info` object contains:
 
 Debug metadata is optional for hand-authored bytecode, but compiler-produced source programs embed it by default. Embedded source text is limited to 8 Mi characters and the complete bytecode file is limited to 16 MiB. The verifier rejects unknown chunks, duplicate chunk entries, duplicate slots, invalid names/types, and slots outside their owning chunk. Metadata is informational and does not affect VM execution semantics.
 
-The serializer writes version 9 by default and reads versions 1–8 using their original schemas. Version 4 adds primitive typed-array instructions; version 5 adds nominal structs, unit enums, and intrinsic standard-library CALL targets; version 6 adds typed enum payload construction and pattern matching; version 7 adds recursive/nominal typed-array construction; version 8 adds first-class function values and lexical closures; version 9 adds function effect rows and entry-point capability requirements. The reader and verifier accept versions 1 through 9. Constants are tagged as int, float, bool, or string; non-finite floats are forbidden. JSON keys must be unique.
+The serializer writes version 10 by default and reads versions 1–9 using their original schemas. Version 4 adds primitive typed-array instructions; version 5 adds nominal structs, unit enums, and intrinsic standard-library CALL targets; version 6 adds typed enum payload construction and pattern matching; version 7 adds recursive/nominal typed-array construction; version 8 adds first-class function values and lexical closures; version 9 adds function effect rows and entry-point capability requirements; version 10 adds structured task metadata and task-scope instructions. The reader and verifier accept versions 1 through 10. Constants are tagged as int, float, bool, or string; non-finite floats are forbidden. JSON keys must be unique.
 
 ## 2. Code Chunks and Frames
 
@@ -45,7 +45,7 @@ A code chunk contains:
 - `local_count`: number of local slots
 - `instructions`: ordered instruction array
 
-For a function chunk in versions 2–7, arity equals the explicit parameter signature length. In versions 8–9, arity equals the explicit parameter count plus the hidden capture count. Explicit parameters occupy the first slots; hidden captures follow them in capture_types order. Other locals use the remaining zero-based slots.
+For a function chunk in versions 2–7, arity equals the explicit parameter signature length. In versions 8–10, arity equals the explicit parameter count plus the hidden capture count. Explicit parameters occupy the first slots; hidden captures follow them in capture_types order. Other locals use the remaining zero-based slots.
 
 Version 1 modules contain only the main chunk. Version 2–9 modules contain one main chunk and zero or more function chunks.
 

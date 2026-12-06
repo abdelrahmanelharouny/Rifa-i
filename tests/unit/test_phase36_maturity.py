@@ -141,14 +141,34 @@ def test_lsp_reports_type_errors_in_importing_document_coordinates(tmp_path: Pat
     assert any(item["range"]["start"]["line"] == 1 for item in diagnostics)
 
 
+def test_lsp_completes_task_and_actor_keywords_and_types(tmp_path: Path):
+    source = "print(42);\\n"
+    path = tmp_path / "completion.rif"
+    server = LanguageServer()
+    uri = _open_document(server, path, source)
+
+    completion = server.handle_request(
+        "textDocument/completion",
+        {
+            "textDocument": {"uri": uri},
+            "position": _position_at(source, len(source) - 1),
+        },
+    )
+    labels = {item["label"] for item in completion["items"]}
+    for keyword in ("task", "scope", "spawn", "await", "cancel", "actor", "send", "ask"):
+        assert keyword in labels
+    for type_name in ("Task", "Actor"):
+        assert type_name in labels
+
 def test_vscode_grammar_covers_current_language_syntax():
     grammar_path = ROOT / "editors" / "vscode" / "syntaxes" / "rifai.tmLanguage.json"
     grammar = json.loads(grammar_path.read_text(encoding="utf-8"))
     patterns = grammar["repository"]
     keywords = patterns["keywords"]["match"]
     operators = patterns["operators"]["match"]
-    for word in ("trait", "impl", "in", "type", "pub", "private"):
+    for word in ("trait", "impl", "in", "type", "pub", "private", "actor", "send", "ask"):
         assert word in keywords
     assert "\\?" in operators
     assert "::" in operators
     assert "Self" in patterns["types"]["match"]
+    assert "Actor" in patterns["types"]["match"]

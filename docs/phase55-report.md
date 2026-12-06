@@ -18,8 +18,9 @@ host capabilities remain in force for spawned child executions.
 - Added Task<T> and Task<void> type recognition.
 - Task functions cannot be invoked as ordinary functions or captured as
   function values.
-- Task handles cannot be reassigned, returned, passed to function parameters,
-  nested in arrays or nominal fields, or captured by closures.
+- Task handles must be initialized directly from spawn; they cannot be copied,
+  reassigned, returned, passed to function parameters, nested in arrays or
+  nominal fields, or captured by closures.
 - Spawn, await, and cancel require the correct lexical task-scope context.
 
 ## Compiler and verification
@@ -27,15 +28,18 @@ host capabilities remain in force for spawned child executions.
 - Extended AST and semantic analysis for task constructs.
 - Lowered task operations into dedicated IR opcodes.
 - Propagated is_task metadata through IR and Bytecode function records.
-- Added verifier checks for task targets, closure restrictions, stack shapes,
-  Task result typing, scope depth, and task call-graph effect propagation.
+- Added IR type-flow checks for task targets, handle/result typing, closure
+  restrictions, scope depth, and task call-graph effect propagation.
+- Added bytecode version, task metadata, operand-schema, stack-effect, and
+  scope-depth verification; VM runtime checks concrete handle ownership and
+  result types and blocks handle escape through global stores or output.
 - Updated optimizer and data-flow reconstruction to preserve task metadata
   and account for task stack effects.
 
 ## Runtime
 
-- Added FIFO TaskScheduler with scope IDs, parent links, task IDs, and
-  explicit lifecycle states.
+- Added a per-scope FIFO TaskScheduler with scope IDs, parent links, task IDs,
+  and explicit lifecycle states.
 - Scope exit joins queued children; function return unwinds all scopes owned
   by the returning frame.
 - Break/continue paths close scopes they leave.
@@ -59,8 +63,9 @@ parallelism or task ABI is claimed in this phase.
 
 The Phase 55 suite covers typed spawn/await and v10 round-trip, FIFO ordering,
 scope-exit joins, cancellation before first scheduling, failure propagation,
-capability inheritance, break/continue scope unwinding, function-return
-unwinding, non-escaping handles, and explicit Native rejection.
+capability inheritance, break/continue scope unwinding, function-return unwinding, nested-scope
+scheduling isolation, non-copyable/non-escaping handles, forged-bytecode
+handle-escape rejection, and explicit Native rejection.
 
 **CI result:** Pending the complete Phase 55 pull-request workflow. This
 report must not be treated as a CI pass until every required job completes.

@@ -9,11 +9,12 @@ package and the VS Code extension.
   `pyproject.toml` and mirrored by `rifai.__version__`.
 - Git tags use the exact prefix form `vX.Y.Z`, for example `v0.43.0`.
 - The Python package version and bytecode format version are independent.
-  Phase 54 added bytecode v9 effect metadata. Phase 55 adds structured task
-  metadata in bytecode v11; the current source compiler emits v11, while the
-  serializer, verifier, and VM retain support for v1–v11. Versions 1–9 keep
-  their original schemas. A package release must not bump the bytecode
-  format unless the serialized contract actually changes.
+  Phase 54 added bytecode v9 effect metadata, Phase 55 added structured-task
+  metadata and instructions in bytecode v10, and Phase 56 added actor metadata
+  and instructions in bytecode v11. The current source compiler emits v11,
+  while the serializer, verifier, and VM retain support for v1–v11. Versions
+  1–10 retain their historical schemas. A package release must not bump the
+  bytecode format unless the serialized contract actually changes.
 - The VS Code extension has its own version in
   `editors/vscode/package.json`. Bump it only when the extension itself
   changes; it does not have to match the Python distribution version.
@@ -22,15 +23,18 @@ package and the VS Code extension.
 
 Phase 42 established the initial compatibility candidate. Before the 1.0.0 release decision, Phase 54 was accepted as a pre-1.0
 language/runtime extension for closed effect rows and capability metadata.
-Phase 55 was then accepted as a pre-1.0 structured-concurrency extension,
-providing structured concurrency through scope-owned tasks and deterministic
-cooperative scheduling,
-adding task functions, lexical scopes, Task<T> ownership, and bytecode v11 task
-metadata. The 1.0 candidate baseline is therefore re-established at Phase 55. From this point onward, the following
+Phase 55 was accepted as a pre-1.0 structured-concurrency extension,
+providing task functions, lexical scopes, scope-owned Task<T> handles, and
+deterministic cooperative scheduling in bytecode v10. Phase 56 was then
+accepted as a pre-1.0 actor-isolation extension, adding the Actor<T> source
+model, compiler-checked Sendable capability, deterministic mailbox scheduling,
+and bytecode v11 actor metadata/opcodes. The 1.0 candidate baseline is
+therefore re-established at Phase 56. From this point onward, the following
 public contracts are frozen:
 
 - Source syntax and static typing, including the accepted `!{...}` effect-row
-  annotations, task functions, structured scopes, Task<T> ownership,
+  annotations, task functions and scopes, Task<T> ownership, actor declarations,
+  Actor<T> references, typed `send`/`ask` messages, Sendable requirements,
   evaluation order, and runtime semantics.
 - The public `@std` module/function surface and documented behavior.
 - bytecode v11 emission and the v1–v11 reader/verifier/VM compatibility range;

@@ -148,20 +148,22 @@ def test_mailboxes_are_fifo_and_round_robin_scheduler_is_fair() -> None:
 
 
 def test_mailbox_and_global_queue_backpressure_are_enforced() -> None:
-    system = ActorSystem(max_mailbox_size=1, max_queued_messages=2)
-    actor = system.spawn(lambda state, message: message)
+    mailbox_system = ActorSystem(max_mailbox_size=1, max_queued_messages=2)
+    mailbox_actor = mailbox_system.spawn(lambda state, message: message)
 
-    pending = system.request(actor, 1)
+    pending = mailbox_system.request(mailbox_actor, 1)
     with pytest.raises(ActorBackpressureError, match="Actor mailbox"):
-        system.send(actor, 2)
-    assert system.await_result(pending) == 1
+        mailbox_system.send(mailbox_actor, 2)
+    assert mailbox_system.await_result(pending) == 1
 
-    first = system.request(actor, 3)
-    other = system.spawn(lambda state, message: message)
-    second = system.request(other, 4)
+    queue_system = ActorSystem(max_mailbox_size=2, max_queued_messages=2)
+    first_actor = queue_system.spawn(lambda state, message: message)
+    second_actor = queue_system.spawn(lambda state, message: message)
+    first = queue_system.request(first_actor, 3)
+    second = queue_system.request(second_actor, 4)
     with pytest.raises(ActorBackpressureError, match="message budget"):
-        system.send(actor, 5)
-    system.run_until_idle()
+        queue_system.send(first_actor, 5)
+    queue_system.run_until_idle()
     assert first.result() == 3
     assert second.result() == 4
 

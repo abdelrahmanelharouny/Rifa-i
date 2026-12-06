@@ -9,9 +9,10 @@ package and the VS Code extension.
   `pyproject.toml` and mirrored by `rifai.__version__`.
 - Git tags use the exact prefix form `vX.Y.Z`, for example `v0.43.0`.
 - The Python package version and bytecode format version are independent.
-  Phase 54 adds bytecode v9 effect metadata; the 1.0 candidate compiler emits v9,
-  while the serializer, verifier, and VM retain support for v1–v9. Versions 1–8
-  keep their original schemas. A package release must not bump the bytecode
+  Phase 54 added bytecode v9 effect metadata. Phase 55 adds structured task
+  metadata in bytecode v10; the current source compiler emits v10, while the
+  serializer, verifier, and VM retain support for v1–v10. Versions 1–9 keep
+  their original schemas. A package release must not bump the bytecode
   format unless the serialized contract actually changes.
 - The VS Code extension has its own version in
   `editors/vscode/package.json`. Bump it only when the extension itself
@@ -19,18 +20,19 @@ package and the VS Code extension.
 
 ## 1.0 candidate feature freeze
 
-Phase 42 established the initial compatibility candidate. Before the 1.0.0
-release decision, Phase 54 was explicitly accepted as a pre-1.0 language and
-runtime extension: it adds optional closed effect rows to function/callback
-types and Bytecode v9 capability metadata. The 1.0 candidate baseline is
-therefore re-established at Phase 54. From this point onward, the following
+Phase 42 established the initial compatibility candidate. Before the 1.0.0 release decision, Phase 54 was accepted as a pre-1.0
+language/runtime extension for closed effect rows and capability metadata.
+Phase 55 was then accepted as a pre-1.0 structured-concurrency extension,
+adding task functions, lexical scopes, Task<T> ownership, and Bytecode v10 task
+metadata. The 1.0 candidate baseline is therefore re-established at Phase 55. From this point onward, the following
 public contracts are frozen:
 
 - Source syntax and static typing, including the accepted `!{...}` effect-row
-  annotations, evaluation order, and runtime semantics.
+  annotations, task functions, structured scopes, Task<T> ownership,
+  evaluation order, and runtime semantics.
 - The public `@std` module/function surface and documented behavior.
-- Bytecode v9 emission and the v1–v9 reader/verifier/VM compatibility range;
-  bytecode v1–v8 retain their original schemas.
+- Bytecode v10 emission and the v1–v10 reader/verifier/VM compatibility range;
+  bytecode v1–v9 retain their original schemas.
 - Native C11 behavior and documented resource/diagnostic boundaries.
 - Native FFI ABI v1, including its primitive-only types and ownership rules.
 - Package manifest/lockfile formats, SemVer resolution behavior, and registry
@@ -38,7 +40,7 @@ public contracts are frozen:
 
 Only release-blocking fixes, security fixes, correctness fixes, diagnostics,
 documentation, tooling, and semantics-preserving performance work are in
-scope during the freeze. Such changes must preserve the Phase 54 baseline and
+scope during the freeze. Such changes must preserve the Phase 55 baseline and
 add regression coverage. A further source-language, type-system, bytecode,
 or ABI contract change requires an explicit compatibility review, migration
 plan, and owner approval; otherwise it is deferred until after 1.0.0.

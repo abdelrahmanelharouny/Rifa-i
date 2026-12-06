@@ -543,3 +543,61 @@ libraries may differ by a final floating-point unit in the last place.
 Unsupported native IR operations fail explicitly; native compilation never
 silently falls back to VM execution. These boundaries are part of the public
 runtime contract, not undocumented gaps.
+
+
+## 16. Structured concurrency and task functions
+
+Phase 55 adds lexically scoped tasks to the source language. A task function is
+declared with the task fn prefix; it is not an ordinary callable function and
+cannot be called or captured as a first-class function value. It must be
+started through spawn while a task scope is active.
+
+~~~rifai
+task fn calculate(value: int) -> int {
+    return value * 2;
+}
+
+scope {
+    let pending: Task<int> = spawn calculate(21);
+    print(await pending);
+}
+~~~
+
+Task<T> is a compiler-managed handle type. A handle can only be initialized
+directly from spawn and used within the lexical scope that owns it. Handles
+cannot be reassigned, returned, passed as function arguments, stored in
+arrays or nominal fields, or captured by closures. This deliberately
+conservative ownership rule prevents a handle from outliving its owner scope.
+
+await handle joins the task and yields its result of type T; awaiting a
+Task<void> produces no value. A scope joins every child that has not already
+completed or been cancelled before it exits. The same join guarantee applies
+when a function returns from an active task scope, or when break or continue
+leaves a nested scope.
+
+cancel handle; requests cancellation of a queued task that has not started.
+The Python VM does not preempt a running task: task bodies run to completion
+once selected by the scheduler. Cancelling a terminal task is harmless.
+Failure of an awaited task or a child being joined at scope exit propagates to
+the owning execution; pending siblings are cancelled while scopes unwind.
+
+The Python VM uses a deterministic FIFO scheduler. It runs task bodies
+serially, in queue order, at await and scope-join boundaries. It does not
+create operating-system threads or promise parallel execution. This is the
+current cooperative scheduling contract and makes execution order reproducible.
+
+Task function effect rows participate in ordinary effect inference. Spawned
+tasks inherit the same immutable, host-owned CapabilityPolicy as their
+parent VM; task creation does not widen filesystem roots or grant effects.
+The VM checks the task's inferred requirements before accepting a spawn and
+again when executing the task body.
+
+Task handles are runtime-only values. Bytecode v10 records which functions
+are task functions and permits Task<T> debugger-local type names. The
+serializer/verifier/VM continue to read bytecode versions 1–9 without changing
+their original schemas.
+
+The Native C11 backend does not implement this runtime in Phase 55. It rejects
+task-bearing IR explicitly with NativeBackendUnsupported; it never emits
+incorrect sequential C code or silently falls back to the Python VM. Native
+task scheduling and parallelism remain separate future work.

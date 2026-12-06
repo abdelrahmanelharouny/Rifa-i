@@ -968,7 +968,8 @@ class VirtualMachine:
 
             # Work on a private state snapshot. ActorSystem commits this
             # replacement only after the handler and reply are validated.
-            working_state = actor_system.copy_for_transfer(state)
+            # ActorSystem already supplies a private per-message state snapshot.
+            working_state = state
             hidden_names = (
                 "__rifai_internal_actor_state",
                 *(f"__rifai_internal_actor_arg_{index}" for index in range(target.arity - 1)),

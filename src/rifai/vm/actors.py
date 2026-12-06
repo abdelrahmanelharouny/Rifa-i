@@ -326,24 +326,26 @@ class ActorSystem:
         self._queued_messages -= 1
         self._running_actor_id = cell.actor_id
         try:
-            outcome = cell.handler(cell.state, envelope.payload)
-            replacement = None
-            commits_transition = isinstance(outcome, ActorTransition)
-            if commits_transition:
+            # Handlers never receive the committed actor-owned object. They
+            # work on a private copy so exceptions cannot leak partial mutation.
+            working_state = self.copy_for_transfer(cell.state)
+            outcome = cell.handler(working_state, envelope.payload)
+            replacement = working_state
+            if isinstance(outcome, ActorTransition):
                 replacement = self.copy_for_transfer(outcome.state)
                 response = outcome.reply
             else:
                 response = outcome
 
             # Validate and materialize the reply before committing actor state.
-            # If response transfer fails, the transition remains uncommitted.
+            # If response transfer fails, neither replacement nor in-place
+            # mutations to the working copy become visible.
             transferred_response = (
                 self.copy_for_transfer(response)
                 if envelope.future is not None
                 else None
             )
-            if commits_transition:
-                cell.state = replacement
+            cell.state = replacement
             if envelope.future is not None:
                 envelope.future._resolve(transferred_response)
             self._messages_processed += 1

@@ -317,3 +317,20 @@ def test_state_transition_is_not_committed_when_reply_transfer_fails() -> None:
     # The actor has failed, but its last committed state is still the original.
     assert system._cells[actor.actor_id].state == 10
     assert system.status(actor) is ActorStatus.FAILED
+
+
+def test_failed_handler_cannot_leak_in_place_mutation_to_committed_state() -> None:
+    from rifai.vm.actors import ActorExecutionError
+
+    def mutate_then_fail(state: list[int], message: int) -> None:
+        state.append(message)
+        raise ValueError("simulated actor failure")
+
+    system = ActorSystem()
+    actor = system.spawn(mutate_then_fail, state=[10])
+
+    with pytest.raises(ActorExecutionError, match="simulated actor failure"):
+        system.ask(actor, 5)
+
+    assert system._cells[actor.actor_id].state == [10]
+    assert system.status(actor) is ActorStatus.FAILED

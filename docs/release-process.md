@@ -29,8 +29,9 @@ deterministic cooperative scheduling in bytecode v10. Phase 56 was then
 accepted as a pre-1.0 actor-isolation extension, adding the Actor<T> source
 model, compiler-checked Sendable capability, deterministic mailbox scheduling,
 and bytecode v11 actor metadata/opcodes. The 1.0 candidate baseline is
-therefore re-established at Phase 56. From this point onward, the following
-public contracts are frozen:
+therefore re-established at Phase 56. This baseline freezes closed effect
+rows, structured concurrency, actor isolation, and Sendable-checked message
+transfer. From this point onward, the following public contracts are frozen:
 
 - Source syntax and static typing, including the accepted `!{...}` effect-row
   annotations, task functions and scopes, Task<T> ownership, actor declarations,
@@ -38,7 +39,7 @@ public contracts are frozen:
   evaluation order, and runtime semantics.
 - The public `@std` module/function surface and documented behavior.
 - bytecode v11 emission and the v1–v11 reader/verifier/VM compatibility range;
-  bytecode v1–v9 retain their original schemas.
+  bytecode v1–v10 retain their historical schemas.
 - Native C11 behavior and documented resource/diagnostic boundaries.
 - Native FFI ABI v1, including its primitive-only types and ownership rules.
 - Package manifest/lockfile formats, SemVer resolution behavior, and registry
@@ -46,7 +47,7 @@ public contracts are frozen:
 
 Only release-blocking fixes, security fixes, correctness fixes, diagnostics,
 documentation, tooling, and semantics-preserving performance work are in
-scope during the freeze. Such changes must preserve the Phase 55 baseline and
+scope during the freeze. Such changes must preserve the Phase 56 baseline and
 add regression coverage. A further source-language, type-system, bytecode,
 or ABI contract change requires an explicit compatibility review, migration
 plan, and owner approval; otherwise it is deferred until after 1.0.0.

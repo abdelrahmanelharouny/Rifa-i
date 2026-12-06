@@ -191,6 +191,7 @@ def _valid_function_type_name(
     allow_nominal: bool,
     allow_closures: bool,
     allow_effects: bool = False,
+    allow_actors: bool = False,
 ) -> bool:
     if not allow_closures:
         return False
@@ -219,6 +220,7 @@ def _valid_function_type_name(
                 supports_generic=True,
                 supports_closures=True,
                 supports_effects=allow_effects,
+                supports_actors=allow_actors,
             )
             for item in parameters
         )
@@ -230,6 +232,7 @@ def _valid_function_type_name(
                 supports_generic=True,
                 supports_closures=True,
                 supports_effects=allow_effects,
+                supports_actors=allow_actors,
             )
         )
     )
@@ -551,6 +554,7 @@ class BytecodeVerifier:
                                     supports_closures,
                                     supports_effects,
                                     supports_tasks,
+                                    supports_actors,
                                 )
                             ):
                                 report(f"Debug local in '{chunk_name}' has an invalid type.")
@@ -592,7 +596,7 @@ class BytecodeVerifier:
                         if item.startswith("fn(")
                         else _valid_versioned_type_name(
                             item, supports_nominal_types, supports_generic_types,
-                            supports_closures, supports_effects
+                            supports_closures, supports_effects, supports_tasks, supports_actors
                         )
                     )
                     for item in function.parameter_types
@@ -634,7 +638,7 @@ class BytecodeVerifier:
                         _valid_function_type_name(function.return_type, allow_nominal=supports_nominal_types, allow_closures=supports_closures, allow_effects=supports_effects)
                         if function.return_type.startswith("fn(")
                         else _valid_versioned_type_name(
-                            function.return_type, supports_nominal_types, supports_generic_types, supports_closures
+                            function.return_type, supports_nominal_types, supports_generic_types, supports_closures, supports_effects, supports_tasks, supports_actors
                         )
                     )
                 )
@@ -921,7 +925,7 @@ class BytecodeVerifier:
                             report("TASK_SPAWN cannot target a closure body.", instruction)
                             continue
                     elif opcode is Opcode.TASK_AWAIT:
-                        if operand != "void" and not _valid_versioned_type_name(operand, supports_nominal_types, supports_generic_types, supports_closures, supports_effects, False):
+                        if operand != "void" and not _valid_versioned_type_name(operand, supports_nominal_types, supports_generic_types, supports_closures, supports_effects, False, supports_actors):
                             report("TASK_AWAIT has an invalid task result type.", instruction)
                             continue
                 elif opcode is Opcode.HALT and not is_main:

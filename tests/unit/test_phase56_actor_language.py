@@ -8,6 +8,7 @@ from rifai import Compiler, VirtualMachine
 from rifai.bytecode import BytecodeSerializer, BytecodeVerifier, Instruction, Opcode
 from rifai.bytecode.module import ACTORS_FORMAT_VERSION
 from rifai.native import NativeBackendUnsupported, NativeCompiler
+from rifai.formatter import format_source
 
 
 def _compile(source: str):
@@ -424,3 +425,36 @@ send collector.add(point);
     result = Compiler(optimize=False).compile(non_sendable, source_name="non-sendable-actor-message.rif")
     assert not result.is_success
     assert any("not Sendable" in item.message for item in result.diagnostics)
+
+
+
+def test_actor_and_task_source_formatting_is_stable_and_compilable() -> None:
+    source = """
+actor Counter{
+state value:int=0;
+fn add(self:Self,amount:int)->int{
+self.value=self.value+amount;
+return self.value;
+}
+}
+task fn delayed(counter:Actor<Counter>)->int{return ask counter.add(1);}
+let counter:Actor<Counter>=spawn Counter();
+scope{
+let pending:Task<int>=spawn delayed(counter);
+send counter.add(3);
+print(await pending);
+}
+"""
+    formatted = format_source(source)
+    assert "actor Counter" in formatted
+    assert "task fn delayed" in formatted
+    assert "let counter: Actor < Counter > = spawn Counter();" in formatted
+    assert "send counter.add(3);" in formatted
+    assert "ask counter.add(1)" in formatted
+    assert format_source(formatted) == formatted
+
+    compiled = Compiler(optimize=False).compile(
+        formatted,
+        source_name="phase56-actor-formatting.rif",
+    )
+    assert compiled.is_success, compiled.diagnostics

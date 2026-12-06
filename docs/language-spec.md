@@ -1,12 +1,12 @@
-# Rifa'i Language Specification (Bytecode v10 — Phase 55)
+# Rifa'i Language Specification (Bytecode v11 — Phase 56)
 
-Rifa'i (.rif) is a statically typed, block-structured language compiled through verified typed IR. The default compiler emits portable stack bytecode v10 for the reference Python-hosted VM; the optional Native C11 target compiles supported verified IR directly into a standalone executable. Phase 54 adds optional closed effect rows and host-controlled capability grants; Phase 55 adds scope-owned tasks and deterministic cooperative scheduling in the Python VM. Bytecode container compatibility is versioned separately: the serializer, verifier, and VM read versions 1–10, while the compiler emits v10.
+Rifa'i (.rif) is a statically typed, block-structured language compiled through verified typed IR. The source compiler emits portable stack bytecode v11 for the reference Python-hosted VM; the optional Native C11 target compiles the supported subset of verified IR directly into a standalone executable. Phase 54 adds inferred closed effect rows and host-controlled capabilities; Phase 55 adds scope-owned tasks and deterministic cooperative scheduling in the Python VM; Phase 56 adds isolated actors, compiler-checked Sendable transfers, and bounded deterministic mailbox scheduling in the Python VM. Bytecode compatibility is versioned separately: the serializer, verifier, and VM read versions 1–11 while preserving each historical schema.
 
 ## 1. Lexical structure
 
 Source files are UTF-8 .rif files. LF and CRLF line endings are supported. Coordinates are one-based. Whitespace is ignored; // starts a line comment. Identifiers match ASCII letters/underscores followed by ASCII letters, digits, or underscores, and are case-sensitive.
 
-Reserved keywords include import, struct, enum, trait, impl, fn, let, return, if, else, while, for, break, continue, match, print, true, false, int, float, bool, string, void, and, or, and not. Standard-library function names are reserved and cannot be declared as variables, parameters, functions, or nominal types.
+Reserved keywords include import, struct, enum, trait, impl, actor, send, ask, task, scope, spawn, await, cancel, fn, let, return, if, else, while, for, break, continue, match, print, true, false, int, float, bool, string, void, and, or, and not. The identifier `state` is contextual syntax only inside actor declarations; elsewhere it remains an ordinary identifier. Standard-library function names are reserved and cannot be declared as variables, parameters, functions, or nominal types.
 
 Integer literals contain decimal digits; floats have digits on both sides of a decimal point. Double-quoted strings support escaped quote, backslash, newline, tab, and carriage return.
 
@@ -597,8 +597,9 @@ again when executing the task body.
 
 Task handles are runtime-only values. Bytecode v10 records which functions
 are task functions and permits Task<T> debugger-local type names. The
-serializer/verifier/VM continue to read bytecode versions 1–9 without changing
-their original schemas; newly compiled modules use v10.
+serializer/verifier/VM retain v1–v10 compatibility with their original schemas;
+current source compilations use v11, which adds actor metadata and instructions
+without rewriting earlier task-only v10 modules.
 
 The Native C11 backend does not implement this runtime in Phase 55. It rejects
 task-bearing IR explicitly with NativeBackendUnsupported; it never emits

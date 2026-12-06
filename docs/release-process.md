@@ -13,7 +13,8 @@ package and the VS Code extension.
   metadata and instructions in bytecode v10, and Phase 56 added actor metadata
   and instructions in bytecode v11. The current source compiler emits v11,
   while the serializer, verifier, and VM retain support for v1–v11. Versions
-  1–10 retain their historical schemas. A package release must not bump the
+  1–10 retain their historical schemas; the original v1–v9 payload schemas
+  remain unchanged. A package release must not bump the
   bytecode format unless the serialized contract actually changes.
 - The VS Code extension has its own version in
   `editors/vscode/package.json`. Bump it only when the extension itself

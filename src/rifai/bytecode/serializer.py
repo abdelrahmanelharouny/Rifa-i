@@ -21,6 +21,7 @@ from rifai.bytecode.module import (
     GENERIC_TYPES_FORMAT_VERSION,
     CLOSURES_FORMAT_VERSION,
     EFFECTS_FORMAT_VERSION,
+    TASKS_FORMAT_VERSION,
     DEBUG_INFO_FORMAT_VERSION,
     FORMAT_VERSION,
     FUNCTIONS_FORMAT_VERSION,
@@ -160,6 +161,7 @@ def _function_to_json(
     *,
     allow_captures: bool = False,
     allow_effects: bool = False,
+    allow_tasks: bool = False,
 ) -> dict[str, object]:
     payload: dict[str, object] = {
         "name": function.name,
@@ -182,6 +184,12 @@ def _function_to_json(
         payload["effects"] = list(function.effects)
     elif function.effects:
         raise BytecodeFormatError("Function effects require bytecode version 9.")
+    if allow_tasks:
+        if type(function.is_task) is not bool:
+            raise BytecodeFormatError("Function is_task metadata must be boolean.")
+        payload["is_task"] = function.is_task
+    elif function.is_task:
+        raise BytecodeFormatError("Task function metadata requires bytecode version 10.")
     return payload
 
 
@@ -190,12 +198,15 @@ def _function_from_json(
     *,
     allow_captures: bool = False,
     allow_effects: bool = False,
+    allow_tasks: bool = False,
 ) -> BytecodeFunction:
     expected = {"name", "parameter_types", "return_type", "chunk"}
     if allow_captures:
         expected.add("capture_types")
     if allow_effects:
         expected.add("effects")
+    if allow_tasks:
+        expected.add("is_task")
     if not isinstance(raw, dict) or set(raw) != expected:
         raise BytecodeFormatError("Malformed function metadata.")
     name = raw["name"]
@@ -215,6 +226,9 @@ def _function_from_json(
     ):
         raise BytecodeFormatError("Function capture_types must be a string array.")
     raw_effects = raw.get("effects", [])
+    raw_is_task = raw.get("is_task", False)
+    if type(raw_is_task) is not bool:
+        raise BytecodeFormatError("Function is_task metadata must be boolean.")
     allowed_effects = {"ConsoleWrite", "FileRead", "FileWrite", "State"}
     if (
         not isinstance(raw_effects, list)
@@ -230,6 +244,7 @@ def _function_from_json(
         return_type=return_type,
         capture_types=tuple(raw_captures),
         effects=tuple(raw_effects),
+        is_task=raw_is_task,
     )
 
 
@@ -240,7 +255,11 @@ def _valid_debug_type_name(
     allow_generic_types: bool = False,
     allow_function_types: bool = False,
     allow_effects: bool = False,
+    allow_tasks: bool = False,
 ) -> bool:
+    if value.startswith("Task<") and value.endswith(">"):
+        inner = value[5:-1]
+        return allow_tasks and bool(inner) and inner != "void" and not inner.startswith("Task<") and _valid_debug_type_name(inner, allow_nominal=allow_nominal, allow_generic_types=allow_generic_types, allow_function_types=allow_function_types, allow_effects=allow_effects, allow_tasks=allow_tasks)
     if value.endswith("[]"):
         element = value[:-2]
         if allow_generic_types:
@@ -250,6 +269,7 @@ def _valid_debug_type_name(
                 allow_generic_types=True,
                 allow_function_types=allow_function_types,
                 allow_effects=allow_effects,
+                allow_tasks=allow_tasks,
             )
         return value in {"int[]", "float[]", "bool[]", "string[]"}
     if value in {"int", "float", "bool", "string"}:
@@ -303,6 +323,7 @@ def _valid_debug_type_name(
                 allow_generic_types=allow_generic_types,
                 allow_function_types=True,
                 allow_effects=allow_effects,
+                allow_tasks=allow_tasks,
             )
             for item in params
         )
@@ -329,6 +350,7 @@ def _debug_info_to_json(
     allow_generic_types: bool = False,
     allow_function_types: bool = False,
     allow_effects: bool = False,
+    allow_tasks: bool = False,
 ) -> dict[str, object] | None:
     if info is None:
         return None
@@ -366,6 +388,7 @@ def _debug_info_to_json(
                     allow_generic_types=allow_generic_types,
                     allow_function_types=allow_function_types,
                     allow_effects=allow_effects,
+                    allow_tasks=allow_tasks,
                 )
             ):
                 raise BytecodeFormatError("Invalid or duplicate debug local-symbol entry.")
@@ -386,6 +409,7 @@ def _debug_info_from_json(
     allow_generic_types: bool = False,
     allow_function_types: bool = False,
     allow_effects: bool = False,
+    allow_tasks: bool = False,
 ) -> BytecodeDebugInfo | None:
     if raw is None:
         return None
@@ -422,6 +446,7 @@ def _debug_info_from_json(
                     allow_generic_types=allow_generic_types,
                     allow_function_types=allow_function_types,
                     allow_effects=allow_effects,
+                    allow_tasks=allow_tasks,
                 )
             ):
                 raise BytecodeFormatError("Debug local-symbol fields have invalid types.")
@@ -440,13 +465,13 @@ def _unique_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
 
 
 class BytecodeSerializer:
-    """Encode and decode bytecode versions 1 through 9.
+    """Encode and decode bytecode versions 1 through 10.
 
     Version 1 stores a main chunk, version 2 adds function chunks, version 3
     adds optional embedded debug metadata, version 4 adds primitive typed arrays,
     version 5 adds nominal struct/enum operations, version 6 adds algebraic enum
     payloads, version 7 adds recursive and nominal typed arrays, version 8 adds closures,
-    and version 9 adds function and entry-point effect metadata. Older versions remain readable.
+    and version 9 adds function and entry-point effect metadata, and version 10 adds structured tasks. Older versions remain readable.
     """
 
     @staticmethod
@@ -460,10 +485,11 @@ class BytecodeSerializer:
             ALGEBRAIC_TYPES_FORMAT_VERSION,
             GENERIC_TYPES_FORMAT_VERSION, CLOSURES_FORMAT_VERSION,
             EFFECTS_FORMAT_VERSION,
+            TASKS_FORMAT_VERSION,
         ):
             raise BytecodeFormatError(
                 f"Cannot write bytecode version {module.format_version}; "
-                "supported versions are 1 through 9."
+                "supported versions are 1 through 10."
             )
         if module.format_version < FUNCTIONS_FORMAT_VERSION and module.functions:
             raise BytecodeFormatError("Version 1 bytecode cannot contain function chunks.")
@@ -498,6 +524,7 @@ class BytecodeSerializer:
                         function,
                         allow_captures=module.format_version >= CLOSURES_FORMAT_VERSION,
                         allow_effects=module.format_version >= EFFECTS_FORMAT_VERSION,
+                        allow_tasks=module.format_version >= TASKS_FORMAT_VERSION,
                     ) for function in module.functions
                 ]
             if module.format_version >= DEBUG_INFO_FORMAT_VERSION:
@@ -507,6 +534,7 @@ class BytecodeSerializer:
                     allow_generic_types=module.format_version >= GENERIC_TYPES_FORMAT_VERSION,
                     allow_function_types=module.format_version >= CLOSURES_FORMAT_VERSION,
                     allow_effects=module.format_version >= EFFECTS_FORMAT_VERSION,
+                    allow_tasks=module.format_version >= TASKS_FORMAT_VERSION,
                 )
             encoded = json.dumps(
                 payload,
@@ -553,9 +581,10 @@ class BytecodeSerializer:
             ALGEBRAIC_TYPES_FORMAT_VERSION,
             GENERIC_TYPES_FORMAT_VERSION, CLOSURES_FORMAT_VERSION,
             EFFECTS_FORMAT_VERSION,
+            TASKS_FORMAT_VERSION,
         ):
             raise BytecodeFormatError(
-                f"Unsupported bytecode version {version!r}; supported versions are 1 through 9."
+                f"Unsupported bytecode version {version!r}; supported versions are 1 through 10."
             )
 
         expected_fields = {"magic", "format_version", "source_name", "constants", "main"}
@@ -586,6 +615,7 @@ class BytecodeSerializer:
                 item,
                 allow_captures=version >= CLOSURES_FORMAT_VERSION,
                 allow_effects=version >= EFFECTS_FORMAT_VERSION,
+                allow_tasks=version >= TASKS_FORMAT_VERSION,
             )
             for item in raw_functions
         )
@@ -595,6 +625,7 @@ class BytecodeSerializer:
                 allow_generic_types=version >= GENERIC_TYPES_FORMAT_VERSION,
             allow_function_types=version >= CLOSURES_FORMAT_VERSION,
             allow_effects=version >= EFFECTS_FORMAT_VERSION,
+                allow_tasks=version >= TASKS_FORMAT_VERSION,
             )
         raw_required_effects = payload.get("required_effects", [])
         allowed_effects = {"ConsoleWrite", "FileRead", "FileWrite", "State"}

@@ -13,7 +13,7 @@ from rifai.frontend.parser import Parser
 from rifai.frontend.tokens import Token, TokenType
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(slots=True)
 class FormatError(ValueError):
     """Raised when source cannot be safely formatted without changing its syntax."""
 

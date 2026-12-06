@@ -7,7 +7,7 @@ from enum import Enum
 
 
 class Opcode(str, Enum):
-    """Version 8 bytecode instructions supported by the Rifa'i VM."""
+    """Versioned bytecode instructions supported by the Rifa'i VM."""
 
     CONSTANT = "CONSTANT"
     POP = "POP"

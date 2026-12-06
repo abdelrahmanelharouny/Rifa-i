@@ -186,6 +186,7 @@ class ActorMethodDeclaration(ASTNode):
 
     name: str
     name_token: Token
+    actor_name: str
     function_name: str
     params: tuple[Parameter, ...]
     return_type: TypeAnnotation

@@ -434,6 +434,7 @@ class Parser:
                 methods.append(ActorMethodDeclaration(
                     name=function.name,
                     name_token=function.name_token,
+                    actor_name=name.lexeme,
                     function_name="",
                     params=function.params[1:],
                     return_type=function.return_type,

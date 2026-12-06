@@ -264,6 +264,7 @@ class GenericSpecializer:
                 metadata.append(ActorMethodDeclaration(
                     name=method.name,
                     name_token=method.name_token,
+                    actor_name=actor.name,
                     function_name=function_name,
                     params=tuple(function.params[1:]),
                     return_type=function.return_type,

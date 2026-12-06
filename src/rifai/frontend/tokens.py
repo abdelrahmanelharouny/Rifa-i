@@ -45,7 +45,6 @@ class TokenType(str, Enum):
     AWAIT = "AWAIT"
     CANCEL = "CANCEL"
     ACTOR = "ACTOR"
-    STATE = "STATE"
     SEND = "SEND"
     ASK = "ASK"
 

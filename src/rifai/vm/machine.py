@@ -19,7 +19,7 @@ from rifai.stdlib import BUILTIN_ARITIES, FILE_IO_FUNCTIONS
 from rifai.vm.heap import ManagedHeap
 from rifai.vm.observability import RuntimeProfiler
 from rifai.vm.tasks import TaskExecutionError, TaskScheduler
-from rifai.vm.actors import ActorExecutionError, ActorRuntimeError, ActorSystem, ActorTransition
+from rifai.vm.actors import ActorDebugSnapshot, ActorExecutionError, ActorRuntimeError, ActorSystem, ActorTransition
 from rifai.vm.runtime import (
     ActorRef,
     ArrayValue,
@@ -131,6 +131,7 @@ class InstructionSnapshot:
     operand_stack: tuple[RuntimeValue, ...]
     globals: tuple[tuple[str, RuntimeValue], ...]
     instructions_executed: int
+    actor_snapshots: tuple[ActorDebugSnapshot, ...] = ()
 
 
 class VirtualMachine:
@@ -1214,6 +1215,7 @@ class VirtualMachine:
                         operand_stack=tuple(stack),
                         globals=tuple(sorted(globals_.items())),
                         instructions_executed=executed,
+                        actor_snapshots=actor_system.debug_snapshot() if actor_system is not None else (),
                     )
                 )
             if profiler is not None:

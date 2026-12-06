@@ -45,6 +45,17 @@ class ActorStatus(str, Enum):
     FAILED = "failed"
 
 
+@dataclass(frozen=True, slots=True)
+class ActorDebugSnapshot:
+    """Read-only actor lifecycle/mailbox metadata safe for debugger display."""
+
+    actor_id: int
+    name: str
+    actor_type: str | None
+    status: ActorStatus
+    mailbox_size: int
+
+
 class Sendability(str, Enum):
     """Runtime classification of a value crossing an actor boundary."""
 
@@ -594,6 +605,19 @@ class ActorSystem:
             return Sendability.IMMUTABLE
         return Sendability.COPIED
 
+
+    def debug_snapshot(self) -> tuple[ActorDebugSnapshot, ...]:
+        """Return immutable lifecycle/mailbox metadata without exposing actor state."""
+        return tuple(
+            ActorDebugSnapshot(
+                actor_id=cell.actor_id,
+                name=cell.name,
+                actor_type=cell.actor_type,
+                status=cell.status,
+                mailbox_size=len(cell.mailbox),
+            )
+            for cell in sorted(self._cells.values(), key=lambda item: item.actor_id)
+        )
 
     @property
     def is_running_handler(self) -> bool:

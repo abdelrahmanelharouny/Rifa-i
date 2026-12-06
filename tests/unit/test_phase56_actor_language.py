@@ -119,7 +119,7 @@ print(ask forwarder.forward(worker, 17));
 print(ask worker.current());
 """
     )
-    assert VirtualMachine().execute(compiled.module).output == ("17",)
+    assert VirtualMachine().execute(compiled.module).output == ("1", "17")
 
 
 def test_actor_messages_can_run_inside_structured_task_children() -> None:
@@ -315,3 +315,73 @@ print(ask counter.current());
     )
     with pytest.raises(NativeBackendUnsupported, match="actor"):
         NativeCompiler().emit_c(compiled.ir_module)
+
+
+def test_actor_gc_roots_debug_snapshots_and_host_lifecycle_are_observable() -> None:
+    compiled = _compile(
+        """
+actor Counter {
+    state value: int = 0;
+    fn add(self: Self, amount: int) -> int {
+        self.value = self.value + amount;
+        return self.value;
+    }
+    fn current(self: Self) -> int { return self.value; }
+}
+let counter = spawn Counter();
+print(ask counter.add(1));
+print(ask counter.add(1));
+print(ask counter.add(1));
+"""
+    )
+    from rifai.vm import ActorStatus
+    from rifai.vm.runtime import ActorRef
+
+    snapshots = []
+    vm = VirtualMachine(gc_enabled=True, gc_threshold=1)
+    result = vm.execute(compiled.module, on_instruction=snapshots.append)
+
+    assert result.output == ("1", "2", "3")
+    assert vm.actor_system is not None
+    reference = result.globals["counter"]
+    assert isinstance(reference, ActorRef)
+    assert vm.actor_system.status(reference) is ActorStatus.RUNNING
+
+    actor_snapshots = [
+        actor
+        for snapshot in snapshots
+        for actor in snapshot.actor_snapshots
+    ]
+    assert actor_snapshots
+    assert any(item.actor_type == "Counter" and item.status is ActorStatus.RUNNING for item in actor_snapshots)
+    assert any(
+        name == "counter" and isinstance(value, ActorRef)
+        for snapshot in snapshots
+        for name, value in snapshot.globals
+    )
+
+    vm.actor_system.stop(reference, graceful=True)
+    assert vm.actor_system.status(reference) is ActorStatus.STOPPED
+
+
+def test_actor_metadata_is_included_in_bytecode_disassembly() -> None:
+    from rifai.bytecode import disassemble
+
+    compiled = _compile(
+        """
+actor Counter {
+    state value: int = 0;
+    fn increment(self: Self) -> int {
+        self.value = self.value + 1;
+        return self.value;
+    }
+}
+let counter = spawn Counter();
+print(ask counter.increment());
+"""
+    )
+    listing = disassemble(compiled.module)
+    assert "Actors:" in listing
+    assert "Actor: Counter" in listing
+    assert "state value: int" in listing
+    assert "message increment() -> int" in listing

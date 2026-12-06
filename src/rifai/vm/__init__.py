@@ -2,6 +2,7 @@
 
 from rifai.vm.actors import (
     ActorBackpressureError,
+    ActorDebugSnapshot,
     ActorExecutionError,
     ActorFuture,
     ActorIsolationError,
@@ -43,6 +44,7 @@ from rifai.vm.runtime import (
 
 __all__ = [
     "ActorBackpressureError",
+    "ActorDebugSnapshot",
     "ActorExecutionError",
     "ActorFuture",
     "ActorIsolationError",

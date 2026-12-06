@@ -385,3 +385,42 @@ print(ask counter.increment());
     assert "Actor: Counter" in listing
     assert "state value: int" in listing
     assert "message increment() -> int" in listing
+
+
+def test_sendable_struct_messages_are_copied_and_non_sendable_structs_are_rejected() -> None:
+    compiled = _compile(
+        """
+struct Point { x: int, y: int, }
+impl Sendable for Point;
+actor Collector {
+    state total: int = 0;
+    fn add(self: Self, point: Point) -> void {
+        self.total = self.total + point.x + point.y;
+    }
+    fn current(self: Self) -> int { return self.total; }
+}
+let collector = spawn Collector();
+let point = Point(7, 10);
+send collector.add(point);
+point.x = 100;
+point.y = 100;
+print(ask collector.current());
+"""
+    )
+    assert VirtualMachine().execute(compiled.module).output == ("17",)
+
+    non_sendable = """
+struct Point { x: int, }
+actor Collector {
+    state total: int = 0;
+    fn add(self: Self, point: Point) -> void {
+        self.total = self.total + point.x;
+    }
+}
+let collector = spawn Collector();
+let point = Point(7);
+send collector.add(point);
+"""
+    result = Compiler(optimize=False).compile(non_sendable, source_name="non-sendable-actor-message.rif")
+    assert not result.is_success
+    assert any("not Sendable" in item.message for item in result.diagnostics)

@@ -409,7 +409,8 @@ class Parser:
         fields: list[ActorStateField] = []
         methods: list[ActorMethodDeclaration] = []
         while not self._check(TokenType.RIGHT_BRACE) and not self._is_at_end():
-            if (state_token := self._match(TokenType.STATE)) is not None:
+            if self._check(TokenType.IDENTIFIER) and self._peek().lexeme == "state":
+                state_token = self._advance()
                 field_name = self._consume(TokenType.IDENTIFIER, "Expected actor state field name.")
                 self._consume(TokenType.COLON, "Expected ':' after actor state field name.")
                 field_type = self._parse_type_annotation("Expected actor state field type.")

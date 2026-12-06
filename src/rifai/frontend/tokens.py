@@ -123,7 +123,6 @@ KEYWORDS: Final[dict[str, TokenType]] = {
     "await": TokenType.AWAIT,
     "cancel": TokenType.CANCEL,
     "actor": TokenType.ACTOR,
-    "state": TokenType.STATE,
     "send": TokenType.SEND,
     "ask": TokenType.ASK,
     "int": TokenType.TYPE_INT,

@@ -334,3 +334,44 @@ def test_failed_handler_cannot_leak_in_place_mutation_to_committed_state() -> No
 
     assert system._cells[actor.actor_id].state == [10]
     assert system.status(actor) is ActorStatus.FAILED
+
+
+
+def test_actor_lifetime_creation_limit_bounds_retained_identity_records() -> None:
+    system = ActorSystem(max_actors=1, max_total_actors=2)
+    first = system.spawn(lambda state, message: message, name="first")
+    system.stop(first, graceful=True)
+
+    assert system.status(first) is ActorStatus.STOPPED
+    assert first.actor_id not in system._order
+    assert system.statistics.active_actors == 0
+
+    second = system.spawn(lambda state, message: message, name="second")
+    system.stop(second, graceful=True)
+    assert system.status(second) is ActorStatus.STOPPED
+    assert second.actor_id not in system._order
+
+    with pytest.raises(ActorLimitError, match="lifetime creation limit"):
+        system.spawn(lambda state, message: message, name="third")
+    assert system.statistics.actors_created == 2
+    assert system.statistics.active_actors == 0
+
+
+def test_actor_limit_configuration_rejects_impossible_lifetime_budget() -> None:
+    with pytest.raises(ValueError, match="greater than or equal"):
+        ActorSystem(max_actors=3, max_total_actors=2)
+
+
+def test_failed_actor_is_removed_from_scheduler_but_remains_inspectable() -> None:
+    system = ActorSystem()
+    actor = system.spawn(
+        lambda state, message: (_ for _ in ()).throw(ValueError("failure")),
+        name="broken",
+    )
+    future = system.request(actor, "fail")
+    with pytest.raises(ActorExecutionError):
+        system.await_result(future)
+
+    assert system.status(actor) is ActorStatus.FAILED
+    assert actor.actor_id not in system._order
+    assert system.statistics.active_actors == 0

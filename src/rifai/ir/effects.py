@@ -56,6 +56,11 @@ class IRSideEffectAnalysis:
         Opcode.CALL,
         Opcode.CALL_INDIRECT,
         Opcode.MAKE_CLOSURE,
+        Opcode.TASK_SCOPE_ENTER,
+        Opcode.TASK_SCOPE_EXIT,
+        Opcode.TASK_SPAWN,
+        Opcode.TASK_AWAIT,
+        Opcode.TASK_CANCEL,
         Opcode.PRINT,
     })
     _READS_MEMORY = frozenset({
@@ -87,6 +92,11 @@ class IRSideEffectAnalysis:
         Opcode.CALL,
         Opcode.CALL_INDIRECT,
         Opcode.MAKE_CLOSURE,
+        Opcode.TASK_SCOPE_ENTER,
+        Opcode.TASK_SCOPE_EXIT,
+        Opcode.TASK_SPAWN,
+        Opcode.TASK_AWAIT,
+        Opcode.TASK_CANCEL,
         Opcode.ADD,
         Opcode.SUBTRACT,
         Opcode.MULTIPLY,

@@ -18,6 +18,10 @@ from rifai.frontend.ast_nodes import (
     AssignmentStatement,
     BinaryExpression,
     BlockStatement,
+    TaskScopeStatement,
+    CancelStatement,
+    SpawnExpression,
+    AwaitExpression,
     Expression,
     ExpressionStatement,
     FunctionCallExpression,
@@ -105,6 +109,14 @@ def _walk(root: ASTNode):
     elif isinstance(root, BlockStatement):
         for statement in root.statements:
             yield from _walk(statement)
+    elif isinstance(root, TaskScopeStatement):
+        yield from _walk(root.body)
+    elif isinstance(root, CancelStatement):
+        yield from _walk(root.task)
+    elif isinstance(root, SpawnExpression):
+        yield from _walk(root.call)
+    elif isinstance(root, AwaitExpression):
+        yield from _walk(root.task)
     elif isinstance(root, VariableDeclaration):
         yield from _walk(root.initializer)
     elif isinstance(root, AssignmentStatement):
@@ -449,6 +461,7 @@ class ASTToIR:
             parameter_types=tuple(type_name(item.rifai_type) for item in symbol.params),
             return_type=type_name(symbol.return_type),
             arity=len(symbol.params),
+            is_task=declaration.is_task,
         )
 
     def _build_lambda_function(
@@ -492,6 +505,7 @@ class ASTToIR:
         parameter_types: tuple[str, ...],
         return_type: str,
         arity: int,
+        is_task: bool = False,
     ) -> IRFunction:
         block_ids = set(self._blocks)
         reachable: set[int] = set()
@@ -559,6 +573,7 @@ class ASTToIR:
             return_type=return_type,
             local_symbols=local_symbols,
             capture_types=getattr(self, "_active_capture_types", ()),
+            is_task=is_task,
         )
 
     def _new_block(self, parameter_types: tuple[str, ...] = ()) -> int:
@@ -737,6 +752,14 @@ class ASTToIR:
             )
         elif isinstance(statement, BlockStatement):
             self._compile_statements(statement.statements)
+        elif isinstance(statement, TaskScopeStatement):
+            self._emit(Opcode.TASK_SCOPE_ENTER, span=statement.span)
+            self._compile_statements(statement.body.statements)
+            if self._current is not None:
+                self._emit(Opcode.TASK_SCOPE_EXIT, span=statement.span)
+        elif isinstance(statement, CancelStatement):
+            handle = self._compile_value(statement.task)
+            self._emit(Opcode.TASK_CANCEL, (handle,), span=statement.span)
         elif isinstance(statement, IfStatement):
             self._compile_if(statement)
         elif isinstance(statement, WhileStatement):
@@ -1264,6 +1287,29 @@ class ASTToIR:
             result = self._compile_match_expression(expression)
         elif isinstance(expression, TryExpression):
             result = self._compile_try_expression(expression)
+        elif isinstance(expression, SpawnExpression):
+            if self._semantic is None:
+                raise RuntimeError("ASTToIR has no active semantic result.")
+            symbol = self._semantic.function_bindings.get(id(expression.call))
+            if symbol is None or not symbol.is_task:
+                raise ValueError("spawn target is not a bound task function.")
+            arguments = tuple(self._compile_value(item) for item in expression.call.arguments)
+            result = self._emit(
+                Opcode.TASK_SPAWN,
+                arguments,
+                output_type=result_type,
+                operand=symbol.name,
+                span=expression.span,
+            )
+        elif isinstance(expression, AwaitExpression):
+            handle = self._compile_value(expression.task)
+            result = self._emit(
+                Opcode.TASK_AWAIT,
+                (handle,),
+                output_type=None if result_type == "void" else result_type,
+                operand=result_type,
+                span=expression.span,
+            )
         elif isinstance(expression, FunctionCallExpression):
             if self._semantic is None:
                 raise RuntimeError("ASTToIR has no active semantic result.")

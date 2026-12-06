@@ -255,6 +255,36 @@ print("after-return");
     )
 
 
+def test_nested_tasks_respect_the_vm_task_depth_limit() -> None:
+    compiled = _compile(
+        """
+task fn first(depth: int) -> void {
+    if (depth > 0) {
+        scope {
+            let handle: Task<void> = spawn second(depth - 1);
+            await handle;
+        }
+    }
+}
+task fn second(depth: int) -> void {
+    if (depth > 0) {
+        scope {
+            let handle: Task<void> = spawn first(depth - 1);
+            await handle;
+        }
+    }
+}
+scope {
+    let root: Task<void> = spawn first(4);
+    await root;
+}
+"""
+    )
+
+    with pytest.raises(Exception, match="Task nesting limit"):
+        VirtualMachine(max_task_depth=1).execute(compiled.module)
+
+
 def test_task_handles_cannot_escape_scope_or_cross_value_boundaries() -> None:
     invalid_sources = (
         """

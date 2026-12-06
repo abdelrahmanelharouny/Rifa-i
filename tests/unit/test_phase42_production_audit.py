@@ -25,11 +25,15 @@ def test_language_spec_and_ebnf_include_guarded_match_contract() -> None:
     spec = _read("docs/language-spec.md")
     grammar = _read("docs/grammar.ebnf")
 
-    assert "Bytecode v10 — Phase 55" in spec
+    assert "Bytecode v11 — Phase 56" in spec
     assert "Phase 54" in spec
     assert "Guarded arms do not contribute to exhaustiveness" in spec
     assert 'match_arm            ::= pattern guard_clause? "=>" expression ;' in grammar
     assert 'guard_clause         ::= "if" expression ;' in grammar
+    assert "actor_decl" in grammar
+    assert "actor_state_field" in grammar
+    assert "send" in grammar and "ask" in grammar
+    assert "Sendable" in grammar
 
 
 def test_architecture_matches_current_native_target_contract() -> None:

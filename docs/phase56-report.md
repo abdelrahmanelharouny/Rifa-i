@@ -2,8 +2,7 @@
 
 **Repository phase:** 56  
 **Roadmap phase:** 55  
-**Implementation branch:** \`phase56-actors-main-integration\`  
-**Status:** Source-language, compiler, Bytecode v11, and Python VM integration implemented. This branch carries the completed Phase 56 implementation on top of the merged Phase 55 base and is proposed to \`main\` by PR #60.
+**Status:** Complete and merged into \`main\` by PR #60 on December 6, 2026. The source-language, compiler, Bytecode v11, and Python VM integration is part of the main branch. Native parallel execution remains explicitly out of scope.
 
 ## Scope and execution contract
 
@@ -44,7 +43,7 @@ Phase 56 adds isolated actors to Rifa'i. An actor owns private mutable state and
 - Connected the VM to an owned ActorSystem. \`spawn\` creates an independent actor instance; \`send\` enqueues a one-way message; \`ask\` drives the scheduler until the requested reply is available.
 - Actor handlers run as VM bytecode functions against private per-message state snapshots. Host ActorSystem handlers also receive a private working copy. State is committed only after handler completion and successful response transfer; handler exceptions and failed reply transfers cannot leak partial state changes.
 - Preserved the same ActorSystem when structured Task child VMs execute, allowing Sendable actor references to be passed through task parameters without creating a second scheduler.
-- Added bounded actor count, per-mailbox capacity, total queued-message limits, transfer depth/item limits, and payload size/integer limits.
+- Added bounded concurrent and lifetime actor creation, per-mailbox capacity, total queued-message limits, transfer depth/item limits, and payload size/integer limits. Terminal actors leave the scheduler's round-robin queue while their status identities remain inspectable; stopped actors release their handler closures and state.
 - Implemented FIFO mailboxes, fair round-robin actor selection, graceful/immediate stop, join, actor failure state, queued-request failure propagation, and scheduler re-entry protection.
 - One-way messages are drained at the outer VM execution boundary. A failed one-way handler is surfaced to the VM caller.
 - Actor-owned state and queued message payloads participate in VM GC root enumeration.
@@ -66,7 +65,7 @@ These limits are explicit language/runtime boundaries, not functionality that th
 
 ## Validation evidence
 
-The final Phase 56 code head \`08f536aa89b2f2008fb79d6b4121e95c56215aab\` passed the repository CI; the current documentation-only head follows this validated code commit:
+The Phase 56 integration was merged to \`main\` in commit \`79df92db2225e31d4b31443d5f27754820a6280d\`. The post-merge main workflow run passed the full cross-version test, Windows runtime, assurance, packaging, and extension jobs:
 
 - Python test suite: **796 passed** on each of Python 3.11, 3.12, 3.13, and 3.14.
 - Windows Native runtime tests: passed.
@@ -77,11 +76,11 @@ The final Phase 56 code head \`08f536aa89b2f2008fb79d6b4121e95c56215aab\` passed
 
 Workflow evidence:
 
-- Python Tests: https://github.com/abdelrahmanelharouny/Rifa-i/actions/runs/47689176599
-- Deterministic Fuzzing: https://github.com/abdelrahmanelharouny/Rifa-i/actions/runs/47689176547
+- Post-merge main CI: https://github.com/abdelrahmanelharouny/Rifa-i/actions/runs/47690261454
+- Pre-merge deterministic fuzz validation: https://github.com/abdelrahmanelharouny/Rifa-i/actions/runs/47689616263
 
 Phase 56 regression coverage includes the host ActorSystem lifecycle/isolation suite, Sendable compiler suite, and source-language tests for parsing and semantic failures, actor construction, independent instances, ask/send, FIFO behavior, actor-to-actor messaging, structured-task integration, Sendable aggregate copy isolation, forged bytecode rejection, Native boundary rejection, GC roots, debugger snapshots, and actor-aware disassembly.
 
 ## Repository integration
 
-PR #59 merged Phase 56 into the stacked Phase 55 branch. PR #60 carries that completed branch onto \`main\`, whose Phase 55 base is already merged. The source-language integration is implemented and tested; this report does not claim Native parallel execution or any of the deliberate limits above.
+PR #59 merged the ActorSystem runtime foundation into the Phase 56 integration branch. PR #60 then merged the source-language/compiler integration into \`main\` on December 6, 2026. The Phase 56 implementation is therefore present in the default branch; this report does not claim Native parallel execution or any of the deliberate limits above.

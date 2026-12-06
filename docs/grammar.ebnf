@@ -1,5 +1,5 @@
 (* ============================================================================
- * Rifa'i Programming Language — Formal EBNF Grammar (Bytecode v10 / Phase 55)
+ * Rifa'i Programming Language — Formal EBNF Grammar (Bytecode v11 / Phase 56)
  * ============================================================================
  *
  * Phase 15 adds relative imports, nominal structs/enums, inferred locals, and
@@ -22,6 +22,8 @@
  * Phase 42 audited the pre-1.0 source grammar. Phase 54 adds optional closed
  * effect rows to function declarations, lambda expressions, and function types.
  * Phase 55 adds task functions, structured scopes, spawn/await, and cancel.
+ * Phase 56 adds actor declarations with contextual state fields, typed message
+ * handlers, Actor<T> references, send/ask messages, and Sendable constraints.
  *
  * Generic bounds use the built-in capabilities Numeric, Integral, Addable,
  * Comparable, Ordered, Equatable, Display, Printable, ArrayElement, and Copy.
@@ -34,6 +36,7 @@ declaration          ::= import_decl
                        | visibility_decl
                        | struct_decl
                        | enum_decl
+                       | actor_decl
                        | trait_decl
                        | trait_impl
                        | task_fn_decl
@@ -52,6 +55,14 @@ struct_decl          ::= "struct" IDENTIFIER generic_params? "{"
                          "}" ;
 
 struct_field         ::= IDENTIFIER ":" type_spec ;
+
+actor_decl           ::= "actor" IDENTIFIER "{" actor_member* "}" ;
+actor_member         ::= actor_state_field | actor_method ;
+(* "state" is contextual inside actor bodies, not a globally reserved word. *)
+actor_state_field    ::= "state" IDENTIFIER ":" type_spec "=" expression ";" ;
+actor_method         ::= "fn" IDENTIFIER "(" "self" ":" "Self"
+                         ( "," param )* ")" "->" return_type
+                         effect_row? block ;
 
 enum_decl            ::= "enum" IDENTIFIER generic_params? "{"
                          enum_variant ( "," enum_variant )* ","?
@@ -77,15 +88,18 @@ generic_params       ::= "<" generic_parameter ( "," generic_parameter )* ">" ;
 generic_parameter    ::= IDENTIFIER ( ":" constraint ( "+" constraint )* )? ;
 constraint           ::= qualified_identifier ;
 (* Built-ins: Numeric, Integral, Addable, Comparable, Ordered, Equatable,
-   Display, Printable, ArrayElement, Copy. User-declared traits with or without
-   methods are also valid constraints. *)
+   Display, Printable, ArrayElement, Copy, Sendable. User-declared traits with
+   or without methods are also valid constraints. Sendable is a built-in marker
+   capability; opted-in aggregates are recursively checked at compile time. *)
 
 type_arguments       ::= "<" type_spec ( "," type_spec )* ">" ;
 type_spec            ::= function_type array_suffix*
                        | primitive_type array_suffix*
                        | qualified_identifier type_arguments? array_suffix* ;
 (* Task<T> is a compiler-managed, non-storable handle type: it is only valid
-   for locals inside the lexical scope that created it. *)
+   for locals inside the lexical scope that created it. Actor<T> is an opaque
+   capability for a declared actor type; it is transferable only within its
+   owning ActorSystem. *)
 function_type        ::= "fn" "(" type_list? ")" "->" return_type effect_row? ;
 effect_row           ::= "!" "{" ( effect_name ( "," effect_name )* )? "}" ;
 effect_name          ::= "ConsoleWrite" | "FileRead" | "FileWrite" | "State" ;
@@ -141,7 +155,9 @@ equality             ::= comparison ( ( "==" | "!=" ) comparison )* ;
 comparison           ::= term ( ( "<" | ">" | "<=" | ">=" ) term )* ;
 term                 ::= factor ( ( "+" | "-" ) factor )* ;
 factor               ::= unary ( ( "*" | "/" | "%" ) unary )* ;
-unary                ::= "spawn" postfix_expr
+unary                ::= "spawn" unary
+                       | "send" unary
+                       | "ask" unary
                        | "await" unary
                        | ( "-" | "not" ) unary
                        | postfix_expr ;

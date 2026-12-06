@@ -8,6 +8,7 @@ from rifai import Compiler, VirtualMachine
 from rifai.bytecode import BytecodeSerializer, BytecodeVerifier, Instruction, Opcode
 from rifai.bytecode.module import ACTORS_FORMAT_VERSION
 from rifai.native import NativeBackendUnsupported, NativeCompiler
+from rifai.formatter import format_source
 
 
 def _compile(source: str):
@@ -424,3 +425,270 @@ send collector.add(point);
     result = Compiler(optimize=False).compile(non_sendable, source_name="non-sendable-actor-message.rif")
     assert not result.is_success
     assert any("not Sendable" in item.message for item in result.diagnostics)
+
+
+
+def test_actor_and_task_source_formatting_is_stable_and_compilable() -> None:
+    source = """
+actor Counter{
+state value:int=0;
+fn add(self:Self,amount:int)->int{
+self.value=self.value+amount;
+return self.value;
+}
+}
+task fn delayed(counter:Actor<Counter>)->int{return ask counter.add(1);}
+let counter:Actor<Counter> = spawn Counter();
+scope{
+let pending:Task<int> = spawn delayed(counter);
+send counter.add(3);
+print(await pending);
+}
+"""
+    formatted = format_source(source)
+    assert "actor Counter" in formatted
+    assert "task fn delayed" in formatted
+    assert "let counter: Actor < Counter > = spawn Counter();" in formatted
+    assert "send counter.add(3);" in formatted
+    assert "ask counter.add(1)" in formatted
+    assert format_source(formatted) == formatted
+
+    compiled = Compiler(optimize=False).compile(
+        formatted,
+        source_name="phase56-actor-formatting.rif",
+    )
+    assert compiled.is_success, compiled.diagnostics
+
+
+
+def test_actor_message_effects_flow_into_caller_and_bytecode_metadata() -> None:
+    source = """
+actor Reader {
+    state reads: int = 0;
+    fn load(self: Self, path: string) -> string {
+        return read_text(path);
+    }
+}
+fn request(reader: Actor<Reader>, path: string) -> string {
+    return ask reader.load(path);
+}
+let reader = spawn Reader();
+let value = ask reader.load("private.txt");
+"""
+    # Inspect the binding path separately from final compilation so this test
+    # distinguishes AST traversal, semantic binding, and call-graph propagation.
+    from rifai.frontend.ast_nodes import ActorAskExpression, FunctionDeclaration, MethodCallExpression
+    from rifai.frontend.effect_system import EffectAnalyzer, _walk_nodes
+    from rifai.frontend.generics import GenericSpecializer
+    from rifai.frontend.lexer import Lexer
+    from rifai.frontend.parser import Parser
+    from rifai.frontend.semantic import SemanticAnalyzer
+
+    lexed = Lexer(source).scan_tokens()
+    assert not lexed.has_errors, lexed.diagnostics
+    parsed = Parser(lexed.tokens).parse()
+    assert not parsed.has_errors, parsed.diagnostics
+    specialized = GenericSpecializer().specialize(parsed.program)
+    assert specialized.is_valid, specialized.diagnostics
+    semantic = SemanticAnalyzer().analyze(specialized.program)
+    assert semantic.is_valid, semantic.diagnostics
+
+    request_declarations = [
+        item for item in specialized.program.declarations
+        if isinstance(item, FunctionDeclaration) and item.name == "request"
+    ]
+    assert len(request_declarations) == 1
+    request_decl = request_declarations[0]
+    actor_asks = [
+        item for item in _walk_nodes(request_decl.body)
+        if isinstance(item, ActorAskExpression)
+    ]
+    assert len(actor_asks) == 1
+    method_calls = [
+        item for item in _walk_nodes(request_decl.body, skip_lambdas=True)
+        if isinstance(item, MethodCallExpression)
+        and id(item) in semantic.actor_method_bindings
+    ]
+    assert len(method_calls) == 1
+    method = semantic.actor_method_bindings.get(id(actor_asks[0].call))
+    assert method is not None
+    assert method_calls[0] is actor_asks[0].call
+    assert method.function_name
+    handler_names = {
+        item.name for item in specialized.program.declarations
+        if isinstance(item, FunctionDeclaration)
+    }
+    assert method.function_name in handler_names
+
+    effect_analysis = EffectAnalyzer().analyze(specialized.program, semantic)
+    inferred = dict(effect_analysis.function_effects)
+    assert method.function_name in inferred
+    assert "FileRead" in inferred[method.function_name]
+    assert {"FileRead", "State"}.issubset(set(inferred["request"]))
+
+    compiled = Compiler(optimize=False).compile(
+        source,
+        source_name="actor-effect-propagation.rif",
+    )
+    assert compiled.is_success, compiled.diagnostics
+    assert compiled.module is not None
+    assert compiled.ir_module is not None
+    assert compiled.effect_analysis is not None
+
+    source_effects = dict(compiled.effect_analysis.function_effects)
+    assert {"FileRead", "State"}.issubset(set(source_effects["request"]))
+    assert "State" in compiled.effect_analysis.entry_effects
+    ir_request = next(item for item in compiled.ir_module.functions if item.name == "request")
+    assert {"FileRead", "State"}.issubset(set(ir_request.effects))
+
+    request = next(item for item in compiled.module.functions if item.name == "request")
+    assert {"FileRead", "State"}.issubset(set(request.effects))
+
+    actor = compiled.module.actor_definitions[0]
+    assert {"FileRead"}.issubset(set(actor.methods[0].effects))
+    assert {"FileRead", "State"}.issubset(set(compiled.module.required_effects))
+
+
+def test_actor_message_effects_cannot_escape_caller_effect_contract() -> None:
+    source = """
+actor Reader {
+    state reads: int = 0;
+    fn load(self: Self, path: string) -> string {
+        return read_text(path);
+    }
+}
+fn request(reader: Actor<Reader>, path: string) -> string !{State} {
+    return ask reader.load(path);
+}
+"""
+    result = Compiler(optimize=False).compile(
+        source,
+        source_name="actor-effect-contract.rif",
+    )
+    assert not result.is_success
+    assert any(
+        "Effect contract violation in 'request'" in item.message
+        and "FileRead" in item.message
+        for item in result.diagnostics
+    )
+
+
+
+def test_actor_creation_requires_state_effect_capability() -> None:
+    source = """
+actor Counter {
+    state value: int = 0;
+    fn current(self: Self) -> int { return self.value; }
+}
+fn create() -> Actor<Counter> !{} {
+    return spawn Counter();
+}
+"""
+    result = Compiler(optimize=False).compile(
+        source,
+        source_name="actor-create-effect-contract.rif",
+    )
+    assert not result.is_success
+    assert any(
+        "Effect contract violation in 'create'" in item.message
+        and "State" in item.message
+        for item in result.diagnostics
+    )
+
+
+
+def test_sendable_aggregates_can_carry_same_system_actor_references() -> None:
+    compiled = _compile(
+        """
+actor Worker {
+    state total: int = 0;
+    fn add(self: Self, amount: int) -> void {
+        self.total = self.total + amount;
+    }
+    fn current(self: Self) -> int { return self.total; }
+}
+struct Delivery {
+    primary: Actor<Worker>,
+    replicas: Actor<Worker>[],
+}
+impl Sendable for Delivery;
+actor Broker {
+    state forwarded: int = 0;
+    fn forward(self: Self, delivery: Delivery, amount: int) -> int {
+        self.forwarded = self.forwarded + 1;
+        send delivery.primary.add(amount);
+        send delivery.replicas[0].add(amount);
+        return self.forwarded;
+    }
+}
+let worker = spawn Worker();
+let broker = spawn Broker();
+let delivery = Delivery(worker, [worker]);
+print(ask broker.forward(delivery, 4));
+print(ask worker.current());
+"""
+    )
+    assert VirtualMachine().execute(compiled.module).output == ("1", "8")
+
+
+
+def test_bytecode_verifier_reconstructs_actor_handler_effect_edges() -> None:
+    compiled = _compile(
+        """
+actor Reader {
+    state reads: int = 0;
+    fn load(self: Self, path: string) -> string {
+        return read_text(path);
+    }
+}
+let reader = spawn Reader();
+print(ask reader.load("private.txt"));
+"""
+    )
+    module = compiled.module
+    assert module is not None
+    assert BytecodeVerifier().verify(module).is_valid
+    assert "FileRead" in module.required_effects
+
+    forged_entry = replace(
+        module,
+        required_effects=tuple(
+            item for item in module.required_effects if item != "FileRead"
+        ),
+    )
+    validation = BytecodeVerifier().verify(forged_entry)
+    assert not validation.is_valid
+    assert any(
+        "Module required_effects under-reports" in item.message
+        and "FileRead" in item.message
+        for item in validation.diagnostics
+    )
+
+    actor = module.actor_definitions[0]
+    method = actor.methods[0]
+    handler = next(
+        item for item in module.functions
+        if item.name == method.function_name
+    )
+    underreported_effects = tuple(
+        item for item in handler.effects if item != "FileRead"
+    )
+    forged_handler = replace(handler, effects=underreported_effects)
+    forged_method = replace(method, effects=underreported_effects)
+    forged_actor = replace(actor, methods=(forged_method,))
+    forged_functions = tuple(
+        forged_handler if item.name == handler.name else item
+        for item in module.functions
+    )
+    forged_handler_module = replace(
+        module,
+        functions=forged_functions,
+        actor_definitions=(forged_actor,),
+    )
+    validation = BytecodeVerifier().verify(forged_handler_module)
+    assert not validation.is_valid
+    assert any(
+        f"Function '{handler.name}' effect metadata under-reports" in item.message
+        and "FileRead" in item.message
+        for item in validation.diagnostics
+    )

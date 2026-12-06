@@ -13,7 +13,7 @@ from rifai.frontend.parser import Parser
 from rifai.frontend.tokens import Token, TokenType
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(slots=True)
 class FormatError(ValueError):
     """Raised when source cannot be safely formatted without changing its syntax."""
 
@@ -35,7 +35,9 @@ _WORD_TYPES = {
     TokenType.FN, TokenType.LET, TokenType.RETURN, TokenType.IF, TokenType.ELSE,
     TokenType.WHILE, TokenType.FOR, TokenType.IN, TokenType.BREAK, TokenType.CONTINUE,
     TokenType.PRINT, TokenType.IMPORT, TokenType.STRUCT, TokenType.ENUM,
-    TokenType.TRAIT, TokenType.IMPL, TokenType.MATCH, TokenType.TRUE, TokenType.FALSE, TokenType.TYPE_INT,
+    TokenType.TRAIT, TokenType.IMPL, TokenType.MATCH, TokenType.TASK, TokenType.SCOPE,
+    TokenType.SPAWN, TokenType.AWAIT, TokenType.CANCEL, TokenType.ACTOR, TokenType.SEND,
+    TokenType.ASK, TokenType.TRUE, TokenType.FALSE, TokenType.TYPE_INT,
     TokenType.TYPE_FLOAT, TokenType.TYPE_BOOL, TokenType.TYPE_STRING,
     TokenType.TYPE_VOID, TokenType.AND, TokenType.OR, TokenType.NOT,
 }

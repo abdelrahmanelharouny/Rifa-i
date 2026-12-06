@@ -83,10 +83,58 @@ def test_actor_references_are_transferable_only_inside_their_system() -> None:
     assert first.copy_for_transfer(target) is target
     assert first.ask(owner, "reference") is target
 
+    forged_name = ActorRef(
+        target._system_token, target.actor_id, "forged-name", target.actor_type
+    )
+    with pytest.raises(ActorIsolationError, match="identity or declared actor type"):
+        first.copy_for_transfer(forged_name)
+
+    forged_type = ActorRef(
+        target._system_token, target.actor_id, target.name, "ForeignWorker"
+    )
+    with pytest.raises(ActorIsolationError, match="identity or declared actor type"):
+        first.copy_for_transfer(forged_type)
+
     foreign = second.spawn(lambda state, message: message)
     assert not first.is_sendable(foreign)
     with pytest.raises(ActorIsolationError, match="foreign system reference"):
         first.send(owner, foreign)
+
+
+def test_actor_references_inside_sendable_arrays_and_structs_are_type_checked() -> None:
+    first = ActorSystem()
+    second = ActorSystem()
+    worker = first.spawn(lambda state, message: message, actor_type="Worker")
+    foreign = second.spawn(lambda state, message: message, actor_type="Worker")
+
+    array = ArrayValue("Actor<Worker>", [worker])
+    copied_array = first.copy_for_transfer(array)
+    assert copied_array == array
+    assert copied_array is not array
+    assert copied_array.items[0] is worker
+
+    envelope = StructValue(
+        "Envelope",
+        {"target": "Actor<Worker>", "workers": "Actor<Worker>[]"},
+        {"target": worker, "workers": array},
+    )
+    copied_envelope = first.copy_for_transfer(envelope)
+    assert copied_envelope == envelope
+    assert copied_envelope is not envelope
+    assert copied_envelope.fields["target"] is worker
+    assert copied_envelope.fields["workers"] is not array
+    assert copied_envelope.fields["workers"].items[0] is worker
+
+    with pytest.raises(ActorIsolationError):
+        first.copy_for_transfer(ArrayValue("Actor<Worker>", [foreign]))
+    with pytest.raises(ActorIsolationError):
+        first.copy_for_transfer(
+            StructValue(
+                "Envelope",
+                {"target": "Actor<Worker>"},
+                {"target": foreign},
+            )
+        )
 
 
 def test_task_handles_closures_and_futures_are_not_sendable() -> None:
@@ -334,3 +382,44 @@ def test_failed_handler_cannot_leak_in_place_mutation_to_committed_state() -> No
 
     assert system._cells[actor.actor_id].state == [10]
     assert system.status(actor) is ActorStatus.FAILED
+
+
+
+def test_actor_lifetime_creation_limit_bounds_retained_identity_records() -> None:
+    system = ActorSystem(max_actors=1, max_total_actors=2)
+    first = system.spawn(lambda state, message: message, name="first")
+    system.stop(first, graceful=True)
+
+    assert system.status(first) is ActorStatus.STOPPED
+    assert first.actor_id not in system._order
+    assert system.statistics.active_actors == 0
+
+    second = system.spawn(lambda state, message: message, name="second")
+    system.stop(second, graceful=True)
+    assert system.status(second) is ActorStatus.STOPPED
+    assert second.actor_id not in system._order
+
+    with pytest.raises(ActorLimitError, match="lifetime creation limit"):
+        system.spawn(lambda state, message: message, name="third")
+    assert system.statistics.actors_created == 2
+    assert system.statistics.active_actors == 0
+
+
+def test_actor_limit_configuration_rejects_impossible_lifetime_budget() -> None:
+    with pytest.raises(ValueError, match="greater than or equal"):
+        ActorSystem(max_actors=3, max_total_actors=2)
+
+
+def test_failed_actor_is_removed_from_scheduler_but_remains_inspectable() -> None:
+    system = ActorSystem()
+    actor = system.spawn(
+        lambda state, message: (_ for _ in ()).throw(ValueError("failure")),
+        name="broken",
+    )
+    future = system.request(actor, "fail")
+    with pytest.raises(ActorExecutionError):
+        system.await_result(future)
+
+    assert system.status(actor) is ActorStatus.FAILED
+    assert actor.actor_id not in system._order
+    assert system.statistics.active_actors == 0

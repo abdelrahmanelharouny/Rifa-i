@@ -13,7 +13,7 @@ from urllib.parse import unquote, urlparse
 
 from rifai import __version__
 from rifai.formatter import FormatError, format_source
-from rifai.frontend.ast_nodes import ASTNode, AssignmentStatement, EnumDeclaration, FunctionCallExpression, FunctionDeclaration, Parameter, StructDeclaration, VariableDeclaration, VariableExpression
+from rifai.frontend.ast_nodes import ASTNode, ActorDeclaration, AssignmentStatement, EnumDeclaration, FunctionCallExpression, FunctionDeclaration, Parameter, StructDeclaration, VariableDeclaration, VariableExpression
 from rifai.frontend.lexer import LexResult, Lexer
 from rifai.frontend.parser import Parser
 from rifai.frontend.semantic import SemanticAnalyzer
@@ -28,14 +28,15 @@ from rifai.frontend.tokens import Token, TokenType
 MAX_MESSAGE_BYTES = 16 *  1024 * 1024
 MAX_HEADER_BYTES = 8192
 KEYWORDS = (
-    "fn", "let", "return", "if", "else", "while", "for", "in", "break",
+    "fn", "task", "scope", "spawn", "await", "cancel", "actor", "send", "ask",
+    "let", "return", "if", "else", "while", "for", "in", "break",
     "continue", "match", "print", "import", "as", "struct", "enum",
     "trait", "impl", "type", "pub", "public", "private", "true", "false",
     "and", "or", "not", "len", "push", "pop",
 )
 TYPES = (
-    "int", "float", "bool", "string", "void", "Self",
-    "int[]", "float[]", "bool[]", "string[]",
+    "int", "float", "bool", "string", "void", "Self", "Task", "Actor",
+    "Result", "Iterator", "int[]", "float[]", "bool[]", "string[]",
     "int[][]", "float[][]", "bool[][]", "string[][]",
 )
 
@@ -398,6 +399,11 @@ class LanguageServer:
         symbols: dict[str, VariableSymbol | FunctionSymbol] = {}
         if analysis.semantic is not None:
             symbols.update(analysis.semantic.global_symbols)
+            for actor in analysis.semantic.actor_declarations.values():
+                label = _display_type_name(actor.name)
+                items.append({"label": label, "filterText": label, "kind": 5,
+                              "detail": "actor type", "insertText": label,
+                              "sortText": "0" + label})
             if analysis.program is not None:
                 for node in _walk(analysis.program):
                     if isinstance(node, VariableDeclaration) and node.span.start_offset <= offset:
@@ -562,6 +568,36 @@ class LanguageServer:
                 output.append({"name": symbol.name, "kind": 12, "detail": _signature(symbol),
                                "range": _range(doc.source, node.span.start_offset, node.span.end_offset),
                                "selectionRange": _token_range(doc.source, node.name_token), "children": children})
+            elif isinstance(node, ActorDeclaration) and node.span.start_offset >= 0:
+                children = []
+                for field in node.fields:
+                    children.append({
+                        "name": field.name,
+                        "kind": 8,
+                        "detail": field.type_annotation.name,
+                        "range": _range(doc.source, field.span.start_offset, field.span.end_offset),
+                        "selectionRange": _token_range(doc.source, field.name_token),
+                    })
+                for method in node.methods:
+                    parameters = ", ".join(
+                        f"{item.name}: {item.type_annotation.name}"
+                        for item in method.params
+                    )
+                    children.append({
+                        "name": method.name,
+                        "kind": 6,
+                        "detail": f"({parameters}) -> {method.return_type.name}",
+                        "range": _range(doc.source, method.span.start_offset, method.span.end_offset),
+                        "selectionRange": _token_range(doc.source, method.name_token),
+                    })
+                output.append({
+                    "name": node.name,
+                    "kind": 5,
+                    "detail": "actor",
+                    "range": _range(doc.source, node.span.start_offset, node.span.end_offset),
+                    "selectionRange": _token_range(doc.source, node.name_token),
+                    "children": children,
+                })
             elif isinstance(node, VariableDeclaration) and node.span.start_offset >= 0:
                 item = semantic.variable_for(node)
                 if item is not None:

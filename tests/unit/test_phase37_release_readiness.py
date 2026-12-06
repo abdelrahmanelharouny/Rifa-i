@@ -61,8 +61,9 @@ def test_current_documentation_matches_workspace_and_bytecode_features() -> None
 
     assert "local path dependencies are supported" in package_docs
     assert "published packages cannot contain path dependencies" in package_docs
-    assert "portable bytecode v8" in package_docs
-    assert "versions 1 through 8" in architecture
+    assert "portable bytecode format (v11)" in package_docs
+    assert "versions 1 through 11" in architecture
+    assert "bytecode v11" in architecture
     assert "short-circuit evaluation" in architecture
     assert "Phase 40" in architecture
 

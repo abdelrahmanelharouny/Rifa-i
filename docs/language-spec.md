@@ -1,12 +1,12 @@
-# Rifa'i Language Specification (Bytecode v10 — Phase 55)
+# Rifa'i Language Specification (Bytecode v11 — Phase 56)
 
-Rifa'i (.rif) is a statically typed, block-structured language compiled through verified typed IR. The default compiler emits portable stack bytecode v10 for the reference Python-hosted VM; the optional Native C11 target compiles supported verified IR directly into a standalone executable. Phase 54 adds optional closed effect rows and host-controlled capability grants; Phase 55 adds scope-owned tasks and deterministic cooperative scheduling in the Python VM. Bytecode container compatibility is versioned separately: the serializer, verifier, and VM read versions 1–10, while the compiler emits v10.
+Rifa'i (.rif) is a statically typed, block-structured language compiled through verified typed IR. The source compiler emits portable stack bytecode v11 for the reference Python-hosted VM; the optional Native C11 target compiles the supported subset of verified IR directly into a standalone executable. Phase 54 adds inferred closed effect rows and host-controlled capabilities; Phase 55 adds scope-owned tasks and deterministic cooperative scheduling in the Python VM; Phase 56 adds isolated actors, compiler-checked Sendable transfers, and bounded deterministic mailbox scheduling in the Python VM. Bytecode compatibility is versioned separately: the serializer, verifier, and VM read versions 1–11 while preserving each historical schema.
 
 ## 1. Lexical structure
 
 Source files are UTF-8 .rif files. LF and CRLF line endings are supported. Coordinates are one-based. Whitespace is ignored; // starts a line comment. Identifiers match ASCII letters/underscores followed by ASCII letters, digits, or underscores, and are case-sensitive.
 
-Reserved keywords include import, struct, enum, trait, impl, fn, let, return, if, else, while, for, break, continue, match, print, true, false, int, float, bool, string, void, and, or, and not. Standard-library function names are reserved and cannot be declared as variables, parameters, functions, or nominal types.
+Reserved keywords include import, struct, enum, trait, impl, actor, send, ask, task, scope, spawn, await, cancel, fn, let, return, if, else, while, for, break, continue, match, print, true, false, int, float, bool, string, void, and, or, and not. The identifier `state` is contextual syntax only inside actor declarations; elsewhere it remains an ordinary identifier. Standard-library function names are reserved and cannot be declared as variables, parameters, functions, or nominal types.
 
 Integer literals contain decimal digits; floats have digits on both sides of a decimal point. Double-quoted strings support escaped quote, backslash, newline, tab, and carriage return.
 
@@ -289,11 +289,11 @@ Array element types may be primitive values, structs, enums, or other arrays. Ex
 
 ## 8. Bytecode compatibility
 
-Generic functions, structs, and enums are specialized into ordinary concrete declarations before IR generation. Type constraints remain compile-time checks and add no runtime generic dispatch. Bytecode v7 adds `ARRAY_NEW_TYPED` for nested arrays and arrays containing nominal values; bytecode v8 adds closure metadata and the `MAKE_CLOSURE` / `CALL_INDIRECT` instructions; bytecode v9 adds inferred function-effect rows and entry-point effect requirements; bytecode v10 adds task-function metadata and the structured-concurrency opcodes.
+Generic functions, structs, and enums are specialized into ordinary concrete declarations before IR generation. Type constraints remain compile-time checks and add no runtime generic dispatch. Bytecode v7 adds `ARRAY_NEW_TYPED` for nested arrays and arrays containing nominal values; bytecode v8 adds closure metadata and the `MAKE_CLOSURE` / `CALL_INDIRECT` instructions; bytecode v9 adds inferred function-effect rows and entry-point effect requirements; bytecode v10 adds task-function metadata and the structured-concurrency opcodes; bytecode v11 adds actor descriptors and the `ACTOR_NEW`, `ACTOR_SEND`, and `ACTOR_ASK` instructions.
 
 Bytecode v5 introduced `STRUCT_NEW`, `FIELD_GET`, `FIELD_SET`, and unit `ENUM_NEW`. Bytecode v6 adds `ENUM_NEW_PAYLOAD`, `ENUM_IS`, and `ENUM_GET`. Bytecode v7 adds generic typed-array construction. Bytecode v8 stores each function's hidden `capture_types` after its explicit parameters; a function chunk's arity therefore equals the explicit parameter count plus the capture count. `MAKE_CLOSURE` consumes the declared capture values and creates a callable object; `CALL_INDIRECT` consumes a callable and its explicit arguments. Direct `CALL` cannot invoke a function body that requires hidden captures.
 
-The serializer, verifier, and VM accept versions 1–10. Versions 1–9 retain their original schemas and remain readable; v9 carries function and entry-point effect metadata, while v10 adds the `is_task` function marker and `TASK_SCOPE_ENTER`, `TASK_SCOPE_EXIT`, `TASK_SPAWN`, `TASK_AWAIT`, and `TASK_CANCEL`. The compiler emits v10 modules by default.
+The serializer, verifier, and VM accept versions 1–11. Versions 1–10 retain their historical schemas and remain readable; v9 carries function and entry-point effect metadata, v10 adds the `is_task` function marker and `TASK_SCOPE_ENTER`, `TASK_SCOPE_EXIT`, `TASK_SPAWN`, `TASK_AWAIT`, and `TASK_CANCEL`, and v11 adds actor state/message descriptors plus `ACTOR_NEW`, `ACTOR_SEND`, and `ACTOR_ASK`. The source compiler emits v11 modules by default. Actor references are opaque `Actor<T>` capabilities; only Sendable arguments and replies cross actor boundaries, and runtime transfers are validated and copied.
 
 ## 9. Evaluation order and runtime limits
 
@@ -597,8 +597,9 @@ again when executing the task body.
 
 Task handles are runtime-only values. Bytecode v10 records which functions
 are task functions and permits Task<T> debugger-local type names. The
-serializer/verifier/VM continue to read bytecode versions 1–9 without changing
-their original schemas; newly compiled modules use v10.
+serializer/verifier/VM retain v1–v10 compatibility with their original schemas;
+current source compilations use v11, which adds actor metadata and instructions
+without rewriting earlier task-only v10 modules.
 
 The Native C11 backend does not implement this runtime in Phase 55. It rejects
 task-bearing IR explicitly with NativeBackendUnsupported; it never emits

@@ -203,13 +203,17 @@ different storage models. These budgets are configurable and deterministic
 within each backend; they are not cross-backend wall-clock or byte-for-byte
 equivalence guarantees.
 
-Bytecode format v10, its serializer, the Python VM, debugger, and default
-`rifai compile` / `rifai run` workflows remain the shared language contract.
-The Phase 32 closure metadata and opcodes are supported by the native target;
-Phase 55 task-bearing IR is rejected explicitly by the native backend;
-traits, associated types, Result propagation, and Iterator loops are resolved
-before IR generation and therefore do not add runtime bytecode operations.
-Native compilation is opt-in through `rifai native`.
+The source compiler currently emits bytecode format v11; its serializer,
+verifier, Python VM, debugger, and default `rifai compile` / `rifai run`
+workflows form the reference execution contract. The native target compiles a
+verified subset of the same typed IR directly to C11; it does not execute the
+Python VM bytecode container. The Phase 32 closure metadata and operations are
+supported by the native target. Phase 55 task-bearing IR and Phase 56
+actor-bearing IR are explicitly rejected with `NativeBackendUnsupported`;
+they are not emitted as sequential code and do not silently fall back to VM
+execution. Traits, associated types, Result propagation, and Iterator loops
+are resolved before IR generation and therefore do not add runtime bytecode
+operations. Native compilation is opt-in through `rifai native`.
 
 ## API errors
 

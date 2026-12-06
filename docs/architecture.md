@@ -1,6 +1,6 @@
 # Rifa'i Compiler Architecture
 
-Rifa'i is a statically typed programming language with a Python-hosted compiler, a versioned bytecode VM, and an optional native C11 compilation target. The normal source pipeline lowers through typed IR; verified programs can be emitted as bytecode v8 for the reference VM or compiled to a standalone native executable.
+Rifa'i is a statically typed programming language with a Python-hosted compiler, a versioned bytecode VM, and an optional native C11 compilation target. The normal source pipeline lowers through typed IR; verified programs can be emitted as bytecode v11 for the reference Python VM or compiled to a standalone native executable when their features are supported by the Native backend. The VM additionally provides structured cooperative tasks and isolated actors; task- or actor-bearing IR is explicitly rejected by the Native C11 backend in the current release.
 
 ## 1. Complete Pipeline
 
@@ -78,7 +78,7 @@ A version 2 bytecode module contains one main chunk and a function table. Each f
 
 The VM uses a shared operand stack and a separate call-frame stack. Each frame owns its code chunk, its private execution stream, instruction pointer, local storage, return type, and operand-stack baseline. CALL validates arguments and reuses the extracted argument slice as the callee's local array, avoiding a second full-sized local allocation and element-by-element copy. RETURN restores the caller and pushes a result only for non-void functions.
 
-When debugger observation is disabled, the VM may prepare a private runtime stream containing superinstructions for integer-local updates (`LOAD_LOCAL; CONSTANT; ADD; STORE_LOCAL`), materialized updates (`LOAD_LOCAL; LOAD_LOCAL/CONSTANT; ADD; STORE_LOCAL; LOAD_LOCAL; STORE_LOCAL`), and comparisons followed by conditional branches (`LOAD_LOCAL; LOAD_LOCAL/CONSTANT; comparison; STORE_LOCAL; LOAD_LOCAL; JUMP_IF_FALSE`). The preparation pass avoids fusing any instruction targeted by a branch, remaps control-flow targets in the private stream, and retains references to the original instructions for precise runtime diagnostics. Each fused operation counts as its original four logical instructions while requiring one interpreter dispatch. If the instruction budget is too small to execute the complete fusion, or a hand-authored bytecode value does not meet the integer specialization, the frame deoptimizes to its original stream. Materialized arithmetic-result and boolean-condition local slots are written by the fused operation before control continues. Debugger callbacks always use the original stream and therefore retain one snapshot per source bytecode instruction. These transformations are runtime-only: the bytecode v8 schema and serialized modules are unchanged.
+When debugger observation is disabled, the VM may prepare a private runtime stream containing superinstructions for integer-local updates (`LOAD_LOCAL; CONSTANT; ADD; STORE_LOCAL`), materialized updates (`LOAD_LOCAL; LOAD_LOCAL/CONSTANT; ADD; STORE_LOCAL; LOAD_LOCAL; STORE_LOCAL`), and comparisons followed by conditional branches (`LOAD_LOCAL; LOAD_LOCAL/CONSTANT; comparison; STORE_LOCAL; LOAD_LOCAL; JUMP_IF_FALSE`). The preparation pass avoids fusing any instruction targeted by a branch, remaps control-flow targets in the private stream, and retains references to the original instructions for precise runtime diagnostics. Each fused operation counts as its original four logical instructions while requiring one interpreter dispatch. If the instruction budget is too small to execute the complete fusion, or a hand-authored bytecode value does not meet the integer specialization, the frame deoptimizes to its original stream. Materialized arithmetic-result and boolean-condition local slots are written by the fused operation before control continues. Debugger callbacks always use the original stream and therefore retain one snapshot per source bytecode instruction. These transformations are runtime-only: the bytecode v11 schema and serialized modules are unchanged.
 
 Function chunks can call any function in the module, including themselves and functions declared later. This supports direct recursion, mutual recursion, and forward references. A configurable call-depth limit prevents unbounded recursion from exhausting the host stack; execution, operand-stack, string-size, and captured-output limits are also enforced.
 
@@ -87,7 +87,7 @@ Function chunks can call any function in the module, including themselves and fu
 - Version 1: Main chunk only; retained as a readable and executable legacy format.
 - Version 2: Adds a function table with typed signatures and function chunks, plus CALL and RETURN instructions.
 
-The compiler emits bytecode v8 by default. The serializer, verifier, and VM retain readability and execution support for versions 1 through 8. Version 8 adds lexical-closure metadata and the MAKE_CLOSURE / CALL_INDIRECT instructions; the earlier version milestones are:
+The source compiler emits bytecode v11. The serializer, verifier, and VM retain readability and execution support for versions 1 through 11 without rewriting historical schemas. Version 11 adds actor descriptors and the ACTOR_NEW / ACTOR_SEND / ACTOR_ASK instructions; the earlier version milestones are:
 - Version 1: Main chunk only.
 - Version 2: Function table, typed signatures, CALL, and RETURN.
 - Version 3: Embedded source and local-symbol debug metadata.
@@ -96,6 +96,9 @@ The compiler emits bytecode v8 by default. The serializer, verifier, and VM reta
 - Version 6: Typed enum payloads, variant tests, and payload extraction.
 - Version 7: Recursive typed arrays and generic nominal type metadata.
 - Version 8: Function values, lexical captures, closure construction, and indirect calls.
+- Version 9: Closed function-effect rows and entry-point capability requirements.
+- Version 10: Task-function metadata and structured-scope/task opcodes.
+- Version 11: Actor state/message descriptors and actor creation/send/ask opcodes.
 
 The verifier checks the main chunk and every function chunk independently, including call targets, arity, local slots, jump targets, stack underflow, stack-height merge consistency, return-stack discipline, terminal instructions, source-map coordinates, and structural complexity bounds.
 
@@ -187,6 +190,13 @@ The current implementation is the result of the following milestones:
 - **Phase 40 — Package ecosystem maturity:** Closed-graph lockfile verification, strict SemVer prerelease admission, registry metadata/archive consistency checks, immutable local publishing, and redirect-safe registry transport.
 - **Phase 41 — Advanced language capabilities:** Typed pattern guards on enum match arms, lazy guard evaluation after payload binding, and exhaustiveness analysis that counts only unguarded coverage.
 - **Phase 42 — Production audit and feature freeze:** Aligns the language/grammar/architecture contract, records supported compatibility boundaries, and freezes the 1.0 candidate surface without changing language semantics or bytecode v8.
+- **Phases 43–50 — Assurance and model-based verification:** TwinSpec property/stateful testing, runtime and host-input security, observability, benchmark intelligence, production-acceptance gates, unified VM/Native assurance, generated failure minimization, and model-based contracts/invariants.
+- **Phase 51 — Advanced generic collections:** Generic search, slicing, partitioning, sorting, and Stack/Queue/Set/Map containers in the standard library.
+- **Phase 52 — Assurance CI and project reports:** Provenance, schema-validated JSON/Markdown reports, and downloadable CI evidence.
+- **Phase 53 — Consolidated stabilization:** Isolated deterministic fuzzing, replayable TwinSpec evidence, dual-backend assurance, and collection-performance evidence.
+- **Phase 54 — Effects and capability security (bytecode v9):** Closed effect rows, host-controlled file capabilities, and matching VM/Native guards.
+- **Phase 55 — Structured concurrency (bytecode v10):** Scope-owned Task<T> handles, deterministic cooperative task scheduling, joining, cancellation, and failure propagation in the Python VM.
+- **Phase 56 — Actor model and safe data isolation (bytecode v11):** Actor<T> references, private actor state, bounded FIFO mailboxes, Sendable message-transfer checks, copy isolation, and debugger/GC integration in the Python VM.
 
 ## 13. Native C11 Backend
 
@@ -203,7 +213,7 @@ bounds; arrays including nested and nominal-element arrays; structs; unit and
 payload enums; enum matching including guarded arms; generalized iterators;
 typed Result propagation; Unicode-aware string operations; and capability-
 gated file operations. The implementation details and complete list are
-maintained in `docs/native-backend.md`.
+maintained in `docs/native-backend.md`. Structured tasks and actor message dispatch are currently Python-VM-only; the Native C11 backend rejects task-bearing or actor-bearing IR explicitly rather than generating sequential code or silently falling back to interpretation.
 
 Native memory management uses tracing mark-and-sweep collection with
 liveness-aware roots. Resource limits are configurable. File I/O is disabled

@@ -23,6 +23,7 @@ from rifai.frontend.ast_nodes import (
     PrintStatement,
     Program,
     ReturnStatement,
+    SpawnExpression,
     SourceSpan,
     VariableDeclaration,
     VariableExpression,
@@ -328,6 +329,30 @@ class EffectAnalyzer:
 
         direct_effects: dict[str, set[str]] = {name: set() for name in units}
         call_edges: dict[str, set[str]] = {name: set() for name in units}
+        actor_effects_by_owner: dict[str, set[str]] = {}
+        actor_calls_by_owner: dict[str, set[str]] = {}
+        actor_entry_effects: set[str] = set()
+        actor_entry_calls: set[str] = set()
+        for expression_id, owner_name in semantic.actor_message_call_owners.items():
+            actor_method = semantic.actor_method_bindings.get(expression_id)
+            target_name = actor_method.function_name if actor_method is not None else None
+            if owner_name is None:
+                effects_for_owner = actor_entry_effects
+                calls_for_owner = actor_entry_calls
+            elif owner_name in units:
+                effects_for_owner = actor_effects_by_owner.setdefault(owner_name, set())
+                calls_for_owner = actor_calls_by_owner.setdefault(owner_name, set())
+            else:
+                # A message call whose owning function cannot be identified is
+                # conservatively treated as an entry-point dynamic capability.
+                actor_entry_effects.update(_DYNAMIC_EFFECTS)
+                continue
+            effects_for_owner.add("State")
+            if target_name and target_name in units:
+                calls_for_owner.add(target_name)
+            else:
+                effects_for_owner.update(_DYNAMIC_EFFECTS)
+
         indirect_call_targets: dict[
             int, tuple[tuple[str, ...], tuple[str, ...], bool]
         ] = {}
@@ -349,6 +374,12 @@ class EffectAnalyzer:
             for node in _walk_nodes(root, skip_lambdas=True):
                 if isinstance(node, PrintStatement):
                     effects.add("ConsoleWrite")
+                elif isinstance(node, SpawnExpression):
+                    # Creating an actor allocates an identity and initializes
+                    # actor-owned state. Task spawns retain their structured
+                    # concurrency semantics and do not use this capability row.
+                    if id(node.call) in semantic.actor_spawn_bindings:
+                        effects.add("State")
                 elif isinstance(node, VariableDeclaration):
                     symbol = semantic.variable_bindings.get(id(node))
                     if symbol is not None and symbol.is_global:
@@ -426,7 +457,9 @@ class EffectAnalyzer:
         for name, unit in units.items():
             effects, calls = scan_scope(unit.body, name)
             direct_effects[name].update(effects)
+            direct_effects[name].update(actor_effects_by_owner.get(name, set()))
             call_edges[name].update(calls)
+            call_edges[name].update(actor_calls_by_owner.get(name, set()))
 
         main_root = Program(
             declarations=tuple(
@@ -446,6 +479,8 @@ class EffectAnalyzer:
             span=program.span,
         )
         entry_direct, entry_calls = scan_scope(main_root, None)
+        entry_direct.update(actor_entry_effects)
+        entry_calls.update(actor_entry_calls)
 
         inferred = {name: set(effects) for name, effects in direct_effects.items()}
         changed = True

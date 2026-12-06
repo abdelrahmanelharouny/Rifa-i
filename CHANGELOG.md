@@ -8,6 +8,7 @@
 - Added the compiler-checked Sendable marker capability: primitive by-value transfer, element-checked arrays, explicit aggregate opt-in, and recursive field/enum-payload validation.
 - Added source-level actor declarations, typed message validation, actor-aware IR and Bytecode v11 metadata/opcodes, and VM execution through isolated actor mailboxes.
 - Added Phase 56 actor runtime/language tests and documentation. Native parallel actor execution remains outside this release.
+- Final stabilization bounds lifetime actor creation, retires terminal actors from scheduler queues, releases stopped-actor callbacks/state, and adds Windows coverage for structured concurrency and actors. Release metadata and the pre-1.0 baseline now consistently identify version 0.57.0 and Bytecode v11.
 
 ## 0.56.0 — Phase 55: Structured Concurrency & Task Runtime
 

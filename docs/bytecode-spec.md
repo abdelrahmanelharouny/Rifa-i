@@ -35,7 +35,7 @@ The `debug_info` object contains:
 
 Debug metadata is optional for hand-authored bytecode, but compiler-produced source programs embed it by default. Embedded source text is limited to 8 Mi characters and the complete bytecode file is limited to 16 MiB. The verifier rejects unknown chunks, duplicate chunk entries, duplicate slots, invalid names/types, and slots outside their owning chunk. Metadata is informational and does not affect VM execution semantics.
 
-The serializer writes version 10 by default and reads versions 1–9 using their original schemas. Version 4 adds primitive typed-array instructions; version 5 adds nominal structs, unit enums, and intrinsic standard-library CALL targets; version 6 adds typed enum payload construction and pattern matching; version 7 adds recursive/nominal typed-array construction; version 8 adds first-class function values and lexical closures; version 9 adds function effect rows and entry-point capability requirements; version 10 adds structured task metadata and task-scope instructions. The reader and verifier accept versions 1 through 10. Constants are tagged as int, float, bool, or string; non-finite floats are forbidden. JSON keys must be unique.
+Compiler-produced source modules use bytecode version 11. The serializer writes the explicit format version carried by a BytecodeModule and reads versions 1–11 without silently upgrading legacy modules. Version 4 adds primitive typed-array instructions; version 5 adds nominal structs, unit enums, and intrinsic standard-library CALL targets; version 6 adds typed enum payload construction and pattern matching; version 7 adds recursive/nominal typed-array construction; version 8 adds first-class function values and lexical closures; version 9 adds function effect rows and entry-point capability requirements; version 10 adds structured task metadata and task-scope instructions; version 11 adds actor descriptors and actor message opcodes. The reader and verifier accept versions 1 through 11. Constants are tagged as int, float, bool, or string; non-finite floats are forbidden. JSON keys must be unique.
 
 ## 2. Code Chunks and Frames
 
@@ -45,7 +45,7 @@ A code chunk contains:
 - `local_count`: number of local slots
 - `instructions`: ordered instruction array
 
-For a function chunk in versions 2–7, arity equals the explicit parameter signature length. In versions 8–10, arity equals the explicit parameter count plus the hidden capture count. Explicit parameters occupy the first slots; hidden captures follow them in capture_types order. Other locals use the remaining zero-based slots.
+For a function chunk in versions 2–7, arity equals the explicit parameter signature length. In versions 8–11, arity equals the explicit parameter count plus the hidden capture count. Explicit parameters occupy the first slots; hidden captures follow them in capture_types order. Other locals use the remaining zero-based slots.
 
 Version 1 modules contain only the main chunk. Version 2–9 modules contain one main chunk and zero or more function chunks.
 
@@ -231,6 +231,37 @@ serialized as live execution state.
 
 The Python VM implements deterministic FIFO run-to-completion scheduling at
 await/scope-exit boundaries. This is cooperative scheduling, not parallel
-execution. The Native C11 backend rejects task-bearing IR explicitly in this
-phase. Bytecode v10 is emitted by the current source compiler; readers remain
-compatible with versions 1–10.
+execution. The Native C11 backend rejects task-bearing IR explicitly.
+
+### Version 11 Actor Model and Message Isolation
+
+Bytecode v11 adds an `actors` descriptor array. Each descriptor records an
+actor name, its private state type, ordered state fields with their primitive
+or primitive-array types and literal defaults, and ordered message methods.
+Each method records its source-visible parameter types, response type, inferred
+effect row, and the private function chunk used to execute the handler.
+
+| Opcode | Operand | Stack effect | Behavior |
+|---|---|---:|---|
+| ACTOR_NEW | actor name | +1 | Create an isolated actor instance from its declared default state and push an opaque Actor<T> reference |
+| ACTOR_SEND | `ActorName|method|argument-count` | `-(argument-count + 1)` | Consume the actor reference and message arguments, copy/validate the payload, and enqueue one-way work |
+| ACTOR_ASK | `ActorName|method|argument-count` | `-argument-count` | Consume the actor reference and arguments, process scheduler turns until the request completes, and push the declared non-void reply |
+
+The verifier requires v11 for actor descriptors and these opcodes. It checks
+actor and state identifiers, unique state fields and methods, literal default
+values, private handler-function identity and signatures, supported effect
+metadata, message arity, and the distinction between one-way void messages
+and non-void ask requests. It rejects actor descriptors and actor opcodes in
+v1–v10 modules.
+
+The VM owns a deterministic cooperative ActorSystem. Mailboxes are bounded
+and FIFO, actors are selected round-robin one message per turn, and message,
+state, replacement-state, and reply transfers are Sendable-checked and copied.
+The host ActorSystem API separately bounds concurrent actors and lifetime actor
+creation. Terminal actors leave the scheduler queue while their ActorRef status
+records remain inspectable. Actor references are capabilities local to their
+owning ActorSystem; they are not raw pointers to private state.
+
+The Native C11 backend explicitly rejects actor-bearing IR. Bytecode v11 is
+emitted by the current source compiler; the serializer, verifier, and VM
+remain compatible with versions 1–11 and preserve each version's schema.

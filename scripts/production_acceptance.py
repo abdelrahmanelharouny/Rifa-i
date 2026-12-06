@@ -447,6 +447,11 @@ def collect_findings(
     actor_guide = _read(root, "docs/actor-model.md") or ""
     actor_rfc = _read(root, "docs/phase56-actors-rfc.md") or ""
     actor_report = _read(root, "docs/phase56-report.md") or ""
+    actor_grammar = _read(root, "docs/grammar.ebnf") or ""
+    actor_language_spec = _read(root, "docs/language-spec.md") or ""
+    actor_bytecode_spec = _read(root, "docs/bytecode-spec.md") or ""
+    actor_architecture = _read(root, "docs/architecture.md") or ""
+    actor_readme = _read(root, "README.md") or ""
     actor_tests = root / "tests/unit/test_phase56_actors.py"
     actor_language_tests = root / "tests/unit/test_phase56_actor_language.py"
     sendable_compiler = actor_specializer
@@ -458,6 +463,8 @@ def collect_findings(
         and "class ActorTransition" in actor_runtime
         and "def copy_for_transfer" in actor_runtime
         and "def classify_sendability" in actor_runtime
+        and "max_total_actors" in actor_runtime
+        and "def _retire" in actor_runtime
         and "ActorBackpressureError" in actor_runtime
         and "ActorStatus.FAILED" in actor_runtime
         and "ActorSystem" in actor_vm_exports
@@ -482,13 +489,23 @@ def collect_findings(
         and bool(actor_report)
         and "actor-aware IR" in actor_report
         and "Native parallel execution is out of scope" in actor_report
+        and "actor_decl" in actor_grammar
+        and "actor_state_field" in actor_grammar
+        and "Phase 56" in actor_grammar
+        and "Bytecode v11 — Phase 56" in actor_language_spec
+        and "ACTOR_NEW" in actor_bytecode_spec
+        and "ACTOR_ASK" in actor_bytecode_spec
+        and "Version 11 Actor Model" in actor_bytecode_spec
+        and "bytecode v11" in actor_architecture.casefold()
+        and "Phase 56" in actor_architecture
+        and "Phase 56 — Actor Model" in actor_readme
     )
     if phase56_ok:
         add(
             "quality.phase56_actor_runtime_isolation",
             "PASS",
             "repository",
-            "Deterministic ActorSystem, actor AST/parser and static type checking, compiler-checked Sendable, actor-aware IR, bytecode v11 metadata/opcodes/verifier, VM actor handler execution, runtime isolation, Phase 56 runtime/language tests and docs are present; Native parallel execution remains out of scope.",
+            "Deterministic ActorSystem with concurrent/lifetime actor bounds and terminal-scheduler retirement, actor AST/parser and static type checking, compiler-checked Sendable, actor-aware IR, bytecode v11 metadata/opcodes/verifier, VM actor handler execution, runtime isolation, Phase 56 tests, and synchronized EBNF/language/bytecode/architecture/README documentation are present; Native parallel execution remains out of scope.",
         )
     else:
         add(

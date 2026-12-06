@@ -532,6 +532,13 @@ let value = ask reader.load("private.txt");
     )
     assert compiled.is_success, compiled.diagnostics
     assert compiled.module is not None
+    assert compiled.ir_module is not None
+    assert compiled.effect_analysis is not None
+
+    source_effects = dict(compiled.effect_analysis.function_effects)
+    assert {"FileRead", "State"}.issubset(set(source_effects["request"]))
+    ir_request = next(item for item in compiled.ir_module.functions if item.name == "request")
+    assert {"FileRead", "State"}.issubset(set(ir_request.effects))
 
     request = next(item for item in compiled.module.functions if item.name == "request")
     assert {"FileRead", "State"}.issubset(set(request.effects))

@@ -898,7 +898,6 @@ def optimize_module_dataflow(module: BytecodeModule) -> DataFlowResult:
                 function.capture_types,
                 function.effects,
                 function.is_task,
-                function.is_task,
             ))
         current = BytecodeModule(
             constants=current.constants,

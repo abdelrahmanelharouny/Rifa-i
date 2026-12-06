@@ -273,6 +273,12 @@ class ActorSystem:
         max_steps: int | None = None,
     ) -> object:
         """Send a request and cooperatively drive the system until its reply."""
+        # Reject before enqueueing so a nested synchronous wait cannot leave
+        # a side-effecting request queued after the wait is rejected.
+        if self._running_actor_id is not None:
+            raise ActorRuntimeError(
+                "A handler cannot synchronously wait for another actor request; use send() instead."
+            )
         return self.await_result(self.request(actor, message), max_steps=max_steps)
 
     def await_result(
@@ -459,7 +465,7 @@ class ActorSystem:
             if isinstance(item, ActorRef):
                 if item._system_token is not self._token or item.actor_id not in self._cells:
                     raise ActorIsolationError(
-                        "Actor references can only be transferred within their owning ActorSystem."
+                        "Actor references can only be transferred within their owning ActorSystem; foreign system reference rejected."
                     )
                 return item
             if isinstance(item, (ClosureValue, TaskHandle, ActorFuture)):
@@ -629,7 +635,7 @@ class ActorSystem:
             )
         if len(cell.mailbox) >= self.max_mailbox_size:
             raise ActorBackpressureError(
-                f"Mailbox for actor {cell.name}#{cell.actor_id} is full "
+                f"Actor mailbox for {cell.name}#{cell.actor_id} is full "
                 f"(limit {self.max_mailbox_size})."
             )
         if self._queued_messages >= self.max_queued_messages:

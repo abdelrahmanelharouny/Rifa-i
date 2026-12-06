@@ -85,7 +85,7 @@ def test_actor_references_are_transferable_only_inside_their_system() -> None:
 
     foreign = second.spawn(lambda state, message: message)
     assert not first.is_sendable(foreign)
-    with pytest.raises(ActorIsolationError, match="different ActorSystem"):
+    with pytest.raises(ActorIsolationError, match="foreign system reference"):
         first.send(owner, foreign)
 
 
@@ -152,7 +152,7 @@ def test_mailbox_and_global_queue_backpressure_are_enforced() -> None:
     actor = system.spawn(lambda state, message: message)
 
     pending = system.request(actor, 1)
-    with pytest.raises(ActorBackpressureError, match="mailbox"):
+    with pytest.raises(ActorBackpressureError, match="Actor mailbox"):
         system.send(actor, 2)
     assert system.await_result(pending) == 1
 

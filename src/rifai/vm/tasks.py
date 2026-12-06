@@ -484,8 +484,18 @@ class TaskScheduler:
                 self._request_cancel(sibling)
 
     def _request_cancel(self, record: _TaskRecord) -> bool:
-        if record.state.is_terminal or record.pending_completion is not None:
+        if record.state.is_terminal:
             return False
+        if record.pending_completion is not None:
+            # A parent whose body returned but is still joining children can
+            # itself be cancelled; the pending success must not outlive its owner.
+            state, result, error = record.pending_completion
+            if state is TaskState.SUCCEEDED:
+                record.pending_completion = (TaskState.CANCELLED, _NO_VALUE, None)
+            for child_id in sorted(record.children):
+                self._request_cancel(self._tasks[child_id])
+            self._try_finalize(record)
+            return True
         for child_id in sorted(record.children):
             self._request_cancel(self._tasks[child_id])
         record.cancelled_requested = True

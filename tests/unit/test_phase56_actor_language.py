@@ -438,9 +438,9 @@ return self.value;
 }
 }
 task fn delayed(counter:Actor<Counter>)->int{return ask counter.add(1);}
-let counter:Actor<Counter>=spawn Counter();
+let counter:Actor<Counter> = spawn Counter();
 scope{
-let pending:Task<int>=spawn delayed(counter);
+let pending:Task<int> = spawn delayed(counter);
 send counter.add(3);
 print(await pending);
 }

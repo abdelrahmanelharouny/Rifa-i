@@ -334,7 +334,8 @@ class SemanticAnalyzer:
             # Built-in parsing handles nested primitive function signatures.
             if not isinstance(resolved, FunctionType):
                 return resolved
-            return self._resolve_function_type(name)
+            result = self._resolve_function_type(name)
+            return None if result is not None and self._contains_task_type(result) else result
         if name.startswith("fn("):
             return self._resolve_function_type(name)
         if name.endswith("[]"):
@@ -432,7 +433,7 @@ class SemanticAnalyzer:
                     f"Unknown return type '{decl.return_type.name}'.",
                 )
                 return_type = RifaiType.ERROR
-            elif isinstance(return_type, TaskType):
+            elif self._contains_task_type(return_type):
                 self._error(decl.return_type.span, "Functions cannot return Task<T> handles; return the task result instead.")
                 return_type = RifaiType.ERROR
 
@@ -451,7 +452,7 @@ class SemanticAnalyzer:
                         f"Unknown parameter type '{param.type_annotation.name}'.",
                     )
                     param_type = RifaiType.ERROR
-                elif isinstance(param_type, TaskType):
+                elif self._contains_task_type(param_type):
                     self._error(param.type_annotation.span, "Task handles cannot cross function boundaries as parameters.")
                     param_type = RifaiType.ERROR
                 elif param_type is RifaiType.VOID:
@@ -868,7 +869,7 @@ class SemanticAnalyzer:
                 stmt.value,
                 expected_type=expected if is_array_type(expected) else None,
             )
-            if isinstance(actual, TaskType):
+            if self._contains_task_type(actual):
                 self._error(stmt.value.span, "Task handles cannot be returned; await or cancel them inside their owning scope.")
                 return
         if expected is RifaiType.VOID:
@@ -1286,7 +1287,7 @@ class SemanticAnalyzer:
         parameters: list[VariableSymbol] = []
         for parameter in expression.params:
             resolved = self._resolve_type(parameter.type_annotation.name)
-            if resolved is None or resolved is RifaiType.VOID or is_error_type(resolved):
+            if resolved is None or resolved is RifaiType.VOID or is_error_type(resolved) or self._contains_task_type(resolved):
                 self._error(
                     parameter.type_annotation.span,
                     f"Invalid lambda parameter type '{parameter.type_annotation.name}'.",
@@ -1303,7 +1304,7 @@ class SemanticAnalyzer:
             ))
 
         return_type = self._resolve_type(expression.return_type.name)
-        if return_type is None:
+        if return_type is None or self._contains_task_type(return_type):
             self._error(
                 expression.return_type.span,
                 f"Unknown lambda return type '{expression.return_type.name}'.",
@@ -1669,7 +1670,9 @@ class SemanticAnalyzer:
                     argument,
                     expected_type=expected if expected is not None and is_array_type(expected) else None,
                 )
-                if expected is not None and not is_error_type(actual) and not self._types_compatible(actual, expected):
+                if self._contains_task_type(actual):
+                self._error(argument.span, "Task handles cannot be passed to callable values.")
+            if expected is not None and not is_error_type(actual) and not self._types_compatible(actual, expected):
                     self._error(
                         argument.span,
                         f"Argument {index + 1} of callable '{expr.callee}' expects "
@@ -1710,6 +1713,8 @@ class SemanticAnalyzer:
                 arg_node,
                 expected_type=expected if is_array_type(expected) else None,
             )
+            if self._contains_task_type(arg_type):
+                self._error(arg_node.span, "Task handles cannot be passed as function arguments; tasks own their local state.")
             if (
                 expected is not None
                 and not is_error_type(arg_type)

@@ -1,0 +1,426 @@
+from __future__ import annotations
+
+from dataclasses import replace
+
+import pytest
+
+from rifai import Compiler, VirtualMachine
+from rifai.bytecode import BytecodeSerializer, BytecodeVerifier, Instruction, Opcode
+from rifai.bytecode.module import ACTORS_FORMAT_VERSION
+from rifai.native import NativeBackendUnsupported, NativeCompiler
+
+
+def _compile(source: str):
+    result = Compiler(optimize=False).compile(
+        source,
+        source_name="phase56-actor-language.rif",
+    )
+    assert result.is_success, result.diagnostics
+    assert result.module is not None
+    assert result.ir_module is not None
+    return result
+
+
+def test_actor_spawn_ask_send_and_v11_bytecode_roundtrip() -> None:
+    compiled = _compile(
+        """
+actor Counter {
+    state value: int = 0;
+
+    fn add(self: Self, amount: int) -> int {
+        self.value = self.value + amount;
+        return self.value;
+    }
+
+    fn current(self: Self) -> int {
+        return self.value;
+    }
+}
+let counter: Actor<Counter> = spawn Counter();
+print(ask counter.add(5));
+send counter.add(3);
+print(ask counter.current());
+"""
+    )
+
+    assert compiled.module.format_version == ACTORS_FORMAT_VERSION
+    assert len(compiled.module.actor_definitions) == 1
+    assert VirtualMachine().execute(compiled.module).output == ("5", "8")
+
+    encoded = BytecodeSerializer.to_bytes(compiled.module)
+    decoded = BytecodeSerializer.from_bytes(encoded)
+    assert decoded == compiled.module
+    assert BytecodeVerifier().verify(decoded).is_valid
+
+
+def test_actor_state_is_private_per_instance() -> None:
+    compiled = _compile(
+        """
+actor Counter {
+    state value: int = 0;
+    fn add(self: Self, amount: int) -> int {
+        self.value = self.value + amount;
+        return self.value;
+    }
+    fn current(self: Self) -> int { return self.value; }
+}
+let first = spawn Counter();
+let second = spawn Counter();
+print(ask first.add(4));
+print(ask second.add(9));
+print(ask first.current());
+print(ask second.current());
+"""
+    )
+    assert VirtualMachine().execute(compiled.module).output == ("4", "9", "4", "9")
+
+
+def test_actor_mailbox_is_fifo_and_send_is_drained_before_vm_returns() -> None:
+    compiled = _compile(
+        """
+actor Accumulator {
+    state total: int = 0;
+    fn add(self: Self, value: int) -> void {
+        self.total = self.total + value;
+    }
+    fn current(self: Self) -> int { return self.total; }
+}
+let worker = spawn Accumulator();
+send worker.add(2);
+send worker.add(3);
+send worker.add(7);
+print(ask worker.current());
+"""
+    )
+    assert VirtualMachine().execute(compiled.module).output == ("12",)
+
+
+def test_actor_can_send_to_another_actor_using_a_sendable_actor_reference() -> None:
+    compiled = _compile(
+        """
+actor Worker {
+    state total: int = 0;
+    fn add(self: Self, value: int) -> void {
+        self.total = self.total + value;
+    }
+    fn current(self: Self) -> int { return self.total; }
+}
+actor Forwarder {
+    state calls: int = 0;
+    fn forward(self: Self, target: Actor<Worker>, value: int) -> int {
+        self.calls = self.calls + 1;
+        send target.add(value);
+        return self.calls;
+    }
+}
+let worker = spawn Worker();
+let forwarder = spawn Forwarder();
+print(ask forwarder.forward(worker, 17));
+print(ask worker.current());
+"""
+    )
+    assert VirtualMachine().execute(compiled.module).output == ("1", "17")
+
+
+def test_actor_messages_can_run_inside_structured_task_children() -> None:
+    compiled = _compile(
+        """
+actor Counter {
+    state value: int = 0;
+    fn add(self: Self, amount: int) -> int {
+        self.value = self.value + amount;
+        return self.value;
+    }
+}
+task fn update(counter: Actor<Counter>, amount: int) -> int {
+    return ask counter.add(amount);
+}
+let counter = spawn Counter();
+scope {
+    let first: Task<int> = spawn update(counter, 3);
+    let second: Task<int> = spawn update(counter, 4);
+    print(await first);
+    print(await second);
+}
+"""
+    )
+    assert VirtualMachine().execute(compiled.module).output == ("3", "7")
+
+
+def test_actor_message_contracts_reject_unknown_messages_and_wrong_arguments() -> None:
+    invalid_sources = (
+        """
+actor Counter {
+    state value: int = 0;
+    fn current(self: Self) -> int { return self.value; }
+}
+let counter = spawn Counter();
+ask counter.missing();
+""",
+        """
+actor Counter {
+    state value: int = 0;
+    fn add(self: Self, amount: int) -> int { return self.value + amount; }
+}
+let counter = spawn Counter();
+ask counter.add("wrong");
+""",
+        """
+actor Counter {
+    state value: int = 0;
+    fn add(self: Self, amount: int) -> int { return self.value + amount; }
+}
+let counter = spawn Counter();
+ask counter.add();
+""",
+        """
+actor Counter {
+    state value: int = 0;
+    fn current(self: Self) -> int { return self.value; }
+}
+let value: int = 1;
+send value.current();
+""",
+    )
+    for source in invalid_sources:
+        result = Compiler(optimize=False).compile(source, source_name="invalid-actor-message.rif")
+        assert not result.is_success
+        assert result.diagnostics
+
+
+def test_actor_ask_cannot_target_void_messages() -> None:
+    source = """
+actor Counter {
+    state value: int = 0;
+    fn add(self: Self, amount: int) -> void { self.value = self.value + amount; }
+}
+let counter = spawn Counter();
+ask counter.add(1);
+"""
+    result = Compiler(optimize=False).compile(source, source_name="invalid-actor-ask.rif")
+    assert not result.is_success
+    assert any("returns void; use 'send'" in item.message for item in result.diagnostics)
+
+
+def test_actor_handler_cannot_synchronously_ask_another_actor() -> None:
+    source = """
+actor Worker {
+    state value: int = 0;
+    fn current(self: Self) -> int { return self.value; }
+}
+actor Supervisor {
+    state jobs: int = 0;
+    fn inspect(self: Self, worker: Actor<Worker>) -> int {
+        return ask worker.current();
+    }
+}
+"""
+    result = Compiler(optimize=False).compile(source, source_name="nested-actor-ask.rif")
+    assert not result.is_success
+    assert any("cannot synchronously 'ask'" in item.message for item in result.diagnostics)
+
+
+def test_actor_handler_failure_is_propagated_after_one_way_send() -> None:
+    compiled = _compile(
+        """
+actor Fragile {
+    state count: int = 0;
+    fn fail(self: Self) -> int {
+        return 1 % 0;
+    }
+}
+let worker = spawn Fragile();
+send worker.fail();
+"""
+    )
+    with pytest.raises(Exception, match="Actor Fragile"):
+        VirtualMachine().execute(compiled.module)
+
+
+def test_actor_state_requires_sendable_primitive_values_and_literal_defaults() -> None:
+    invalid_sources = (
+        """
+struct Hidden { value: int, }
+actor Bad {
+    state hidden: Hidden = Hidden(1);
+    fn get(self: Self) -> int { return 1; }
+}
+""",
+        """
+actor Bad {
+    state value: int = 1 + 2;
+    fn get(self: Self) -> int { return self.value; }
+}
+""",
+        """
+actor Bad {
+    state callback: fn() -> int = fn() -> int { return 1; };
+    fn get(self: Self) -> int { return 1; }
+}
+""",
+    )
+    for source in invalid_sources:
+        result = Compiler(optimize=False).compile(source, source_name="invalid-actor-state.rif")
+        assert not result.is_success
+        assert result.diagnostics
+
+
+def test_actor_bytecode_verifier_rejects_forged_handler_and_unknown_actor_opcode() -> None:
+    compiled = _compile(
+        """
+actor Counter {
+    state value: int = 0;
+    fn current(self: Self) -> int { return self.value; }
+}
+let counter = spawn Counter();
+print(ask counter.current());
+"""
+    )
+    actor = compiled.module.actor_definitions[0]
+    forged_actor = replace(
+        actor,
+        methods=(
+            replace(actor.methods[0], function_name="__rifai_actor_Counter_missing"),
+        ),
+    )
+    forged = replace(compiled.module, actor_definitions=(forged_actor,))
+    validation = BytecodeVerifier().verify(forged)
+    assert not validation.is_valid
+    assert any("does not match its private handler" in item.message for item in validation.diagnostics)
+
+    main = replace(
+        compiled.module.main,
+        instructions=tuple(
+            Instruction(Opcode.ACTOR_NEW, "MissingActor", item.location)
+            if item.opcode is Opcode.ACTOR_NEW else item
+            for item in compiled.module.main.instructions
+        ),
+    )
+    unknown = replace(compiled.module, main=main)
+    validation = BytecodeVerifier().verify(unknown)
+    assert not validation.is_valid
+    assert any("unknown actor" in item.message.lower() for item in validation.diagnostics)
+
+
+def test_native_backend_rejects_actor_bytecode_ir_with_an_explicit_boundary() -> None:
+    compiled = _compile(
+        """
+actor Counter {
+    state value: int = 0;
+    fn current(self: Self) -> int { return self.value; }
+}
+let counter = spawn Counter();
+print(ask counter.current());
+"""
+    )
+    with pytest.raises(NativeBackendUnsupported, match="actor"):
+        NativeCompiler().emit_c(compiled.ir_module)
+
+
+def test_actor_gc_roots_debug_snapshots_and_host_lifecycle_are_observable() -> None:
+    compiled = _compile(
+        """
+actor Counter {
+    state value: int = 0;
+    fn add(self: Self, amount: int) -> int {
+        self.value = self.value + amount;
+        return self.value;
+    }
+    fn current(self: Self) -> int { return self.value; }
+}
+let counter = spawn Counter();
+print(ask counter.add(1));
+print(ask counter.add(1));
+print(ask counter.add(1));
+"""
+    )
+    from rifai.vm import ActorStatus
+    from rifai.vm.runtime import ActorRef
+
+    snapshots = []
+    vm = VirtualMachine(gc_enabled=True, gc_threshold=1)
+    result = vm.execute(compiled.module, on_instruction=snapshots.append)
+
+    assert result.output == ("1", "2", "3")
+    assert vm.actor_system is not None
+    reference = result.globals["counter"]
+    assert isinstance(reference, ActorRef)
+    assert vm.actor_system.status(reference) is ActorStatus.RUNNING
+
+    actor_snapshots = [
+        actor
+        for snapshot in snapshots
+        for actor in snapshot.actor_snapshots
+    ]
+    assert actor_snapshots
+    assert any(item.actor_type == "Counter" and item.status is ActorStatus.RUNNING for item in actor_snapshots)
+    assert any(
+        name == "counter" and isinstance(value, ActorRef)
+        for snapshot in snapshots
+        for name, value in snapshot.globals
+    )
+
+    vm.actor_system.stop(reference, graceful=True)
+    assert vm.actor_system.status(reference) is ActorStatus.STOPPED
+
+
+def test_actor_metadata_is_included_in_bytecode_disassembly() -> None:
+    from rifai.bytecode import disassemble
+
+    compiled = _compile(
+        """
+actor Counter {
+    state value: int = 0;
+    fn increment(self: Self) -> int {
+        self.value = self.value + 1;
+        return self.value;
+    }
+}
+let counter = spawn Counter();
+print(ask counter.increment());
+"""
+    )
+    listing = disassemble(compiled.module)
+    assert "Actors:" in listing
+    assert "Actor: Counter" in listing
+    assert "state value: int" in listing
+    assert "message increment() -> int" in listing
+
+
+def test_sendable_struct_messages_are_copied_and_non_sendable_structs_are_rejected() -> None:
+    compiled = _compile(
+        """
+struct Point { x: int, y: int, }
+impl Sendable for Point;
+actor Collector {
+    state total: int = 0;
+    fn add(self: Self, point: Point) -> void {
+        self.total = self.total + point.x + point.y;
+    }
+    fn current(self: Self) -> int { return self.total; }
+}
+let collector = spawn Collector();
+let point = Point(7, 10);
+send collector.add(point);
+point.x = 100;
+point.y = 100;
+print(ask collector.current());
+"""
+    )
+    assert VirtualMachine().execute(compiled.module).output == ("17",)
+
+    non_sendable = """
+struct Point { x: int, }
+actor Collector {
+    state total: int = 0;
+    fn add(self: Self, point: Point) -> void {
+        self.total = self.total + point.x;
+    }
+}
+let collector = spawn Collector();
+let point = Point(7);
+send collector.add(point);
+"""
+    result = Compiler(optimize=False).compile(non_sendable, source_name="non-sendable-actor-message.rif")
+    assert not result.is_success
+    assert any("not Sendable" in item.message for item in result.diagnostics)

@@ -57,6 +57,17 @@ class TaskType:
 
 
 @dataclass(frozen=True, slots=True)
+class ActorType:
+    """Opaque capability to address one declared actor type."""
+
+    actor_name: str
+
+    @property
+    def value(self) -> str:
+        return f"Actor<{self.actor_name}>"
+
+
+@dataclass(frozen=True, slots=True)
 class FunctionType:
     """A statically typed callable signature with an optional closed effect row."""
 
@@ -78,7 +89,7 @@ class FunctionType:
         return result
 
 
-StaticType: TypeAlias = RifaiType | UserDefinedType | ArrayType | FunctionType | TaskType
+StaticType: TypeAlias = RifaiType | UserDefinedType | ArrayType | FunctionType | TaskType | ActorType
 
 
 _NAMED_TYPES: Final[dict[str, RifaiType]] = {

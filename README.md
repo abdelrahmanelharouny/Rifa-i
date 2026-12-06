@@ -512,3 +512,41 @@ Pipeline benchmark timing samples now retain raw measurements and report median 
     rifai compare-benchmarks baseline.json candidate.json
 
 The comparator refuses cross-environment speed claims when Python, platform, processor, or workload size differ. When sample counts or dispersion are unavailable, it labels the result directional-only rather than implying statistical confidence. Bytecode v8, language semantics, native ABI, and the feature freeze are unchanged.
+
+
+## Actor Model & Safe Data Isolation
+
+Phase 56 adds a deterministic cooperative ActorSystem for Python applications
+that embed Rifa'i. Actors have private state, bounded FIFO mailboxes, copied
+messages and replies, request/reply futures, round-robin scheduling, and
+explicit stop/failure semantics. The API is available from rifai and rifai.vm.
+
+~~~python
+from rifai import ActorSystem, ActorTransition
+
+def counter(state, message):
+    value = state + message
+    return ActorTransition(value, value)
+
+with ActorSystem(max_mailbox_size=128) as actors:
+    ref = actors.spawn(counter, state=0, name="counter")
+    print(actors.ask(ref, 42))
+~~~
+
+The ActorSystem is also wired into the Rifa'i language, IR, Bytecode v11 and
+VM. Source code can declare actors, spawn instances, and send or ask for
+messages. The execution model is deterministic and cooperative; it does not
+create OS threads. The compiler provides a built-in Sendable capability for
+generic bounds and explicit aggregate opt-in:
+
+~~~rifai
+struct Point { x: int, y: int, }
+impl Sendable for Point;
+
+fn transfer<T: Sendable>(value: T) -> T { return value; }
+~~~
+
+Aggregate opt-in is rejected unless every nested field or enum payload is
+Sendable. The runtime still validates and copies every actual transfer.
+See docs/actor-model.md and docs/language-spec.md for the supported semantics
+and explicit boundaries.

@@ -272,7 +272,7 @@ def collect_findings(
     ]
     missing_tests = [item for item in required_tests if not (root / item).is_file()]
     if not missing_tests:
-        add("quality.regression_suites", "PASS", "repository", "TwinSpec, security, observability, performance, production-acceptance, Phase 51 collections, Phase 52/53 Assurance/consolidation, Phase 54 effect/capability, and Phase 55 structured-concurrency regressions are present.")
+        add("quality.regression_suites", "PASS", "repository", "TwinSpec, security, observability, performance, production-acceptance, Phase 51 collections, Phase 52/53 Assurance/consolidation, Phase 54 effect/capability, Phase 55 structured-concurrency, and Phase 56 actor-isolation regressions are present.")
     else:
         add("quality.regression_suites", "FAIL", "repository", f"Missing regression suites: {missing_tests}")
 
@@ -431,18 +431,85 @@ def collect_findings(
             "One or more Phase 55 task typing, scheduler, VM, effect/capability, Bytecode v10, Native boundary, regression, or documentation integrations are missing.",
         )
 
+
+    actor_runtime = _read(root, "src/rifai/vm/actors.py") or ""
+    actor_value_runtime = _read(root, "src/rifai/vm/runtime.py") or ""
+    actor_machine = _read(root, "src/rifai/vm/machine.py") or ""
+    actor_ast = _read(root, "src/rifai/frontend/ast_nodes.py") or ""
+    actor_parser = _read(root, "src/rifai/frontend/parser.py") or ""
+    actor_specializer = _read(root, "src/rifai/frontend/generics.py") or ""
+    actor_semantic = _read(root, "src/rifai/frontend/semantic.py") or ""
+    actor_bytecode = _read(root, "src/rifai/bytecode/instructions.py") or ""
+    actor_verifier = _read(root, "src/rifai/bytecode/verifier.py") or ""
+    actor_module = _read(root, "src/rifai/bytecode/module.py") or ""
+    actor_vm_exports = _read(root, "src/rifai/vm/__init__.py") or ""
+    actor_package_exports = _read(root, "src/rifai/__init__.py") or ""
+    actor_guide = _read(root, "docs/actor-model.md") or ""
+    actor_rfc = _read(root, "docs/phase56-actors-rfc.md") or ""
+    actor_report = _read(root, "docs/phase56-report.md") or ""
+    actor_tests = root / "tests/unit/test_phase56_actors.py"
+    actor_language_tests = root / "tests/unit/test_phase56_actor_language.py"
+    sendable_compiler = actor_specializer
+    sendable_tests = root / "tests/unit/test_phase56_sendable.py"
+    phase56_ok = (
+        "class ActorSystem" in actor_runtime
+        and "class ActorRef" in actor_value_runtime
+        and "class ActorFuture" in actor_runtime
+        and "class ActorTransition" in actor_runtime
+        and "def copy_for_transfer" in actor_runtime
+        and "def classify_sendability" in actor_runtime
+        and "ActorBackpressureError" in actor_runtime
+        and "ActorStatus.FAILED" in actor_runtime
+        and "ActorSystem" in actor_vm_exports
+        and "ActorSystem" in actor_package_exports
+        and actor_tests.is_file()
+        and actor_language_tests.is_file()
+        and "class ActorDeclaration" in actor_ast
+        and "def _parse_actor_declaration" in actor_parser
+        and "class ActorType" in (_read(root, "src/rifai/frontend/types.py") or "")
+        and "def _analyze_actor_message" in actor_semantic
+        and "def _prepare_actors" in actor_specializer
+        and "def run_actor_handler" in actor_machine
+        and "ACTOR_NEW" in actor_bytecode
+        and "ACTOR_ASK" in actor_bytecode
+        and "ACTORS_FORMAT_VERSION = 11" in actor_module
+        and "actor_by_name: dict[str, ActorDefinition]" in actor_verifier
+        and "def _sendable_type_details" in sendable_compiler
+        and 'constraint == "Sendable"' in sendable_compiler
+        and sendable_tests.is_file()
+        and bool(actor_guide)
+        and bool(actor_rfc)
+        and bool(actor_report)
+        and "actor-aware IR" in actor_report
+        and "Native parallel execution is out of scope" in actor_report
+    )
+    if phase56_ok:
+        add(
+            "quality.phase56_actor_runtime_isolation",
+            "PASS",
+            "repository",
+            "Deterministic ActorSystem, actor AST/parser and static type checking, compiler-checked Sendable, actor-aware IR, bytecode v11 metadata/opcodes/verifier, VM actor handler execution, runtime isolation, Phase 56 runtime/language tests and docs are present; Native parallel execution remains out of scope.",
+        )
+    else:
+        add(
+            "quality.phase56_actor_runtime_isolation",
+            "FAIL",
+            "repository",
+            "One or more Phase 56 ActorSystem, language syntax, semantic checks, actor IR/bytecode/VM, Sendable, verifier, regression, exports, or documentation requirements are missing.",
+        )
+
     release_docs = _read(root, "docs/release-process.md") or ""
     freeze_ok = (
         "1.0 candidate feature freeze" in release_docs
-        and "bytecode v10" in release_docs.casefold()
-        and "v1–v10" in release_docs
+        and "bytecode v11" in release_docs.casefold()
+        and "v1–v11" in release_docs
         and "closed effect rows" in release_docs.casefold()
         and "structured concurrency" in release_docs.casefold()
     )
     if freeze_ok:
-        add("compatibility.feature_freeze", "PASS", "repository", "The post-Phase-55 1.0 candidate freeze documents closed effect rows, structured concurrency, Bytecode v10 emission, and v1–v10 reader compatibility.")
+        add("compatibility.feature_freeze", "PASS", "repository", "The post-Phase-56 1.0 candidate freeze documents closed effect rows, structured concurrency, actor isolation, Bytecode v11 emission, and v1–v11 reader compatibility.")
     else:
-        add("compatibility.feature_freeze", "FAIL", "repository", "The release documentation must retain the post-Phase-55 language/ABI freeze and Bytecode v10/v1–v10 compatibility policy.")
+        add("compatibility.feature_freeze", "FAIL", "repository", "The release documentation must retain the post-Phase-56 language/ABI freeze and Bytecode v11/v1–v11 compatibility policy.")
 
     for key, (variable, description) in ATTESTATIONS.items():
         if _is_attested(env, variable):

@@ -58,6 +58,21 @@ def disassemble(module: BytecodeModule) -> str:
     else:
         lines.append("  <empty>")
 
+    if module.actor_definitions:
+        lines.extend(["", "Actors:"])
+        for actor in module.actor_definitions:
+            lines.append(f"  Actor: {actor.name}  state={actor.state_type}")
+            for field in actor.fields:
+                lines.append(
+                    f"    state {field.name}: {field.type_name} = {field.default_value!r}"
+                )
+            for method in actor.methods:
+                parameters = ", ".join(method.parameter_types)
+                lines.append(
+                    f"    message {method.name}({parameters}) -> {method.return_type} "
+                    f"[{method.function_name}]"
+                )
+
     lines.extend(["", *_disassemble_chunk(module.main, module.constants)])
     for function in module.functions:
         if not isinstance(function, BytecodeFunction):

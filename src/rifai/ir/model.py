@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from typing import TypeAlias
 
 from rifai.bytecode.instructions import Opcode, SourceLocation
-from rifai.bytecode.module import BytecodeDebugInfo
+from rifai.bytecode.module import ActorDefinition, BytecodeDebugInfo
 
 
 @dataclass(frozen=True, slots=True)
@@ -147,11 +147,14 @@ class IRModule:
     requires_materialized_values: bool = False
     required_effects: tuple[str, ...] = ()
     declared_effects: tuple[tuple[str, tuple[str, ...] | None], ...] = ()
+    actor_definitions: tuple[ActorDefinition, ...] = ()
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "constants", tuple(self.constants))
         object.__setattr__(self, "functions", tuple(self.functions))
         object.__setattr__(self, "required_effects", tuple(sorted(set(self.required_effects))))
+        object.__setattr__(self, "actor_definitions", tuple(self.actor_definitions))
+        object.__setattr__(self, "actor_definitions", tuple(self.actor_definitions))
         object.__setattr__(
             self,
             "declared_effects",

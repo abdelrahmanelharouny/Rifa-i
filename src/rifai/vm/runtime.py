@@ -2,12 +2,25 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import Enum
 from types import MappingProxyType
 from typing import Mapping
 
 from rifai.errors.diagnostics import Diagnostic, DiagnosticPhase
+
+
+@dataclass(frozen=True, slots=True, eq=False)
+class ActorRef:
+    """Opaque VM capability identifying one actor in its owning ActorSystem."""
+
+    _system_token: object = field(repr=False)
+    actor_id: int
+    name: str
+    actor_type: str | None = None
+
+    def __repr__(self) -> str:
+        return f"<actor {self.name}#{self.actor_id}>"
 
 
 @dataclass(slots=True)
@@ -81,7 +94,7 @@ class TaskHandle:
         return f"<task {self.task_id} {self.state.value}>"
 
 
-RuntimeValue = int | float | bool | str | ArrayValue | StructValue | EnumValue | ClosureValue | TaskHandle
+RuntimeValue = int | float | bool | str | ArrayValue | StructValue | EnumValue | ClosureValue | TaskHandle | ActorRef
 
 
 @dataclass(frozen=True, slots=True)
@@ -321,5 +334,7 @@ def format_value(value: RuntimeValue) -> str:
     if isinstance(value, ClosureValue):
         return f"<closure {value.signature}>"
     if isinstance(value, TaskHandle):
+        return repr(value)
+    if isinstance(value, ActorRef):
         return repr(value)
     return str(value)

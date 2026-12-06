@@ -1,6 +1,8 @@
 name: Rifa'i Deterministic Fuzzing
 
 on:
+  push:
+    branches: [phase56-*]
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -36,11 +38,11 @@ jobs:
           python -m pip install .
 
       - name: Run deterministic PR smoke corpus
-        if: github.event_name == 'pull_request'
+        if: github.event_name == 'pull_request' || github.event_name == 'push'
         run: python scripts/fuzz_toolchain.py --cases 64 --seed 5301 --batch-size 16 --timeout 8 --artifacts-dir .rifai/fuzz
 
       - name: Run scheduled or manually requested fuzz campaign
-        if: github.event_name != 'pull_request'
+        if: github.event_name != 'pull_request' && github.event_name != 'push'
         env:
           REQUESTED_CASES: ${{ github.event.inputs.cases }}
         run: |

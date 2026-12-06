@@ -11,7 +11,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field, replace
 
 from rifai.bytecode.instructions import Opcode, SourceLocation
-from rifai.bytecode.module import BytecodeDebugInfo, BytecodeDebugLocal, FORMAT_VERSION
+from rifai.bytecode.module import ActorDefinition, ActorFieldDefinition, ActorMethodDefinition, BytecodeDebugInfo, BytecodeDebugLocal, FORMAT_VERSION, TASKS_FORMAT_VERSION, ACTORS_FORMAT_VERSION
 from rifai.frontend.ast_nodes import (
     ASTNode,
     ArrayLiteralExpression,
@@ -22,6 +22,9 @@ from rifai.frontend.ast_nodes import (
     CancelStatement,
     SpawnExpression,
     AwaitExpression,
+    ActorDeclaration,
+    ActorAskExpression,
+    ActorSendExpression,
     Expression,
     ExpressionStatement,
     FunctionCallExpression,
@@ -115,6 +118,10 @@ def _walk(root: ASTNode):
         yield from _walk(root.task)
     elif isinstance(root, SpawnExpression):
         yield from _walk(root.call)
+    elif isinstance(root, (ActorAskExpression, ActorSendExpression)):
+        yield from _walk(root.call.receiver)
+        for argument in root.call.arguments:
+            yield from _walk(argument)
     elif isinstance(root, AwaitExpression):
         yield from _walk(root.task)
     elif isinstance(root, VariableDeclaration):
@@ -305,6 +312,16 @@ class ASTToIR:
             item for item in program.declarations
             if isinstance(item, FunctionDeclaration)
         )
+        actor_declarations = tuple(item for item in program.declarations if isinstance(item, ActorDeclaration))
+        actor_definitions = tuple(
+            ActorDefinition(
+                actor.name,
+                actor.state_type_name or "",
+                tuple(ActorFieldDefinition(field.name, field.type_annotation.name, self._actor_default_value(field.initializer)) for field in actor.fields),
+                tuple(ActorMethodDefinition(method.name, method.function_name, tuple(item.type_annotation.name for item in method.params), method.return_type.name, self._effect_analysis.effects_for(method.function_name)) for method in actor.methods),
+            )
+            for actor in actor_declarations
+        )
         functions: list[IRFunction] = []
         for declaration in declarations:
             generated = self._build_function(declaration, semantic)
@@ -320,7 +337,7 @@ class ASTToIR:
 
         main_statements = tuple(
             item for item in program.declarations
-            if not isinstance(item, FunctionDeclaration)
+            if not isinstance(item, (FunctionDeclaration, ActorDeclaration))
         )
         main = self._build_main(main_statements, program.span, semantic)
 
@@ -355,7 +372,16 @@ class ASTToIR:
             requires_materialized_values=True,
             required_effects=effect_analysis.entry_effects,
             declared_effects=effect_analysis.declared_effects,
+            actor_definitions=actor_definitions,
         )
+
+    @staticmethod
+    def _actor_default_value(expression: Expression):
+        if isinstance(expression, LiteralExpression):
+            return expression.value
+        if isinstance(expression, ArrayLiteralExpression):
+            return tuple(item.value for item in expression.elements if isinstance(item, LiteralExpression))
+        raise ValueError("Actor state defaults must be literal values.")
 
     def _reset_function(self, name: str, roots, parameters, semantic: SemanticResult) -> None:
         self._active_capture_types = ()
@@ -1302,17 +1328,25 @@ class ASTToIR:
         elif isinstance(expression, SpawnExpression):
             if self._semantic is None:
                 raise RuntimeError("ASTToIR has no active semantic result.")
-            symbol = self._semantic.function_bindings.get(id(expression.call))
-            if symbol is None or not symbol.is_task:
-                raise ValueError("spawn target is not a bound task function.")
+            actor = self._semantic.actor_spawn_bindings.get(id(expression.call))
+            if actor is not None:
+                result = self._emit(Opcode.ACTOR_NEW, output_type=result_type, operand=actor.name, span=expression.span)
+            else:
+                symbol = self._semantic.function_bindings.get(id(expression.call))
+                if symbol is None or not symbol.is_task:
+                    raise ValueError("spawn target is neither a task function nor an actor.")
+                arguments = tuple(self._compile_value(item) for item in expression.call.arguments)
+                result = self._emit(Opcode.TASK_SPAWN, arguments, output_type=result_type, operand=symbol.name, span=expression.span)
+        elif isinstance(expression, (ActorAskExpression, ActorSendExpression)):
+            if self._semantic is None:
+                raise RuntimeError("ASTToIR has no active semantic result.")
+            method = self._semantic.actor_method_bindings.get(id(expression.call))
+            if method is None:
+                raise ValueError("Actor message call has no semantic binding.")
+            receiver = self._compile_value(expression.call.receiver)
             arguments = tuple(self._compile_value(item) for item in expression.call.arguments)
-            result = self._emit(
-                Opcode.TASK_SPAWN,
-                arguments,
-                output_type=result_type,
-                operand=symbol.name,
-                span=expression.span,
-            )
+            operand = method.actor_name + "|" + method.name + "|" + str(len(arguments))
+            result = self._emit(Opcode.ACTOR_ASK if isinstance(expression, ActorAskExpression) else Opcode.ACTOR_SEND, (receiver, *arguments), output_type=result_type if isinstance(expression, ActorAskExpression) else None, operand=operand, span=expression.span)
         elif isinstance(expression, AwaitExpression):
             handle = self._compile_value(expression.task)
             result = self._emit(

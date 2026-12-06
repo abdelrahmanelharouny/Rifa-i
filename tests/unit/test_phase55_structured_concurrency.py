@@ -7,7 +7,7 @@ import pytest
 
 from rifai import Compiler, VirtualMachine
 from rifai.bytecode import BytecodeSerializer, BytecodeVerifier, Instruction, Opcode
-from rifai.bytecode.module import TASKS_FORMAT_VERSION
+from rifai.bytecode.module import FORMAT_VERSION
 from rifai.capabilities import CapabilityPolicy
 from rifai.native.c_backend import NativeBackendUnsupported, NativeCompiler
 
@@ -23,7 +23,7 @@ def _compile(source: str):
     return result
 
 
-def test_spawn_await_returns_typed_result_and_roundtrips_bytecode_v10() -> None:
+def test_spawn_await_returns_typed_result_and_roundtrips_current_bytecode_v11() -> None:
     compiled = _compile(
         """
 task fn double(value: int) -> int {
@@ -36,7 +36,7 @@ scope {
 """
     )
 
-    assert compiled.module.format_version == TASKS_FORMAT_VERSION
+    assert compiled.module.format_version == FORMAT_VERSION
     task_function = next(item for item in compiled.module.functions if item.name == "double")
     assert task_function.is_task is True
     assert VirtualMachine().execute(compiled.module).output == ("42",)

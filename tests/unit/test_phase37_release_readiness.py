@@ -18,7 +18,7 @@ def test_python_distribution_versions_and_scripts_are_consistent() -> None:
     project = tomllib.loads(_read("pyproject.toml"))["project"]
 
     assert project["name"] == "rifai"
-    assert project["version"] == rifai.__version__ == "0.56.0"
+    assert project["version"] == rifai.__version__ == "0.57.0"
     assert project["requires-python"] == ">=3.11"
     assert set(project["scripts"]) == {
         "rifai",

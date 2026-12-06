@@ -17,7 +17,8 @@ GENERIC_TYPES_FORMAT_VERSION = 7
 CLOSURES_FORMAT_VERSION = 8
 EFFECTS_FORMAT_VERSION = 9
 TASKS_FORMAT_VERSION = 10
-FORMAT_VERSION = TASKS_FORMAT_VERSION
+ACTORS_FORMAT_VERSION = 11
+FORMAT_VERSION = ACTORS_FORMAT_VERSION
 MAGIC = b"RIFAI-RBC\n"
 
 Constant = int | float | bool | str
@@ -32,6 +33,45 @@ def is_constant(value: object) -> bool:
     if type(value) is float:
         return math.isfinite(value)
     return isinstance(value, str)
+
+
+
+@dataclass(frozen=True, slots=True)
+class ActorFieldDefinition:
+    """One private actor state field and its immutable construction default."""
+
+    name: str
+    type_name: str
+    default_value: object
+
+
+@dataclass(frozen=True, slots=True)
+class ActorMethodDefinition:
+    """Static message signature mapped to its private executable function."""
+
+    name: str
+    function_name: str
+    parameter_types: tuple[str, ...]
+    return_type: str
+    effects: tuple[str, ...] = ()
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "parameter_types", tuple(self.parameter_types))
+        object.__setattr__(self, "effects", tuple(sorted(set(self.effects))))
+
+
+@dataclass(frozen=True, slots=True)
+class ActorDefinition:
+    """Serializable actor descriptor used by verifier and VM dispatch."""
+
+    name: str
+    state_type: str
+    fields: tuple[ActorFieldDefinition, ...]
+    methods: tuple[ActorMethodDefinition, ...]
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "fields", tuple(self.fields))
+        object.__setattr__(self, "methods", tuple(self.methods))
 
 
 @dataclass(frozen=True, slots=True)
@@ -82,8 +122,10 @@ class BytecodeModule:
     functions: tuple[BytecodeFunction, ...] = ()
     debug_info: BytecodeDebugInfo | None = None
     required_effects: tuple[str, ...] = ()
+    actor_definitions: tuple[ActorDefinition, ...] = ()
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "constants", tuple(self.constants))
         object.__setattr__(self, "functions", tuple(self.functions))
         object.__setattr__(self, "required_effects", tuple(sorted(set(self.required_effects))))
+        object.__setattr__(self, "actor_definitions", tuple(self.actor_definitions))

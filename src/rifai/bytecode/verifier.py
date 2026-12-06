@@ -16,6 +16,7 @@ from rifai.bytecode.instructions import (
     stack_requirement,
 )
 from rifai.bytecode.module import (
+    ActorDefinition,
     BytecodeDebugInfo,
     BytecodeDebugLocal,
     BytecodeModule,
@@ -26,6 +27,7 @@ from rifai.bytecode.module import (
     CLOSURES_FORMAT_VERSION,
     EFFECTS_FORMAT_VERSION,
     TASKS_FORMAT_VERSION,
+    ACTORS_FORMAT_VERSION,
     DEBUG_INFO_FORMAT_VERSION,
     FORMAT_VERSION,
     FUNCTIONS_FORMAT_VERSION,
@@ -94,17 +96,21 @@ def _valid_versioned_type_name(
     supports_closures: bool = False,
     supports_effects: bool = False,
     supports_tasks: bool = False,
+    supports_actors: bool = False,
 ) -> bool:
     if not isinstance(value, str) or not value or len(value) > MAX_TYPE_NAME_CHARS:
         return False
     if value == "void":
         return False
+    if value.startswith("Actor<") and value.endswith(">"):
+        inner_actor = value[6:-1]
+        return supports_actors and _is_identifier(inner_actor)
     if value.startswith("Task<") and value.endswith(">"):
         inner = value[5:-1]
         if not supports_tasks or not inner or inner.startswith("Task<"):
             return False
         return inner == "void" or _valid_versioned_type_name(
-            inner, supports_nominal, supports_generic, supports_closures, supports_effects, False
+            inner, supports_nominal, supports_generic, supports_closures, supports_effects, False, supports_actors
         )
     if value in _ALLOWED_VALUE_TYPES:
         return True
@@ -185,6 +191,7 @@ def _valid_function_type_name(
     allow_nominal: bool,
     allow_closures: bool,
     allow_effects: bool = False,
+    allow_actors: bool = False,
 ) -> bool:
     if not allow_closures:
         return False
@@ -213,6 +220,7 @@ def _valid_function_type_name(
                 supports_generic=True,
                 supports_closures=True,
                 supports_effects=allow_effects,
+                supports_actors=allow_actors,
             )
             for item in parameters
         )
@@ -224,6 +232,7 @@ def _valid_function_type_name(
                 supports_generic=True,
                 supports_closures=True,
                 supports_effects=allow_effects,
+                supports_actors=allow_actors,
             )
         )
     )
@@ -383,6 +392,7 @@ class BytecodeVerifier:
             CLOSURES_FORMAT_VERSION,
             EFFECTS_FORMAT_VERSION,
             TASKS_FORMAT_VERSION,
+            ACTORS_FORMAT_VERSION,
         ):
             report(f"Unsupported bytecode version {module.format_version!r}.")
         if module.source_name is not None and not isinstance(module.source_name, str):
@@ -446,6 +456,10 @@ class BytecodeVerifier:
         supports_tasks = (
             type(module.format_version) is int
             and module.format_version >= TASKS_FORMAT_VERSION
+        )
+        supports_actors = (
+            type(module.format_version) is int
+            and module.format_version >= ACTORS_FORMAT_VERSION
         )
         allowed_effects = {"ConsoleWrite", "FileRead", "FileWrite", "State"}
         if not isinstance(module.required_effects, tuple):
@@ -540,6 +554,7 @@ class BytecodeVerifier:
                                     supports_closures,
                                     supports_effects,
                                     supports_tasks,
+                                    supports_actors,
                                 )
                             ):
                                 report(f"Debug local in '{chunk_name}' has an invalid type.")
@@ -581,7 +596,7 @@ class BytecodeVerifier:
                         if item.startswith("fn(")
                         else _valid_versioned_type_name(
                             item, supports_nominal_types, supports_generic_types,
-                            supports_closures, supports_effects
+                            supports_closures, supports_effects, supports_tasks, supports_actors
                         )
                     )
                     for item in function.parameter_types
@@ -623,7 +638,7 @@ class BytecodeVerifier:
                         _valid_function_type_name(function.return_type, allow_nominal=supports_nominal_types, allow_closures=supports_closures, allow_effects=supports_effects)
                         if function.return_type.startswith("fn(")
                         else _valid_versioned_type_name(
-                            function.return_type, supports_nominal_types, supports_generic_types, supports_closures
+                            function.return_type, supports_nominal_types, supports_generic_types, supports_closures, supports_effects, supports_tasks, supports_actors
                         )
                     )
                 )
@@ -655,6 +670,103 @@ class BytecodeVerifier:
             # malformed metadata from crashing call-stack verification below.
             if parameter_types_valid and return_type_valid and captures_valid:
                 function_by_name[function.name] = function
+
+        actor_definitions = module.actor_definitions
+        if not isinstance(actor_definitions, tuple):
+            report("Module actor_definitions must be an immutable tuple.")
+            actor_definitions = ()
+        if actor_definitions and not supports_actors:
+            report("Actor metadata requires bytecode version 11.")
+        actor_by_name: dict[str, ActorDefinition] = {}
+        for actor in actor_definitions:
+            if not isinstance(actor, ActorDefinition):
+                report("Actor metadata table contains an invalid entry.")
+                continue
+            if (
+                not isinstance(actor.name, str) or not _is_identifier(actor.name)
+                or not isinstance(actor.state_type, str) or not _is_identifier(actor.state_type)
+            ):
+                report("Actor metadata contains an invalid actor or state type name.")
+                continue
+            if actor.name in actor_by_name:
+                report(f"Duplicate actor metadata for '{actor.name}'.")
+                continue
+            if not isinstance(actor.fields, tuple) or not actor.fields:
+                report(f"Actor '{actor.name}' must have a non-empty immutable state schema.")
+                continue
+            if not isinstance(actor.methods, tuple) or not actor.methods:
+                report(f"Actor '{actor.name}' must have a non-empty immutable message table.")
+                continue
+            field_names: set[str] = set()
+            fields_valid = True
+            for field in actor.fields:
+                if (
+                    not isinstance(field.name, str) or not _is_identifier(field.name)
+                    or field.name in field_names
+                    or not isinstance(field.type_name, str)
+                    or field.type_name not in _ALLOWED_VALUE_TYPES
+                ):
+                    report(f"Actor '{actor.name}' has an invalid or duplicate state field.")
+                    fields_valid = False
+                    continue
+                field_names.add(field.name)
+                base_type = field.type_name[:-2] if field.type_name.endswith("[]") else field.type_name
+                expected_default_type = {"int": int, "float": float, "bool": bool, "string": str}.get(base_type)
+                default = field.default_value
+                if expected_default_type is None:
+                    fields_valid = False
+                elif field.type_name.endswith("[]"):
+                    if not isinstance(default, tuple) or any(type(item) is not expected_default_type for item in default):
+                        report(f"Actor '{actor.name}' state field '{field.name}' has an invalid array default.")
+                        fields_valid = False
+                elif type(default) is not expected_default_type:
+                    report(f"Actor '{actor.name}' state field '{field.name}' has a default that does not match its type.")
+                    fields_valid = False
+            method_names: set[str] = set()
+            methods_valid = True
+            for method in actor.methods:
+                if (
+                    not isinstance(method.name, str) or not _is_identifier(method.name)
+                    or method.name in method_names
+                    or not isinstance(method.function_name, str)
+                    or not _is_identifier(method.function_name)
+                    or not method.function_name.startswith(f"__rifai_actor_{actor.name}_")
+                    or not isinstance(method.parameter_types, tuple)
+                    or any(
+                        not isinstance(item, str) or not _valid_versioned_type_name(
+                            item, supports_nominal_types, supports_generic_types,
+                            supports_closures, supports_effects, supports_tasks, supports_actors
+                        )
+                        for item in method.parameter_types
+                    )
+                    or not isinstance(method.return_type, str)
+                    or (
+                        method.return_type != "void"
+                        and not _valid_versioned_type_name(
+                            method.return_type, supports_nominal_types, supports_generic_types,
+                            supports_closures, supports_effects, supports_tasks, supports_actors
+                        )
+                    )
+                    or not isinstance(method.effects, tuple)
+                    or tuple(sorted(set(method.effects))) != method.effects
+                    or set(method.effects) - allowed_effects
+                ):
+                    report(f"Actor '{actor.name}' has an invalid or duplicate message method.")
+                    methods_valid = False
+                    continue
+                method_names.add(method.name)
+                target = function_by_name.get(method.function_name)
+                expected_parameters = (actor.state_type, *method.parameter_types)
+                if (
+                    target is None or target.is_task or target.capture_types
+                    or target.parameter_types != expected_parameters
+                    or target.return_type != method.return_type
+                    or target.effects != method.effects
+                ):
+                    report(f"Actor '{actor.name}' message '{method.name}' does not match its private handler function.")
+                    methods_valid = False
+            if fields_valid and methods_valid:
+                actor_by_name[actor.name] = actor
 
         chunks: list[tuple[str, CodeChunk, str | None, bool]] = [
             ("<main>", module.main, None, True)
@@ -897,6 +1009,31 @@ class BytecodeVerifier:
                     if target is not None and target.is_task:
                         report(f"Task function '{operand}' cannot be converted to a closure.", instruction)
                         continue
+                elif opcode in (Opcode.ACTOR_NEW, Opcode.ACTOR_SEND, Opcode.ACTOR_ASK):
+                    if not supports_actors:
+                        report(f"{opcode.value} requires bytecode version {ACTORS_FORMAT_VERSION}.", instruction)
+                        continue
+                    if opcode is Opcode.ACTOR_NEW:
+                        if operand not in actor_by_name:
+                            report(f"ACTOR_NEW references unknown actor '{operand}'.", instruction)
+                            continue
+                    else:
+                        parts = operand.split("|")
+                        if (
+                            len(parts) != 3 or not _is_identifier(parts[0])
+                            or not _is_identifier(parts[1]) or not parts[2].isdigit()
+                            or int(parts[2]) > 256
+                        ):
+                            report(f"{opcode.value} requires ActorName|method|argument-count metadata.", instruction)
+                            continue
+                        actor = actor_by_name.get(parts[0])
+                        method = next((item for item in actor.methods if item.name == parts[1]), None) if actor else None
+                        if actor is None or method is None or int(parts[2]) != len(method.parameter_types):
+                            report(f"{opcode.value} references an unknown actor message or incorrect argument count.", instruction)
+                            continue
+                        if opcode is Opcode.ACTOR_ASK and method.return_type == "void":
+                            report("ACTOR_ASK cannot target a void actor message.", instruction)
+                            continue
                 elif opcode in {Opcode.TASK_SCOPE_ENTER, Opcode.TASK_SCOPE_EXIT, Opcode.TASK_SPAWN, Opcode.TASK_AWAIT, Opcode.TASK_CANCEL}:
                     if not supports_tasks:
                         report(f"{opcode.value} requires bytecode version {TASKS_FORMAT_VERSION}.", instruction)
@@ -910,7 +1047,7 @@ class BytecodeVerifier:
                             report("TASK_SPAWN cannot target a closure body.", instruction)
                             continue
                     elif opcode is Opcode.TASK_AWAIT:
-                        if operand != "void" and not _valid_versioned_type_name(operand, supports_nominal_types, supports_generic_types, supports_closures, supports_effects, False):
+                        if operand != "void" and not _valid_versioned_type_name(operand, supports_nominal_types, supports_generic_types, supports_closures, supports_effects, False, supports_actors):
                             report("TASK_AWAIT has an invalid task result type.", instruction)
                             continue
                 elif opcode is Opcode.HALT and not is_main:
@@ -963,6 +1100,13 @@ class BytecodeVerifier:
                     parameter_types, return_type, _declared_effects = parsed_signature
                     required = len(parameter_types) + 1
                     delta = -required + (1 if return_type != "void" else 0)
+                elif opcode is Opcode.ACTOR_NEW:
+                    required = 0
+                    delta = 1
+                elif opcode in (Opcode.ACTOR_SEND, Opcode.ACTOR_ASK):
+                    argument_count = int(instruction.operand.rsplit("|", 1)[1])
+                    required = argument_count + 1
+                    delta = -required + (1 if opcode is Opcode.ACTOR_ASK else 0)
                 elif opcode is Opcode.TASK_SPAWN:
                     target = function_by_name.get(instruction.operand)
                     required = target.arity if target is not None else 0

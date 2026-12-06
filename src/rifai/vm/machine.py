@@ -12,14 +12,16 @@ import re
 
 from rifai.bytecode.chunk import BytecodeFunction, CodeChunk
 from rifai.bytecode.instructions import Instruction, Opcode
-from rifai.bytecode.module import BytecodeModule
+from rifai.bytecode.module import ActorDefinition, BytecodeModule
 from rifai.bytecode.verifier import BytecodeVerifier
 from rifai.capabilities import CapabilityError, CapabilityPolicy
 from rifai.stdlib import BUILTIN_ARITIES, FILE_IO_FUNCTIONS
 from rifai.vm.heap import ManagedHeap
 from rifai.vm.observability import RuntimeProfiler
 from rifai.vm.tasks import TaskExecutionError, TaskScheduler
+from rifai.vm.actors import ActorDebugSnapshot, ActorExecutionError, ActorRuntimeError, ActorSystem, ActorTransition
 from rifai.vm.runtime import (
+    ActorRef,
     ArrayValue,
     ClosureValue,
     TaskHandle,
@@ -129,6 +131,7 @@ class InstructionSnapshot:
     operand_stack: tuple[RuntimeValue, ...]
     globals: tuple[tuple[str, RuntimeValue], ...]
     instructions_executed: int
+    actor_snapshots: tuple[ActorDebugSnapshot, ...] = ()
 
 
 class VirtualMachine:
@@ -152,6 +155,8 @@ class VirtualMachine:
         gc_enabled: bool = True,
         enable_superinstructions: bool = True,
         max_task_depth: int = 64,
+        actor_system: ActorSystem | None = None,
+        defer_actor_drain: bool = False,
     ) -> None:
         limits = {
             "max_steps": max_steps,
@@ -208,6 +213,12 @@ class VirtualMachine:
         self.gc_threshold = gc_threshold
         self.gc_enabled = gc_enabled
         self.enable_superinstructions = enable_superinstructions
+        if actor_system is not None and not isinstance(actor_system, ActorSystem):
+            raise TypeError("actor_system must be an ActorSystem instance or None.")
+        self.actor_system = actor_system
+        if type(defer_actor_drain) is not bool:
+            raise TypeError("defer_actor_drain must be a boolean.")
+        self._defer_actor_drain = defer_actor_drain
 
     @staticmethod
     def _parse_function_type_signature(
@@ -318,9 +329,14 @@ class VirtualMachine:
             return all(VirtualMachine._valid_runtime_type_name(item) and item != "void" for item in parts) and (
                 result == "void" or VirtualMachine._valid_runtime_type_name(result)
             )
+        if type_name.startswith("Actor<") and type_name.endswith(">"):
+            actor_name = type_name[6:-1]
+            return bool(actor_name) and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", actor_name) is not None
         if type_name.startswith("Task<") and type_name.endswith(">"):
             inner = type_name[5:-1]
             return bool(inner) and not inner.startswith("Task<") and (inner == "void" or VirtualMachine._valid_runtime_type_name(inner))
+        if type_name.startswith("Actor<") and type_name.endswith(">"):
+            return bool(type_name[6:-1]) and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", type_name[6:-1]) is not None
         if type_name.endswith("[]"):
             return VirtualMachine._valid_runtime_type_name(type_name[:-2])
         return type_name in {"int", "float", "bool", "string"} or (
@@ -343,8 +359,12 @@ class VirtualMachine:
             parameters, result, _effects = parsed
             base_signature = "fn(" + ",".join(parameters) + ")->" + result
             return isinstance(value, ClosureValue) and value.signature == base_signature
+        if type_name.startswith("Actor<") and type_name.endswith(">"):
+            return isinstance(value, ActorRef) and value.actor_type == type_name[6:-1]
         if type_name.startswith("Task<") and type_name.endswith(">"):
             return isinstance(value, TaskHandle) and value.result_type == type_name[5:-1]
+        if type_name.startswith("Actor<") and type_name.endswith(">"):
+            return isinstance(value, ActorRef) and value.actor_type == type_name[6:-1]
         if type_name.endswith("[]"):
             element_type = type_name[:-2]
             return (
@@ -400,7 +420,7 @@ class VirtualMachine:
         for name, value in (initial_globals or {}).items():
             if not isinstance(name, str) or not name:
                 raise ValueError("Initial global names must be non-empty strings.")
-            if type(value) not in (int, float, bool, str) and not isinstance(value, (ArrayValue, StructValue, EnumValue, ClosureValue)):
+            if type(value) not in (int, float, bool, str) and not isinstance(value, (ArrayValue, StructValue, EnumValue, ClosureValue, ActorRef)):
                 raise ValueError(f"Initial global {name!r} has an unsupported value.")
             if isinstance(value, (StructValue, EnumValue)) and not self._matches_type(value, value.type_name):
                 raise ValueError(f"Initial global {name!r} has an invalid nominal value.")
@@ -454,6 +474,17 @@ class VirtualMachine:
         functions: dict[str, BytecodeFunction] = {
             function.name: function for function in module.functions
         }
+        actor_definitions: dict[str, ActorDefinition] = {
+            actor.name: actor for actor in module.actor_definitions
+        }
+        actor_system = self.actor_system
+        if actor_definitions and actor_system is None:
+            actor_system = ActorSystem(
+                max_transfer_items=max(1, self.max_array_items),
+                max_integer_bits=self.max_integer_bits,
+                max_string_length=self.max_string_length,
+            )
+            self.actor_system = actor_system
         scheduler = TaskScheduler()
 
         def prepare_execution_stream(chunk: CodeChunk) -> tuple[_RuntimeInstruction, ...]:
@@ -699,6 +730,8 @@ class VirtualMachine:
         def runtime_roots():
             yield from globals_.values()
             yield from scheduler.roots
+            if actor_system is not None:
+                yield from actor_system.roots
             yield from stack
             for active_frame in frames:
                 for local_value in active_frame.locals:
@@ -845,6 +878,7 @@ class VirtualMachine:
                 functions=task_functions,
                 debug_info=None,
                 required_effects=target.effects,
+                actor_definitions=module.actor_definitions,
             )
             remaining_steps = self.max_steps - executed
             if remaining_steps < 1:
@@ -863,6 +897,8 @@ class VirtualMachine:
                 gc_enabled=self.gc_enabled,
                 enable_superinstructions=self.enable_superinstructions,
                 max_task_depth=self.max_task_depth,
+                actor_system=actor_system,
+                defer_actor_drain=True,
             )
             child._task_depth = self._task_depth + 1
             child_globals = dict(globals_)
@@ -903,6 +939,133 @@ class VirtualMachine:
                     raise RuntimeError("Task result type does not match its declaration.")
                 return value
             return None
+
+
+        def run_actor_handler(actor_name: str, method_name: str, state: object, arguments: tuple[object, ...]):
+            nonlocal executed, output_chars
+            if actor_system is None:
+                raise ActorRuntimeError("Actor bytecode requires an active ActorSystem.")
+            actor = actor_definitions.get(actor_name)
+            if actor is None:
+                raise ActorRuntimeError(f"Actor definition '{actor_name}' is missing.")
+            method = next((item for item in actor.methods if item.name == method_name), None)
+            if method is None:
+                raise ActorRuntimeError(f"Actor '{actor_name}' has no message '{method_name}'.")
+            target = functions.get(method.function_name)
+            if target is None or target.is_task or target.capture_types:
+                raise ActorRuntimeError(f"Actor handler '{method.function_name}' is missing or invalid.")
+            if len(arguments) != len(method.parameter_types):
+                raise ActorRuntimeError(f"Actor message '{actor_name}.{method_name}' received an invalid argument count.")
+            for index, (value, expected) in enumerate(zip(arguments, method.parameter_types), start=1):
+                if not self._matches_type(value, expected):
+                    raise ActorRuntimeError(f"Actor message argument {index} expected '{expected}'.")
+            missing = self.capability_policy.missing(target.effects)
+            if missing:
+                raise CapabilityError(
+                    "Actor handler requires capability grant(s) not provided by the host: "
+                    + ", ".join(missing) + "."
+                )
+
+            # Work on a private state snapshot. ActorSystem commits this
+            # replacement only after the handler and reply are validated.
+            working_state = actor_system.copy_for_transfer(state)
+            hidden_names = (
+                "__rifai_internal_actor_state",
+                *(f"__rifai_internal_actor_arg_{index}" for index in range(target.arity - 1)),
+            )
+            wrapper_name = f"__rifai_internal_actor_entry_{actor_name}_{method_name}"
+            reserved_names = {item.name for item in module.functions}
+            while wrapper_name in reserved_names:
+                wrapper_name += "_"
+            wrapper_target = replace(
+                target,
+                name=wrapper_name,
+                chunk=replace(target.chunk, name=wrapper_name),
+                is_task=False,
+            )
+            instructions: list[Instruction] = [
+                *(Instruction(Opcode.LOAD_GLOBAL, name) for name in hidden_names),
+                Instruction(Opcode.CALL, wrapper_name),
+            ]
+            result_slot = 0 if target.returns_value else None
+            if result_slot is not None:
+                instructions.append(Instruction(Opcode.STORE_LOCAL, result_slot))
+            instructions.append(Instruction(Opcode.HALT))
+            wrapper = CodeChunk(
+                "<actor-entry>",
+                tuple(instructions),
+                local_count=1 if result_slot is not None else 0,
+            )
+            actor_module = BytecodeModule(
+                constants=module.constants,
+                main=wrapper,
+                source_name=module.source_name,
+                format_version=module.format_version,
+                functions=(*module.functions, wrapper_target),
+                debug_info=None,
+                required_effects=target.effects,
+                actor_definitions=module.actor_definitions,
+            )
+
+            child_globals: dict[str, RuntimeValue] = {}
+            # Globals are snapshotted at the boundary as well: actor handlers
+            # cannot mutate objects shared with the outer VM through globals.
+            for name, value in globals_.items():
+                if name not in hidden_names:
+                    child_globals[name] = actor_system.copy_for_transfer(value)
+            child_globals[hidden_names[0]] = working_state
+            for name, value in zip(hidden_names[1:], arguments):
+                child_globals[name] = value
+
+            captured: list[RuntimeValue] = []
+            def capture_actor_result(snapshot: InstructionSnapshot) -> None:
+                if result_slot is None or snapshot.frame_name != "<main>" or snapshot.instruction.opcode is not Opcode.HALT:
+                    return
+                local = snapshot.frames[-1].locals[result_slot]
+                if local.initialized and local.value is not None:
+                    captured.append(local.value)
+
+            remaining_steps = self.max_steps - executed
+            if remaining_steps < 1:
+                raise RuntimeError("Instruction limit exceeded before executing an actor handler.")
+            child = VirtualMachine(
+                max_steps=remaining_steps,
+                max_stack_depth=self.max_stack_depth,
+                max_call_depth=self.max_call_depth,
+                max_string_length=self.max_string_length,
+                max_output_chars=max(1, self.max_output_chars - output_chars),
+                max_integer_bits=self.max_integer_bits,
+                max_array_items=self.max_array_items,
+                capabilities=self.capability_policy,
+                max_file_bytes=self.max_file_bytes,
+                gc_threshold=self.gc_threshold,
+                gc_enabled=self.gc_enabled,
+                enable_superinstructions=self.enable_superinstructions,
+                max_task_depth=self.max_task_depth,
+                actor_system=actor_system,
+                defer_actor_drain=True,
+            )
+            result = child.execute(
+                actor_module,
+                initial_globals=child_globals,
+                on_instruction=capture_actor_result,
+                debug_symbols={"<main>": {0: ("_rifai_actor_result", target.return_type)}} if result_slot is not None else None,
+            )
+            executed += result.instructions_executed
+            for line in result.output:
+                output_chars += len(line)
+                if output_chars > self.max_output_chars:
+                    raise RuntimeError(f"Output limit ({self.max_output_chars} characters) exceeded by an actor handler.")
+                output.append(line)
+            response = None
+            if result_slot is not None:
+                if not captured:
+                    raise ActorRuntimeError("Actor handler completed without a response value.")
+                response = captured[-1]
+                if not self._matches_type(response, target.return_type):
+                    raise ActorRuntimeError("Actor handler returned a value with an invalid type.")
+            return ActorTransition(working_state, response)
+
 
         while frames:
             frame = frames[-1]
@@ -1052,6 +1215,7 @@ class VirtualMachine:
                         operand_stack=tuple(stack),
                         globals=tuple(sorted(globals_.items())),
                         instructions_executed=executed,
+                        actor_snapshots=actor_system.debug_snapshot() if actor_system is not None else (),
                     )
                 )
             if profiler is not None:
@@ -1355,6 +1519,8 @@ class VirtualMachine:
                 value = pop(instruction)
                 if isinstance(value, TaskHandle):
                     raise fault("Task handles are not printable values.", instruction)
+                if isinstance(value, ActorRef):
+                    raise fault("Actor references are opaque capabilities and are not printable values.", instruction)
                 rendered = format_value(value)
                 if output_chars + len(rendered) > self.max_output_chars:
                     raise fault(
@@ -1373,6 +1539,64 @@ class VirtualMachine:
                     raise fault("JUMP_IF_FALSE requires a boolean condition.", instruction)
                 if not condition:
                     next_ip = instruction.operand
+
+            elif opcode is Opcode.ACTOR_NEW:
+                if actor_system is None:
+                    raise fault("ACTOR_NEW requires an active ActorSystem.", instruction)
+                actor = actor_definitions.get(instruction.operand)
+                if actor is None:
+                    raise fault(f"Actor definition '{instruction.operand}' does not exist.", instruction)
+                field_types: dict[str, str] = {}
+                fields: dict[str, RuntimeValue] = {}
+                for field in actor.fields:
+                    field_types[field.name] = field.type_name
+                    default = field.default_value
+                    if field.type_name.endswith("[]"):
+                        fields[field.name] = ArrayValue(field.type_name[:-2], list(default))
+                    else:
+                        fields[field.name] = default
+                state = StructValue(actor.state_type, field_types, fields)
+                try:
+                    reference = actor_system.spawn(
+                        lambda actor_state, message, actor_name=actor.name: run_actor_handler(
+                            actor_name, message[0], actor_state, message[1]
+                        ),
+                        state=state,
+                        name=actor.name,
+                        actor_type=actor.name,
+                    )
+                except (TypeError, ValueError, RuntimeError) as exc:
+                    raise fault(str(exc), instruction) from None
+                push(reference, instruction)
+            elif opcode in (Opcode.ACTOR_SEND, Opcode.ACTOR_ASK):
+                if actor_system is None:
+                    raise fault(f"{opcode.value} requires an active ActorSystem.", instruction)
+                actor_name, method_name, count_text = instruction.operand.split("|", 2)
+                argument_count = int(count_text)
+                if len(stack) < argument_count + 1:
+                    raise fault("Not enough values for actor message dispatch.", instruction)
+                base = len(stack) - argument_count - 1
+                reference = stack[base]
+                arguments = tuple(stack[base + 1:])
+                del stack[base:]
+                if not isinstance(reference, ActorRef) or reference.actor_type != actor_name:
+                    raise fault(f"{opcode.value} requires an Actor<{actor_name}> reference.", instruction)
+                try:
+                    if opcode is Opcode.ACTOR_SEND:
+                        actor_system.send(reference, (method_name, arguments))
+                    else:
+                        response = actor_system.ask(
+                            reference,
+                            (method_name, arguments),
+                            max_steps=max(1, self.max_steps - executed),
+                        )
+                        actor = actor_definitions[actor_name]
+                        method = next(item for item in actor.methods if item.name == method_name)
+                        if not self._matches_type(response, method.return_type):
+                            raise ActorRuntimeError("Actor reply type does not match its declared response type.")
+                        push(response, instruction)
+                except (ActorExecutionError, ActorRuntimeError, TypeError, ValueError, CapabilityError) as exc:
+                    raise fault(str(exc), instruction) from None
             elif opcode is Opcode.TASK_SCOPE_ENTER:
                 try:
                     scheduler.begin_scope(len(frames) - 1)
@@ -1721,6 +1945,13 @@ class VirtualMachine:
                 raise fault(f"Unsupported opcode {opcode!r}.", instruction)
 
             frame.ip = next_ip
+
+        if actor_system is not None and actor_definitions and not self._defer_actor_drain and not actor_system.is_running_handler:
+            try:
+                actor_system.run_until_idle(max_steps=max(1, self.max_steps - executed))
+                actor_system.raise_if_failed()
+            except (ActorExecutionError, ActorRuntimeError, TypeError, ValueError, CapabilityError) as exc:
+                raise fault(str(exc), module.main.instructions[-1]) from None
 
         heap.collect(runtime_roots())
         heap_statistics = heap.statistics()

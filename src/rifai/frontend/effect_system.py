@@ -328,6 +328,30 @@ class EffectAnalyzer:
 
         direct_effects: dict[str, set[str]] = {name: set() for name in units}
         call_edges: dict[str, set[str]] = {name: set() for name in units}
+        actor_effects_by_owner: dict[str, set[str]] = {}
+        actor_calls_by_owner: dict[str, set[str]] = {}
+        actor_entry_effects: set[str] = set()
+        actor_entry_calls: set[str] = set()
+        for expression_id, owner_name in semantic.actor_message_call_owners.items():
+            actor_method = semantic.actor_method_bindings.get(expression_id)
+            target_name = actor_method.function_name if actor_method is not None else None
+            if owner_name is None:
+                effects_for_owner = actor_entry_effects
+                calls_for_owner = actor_entry_calls
+            elif owner_name in units:
+                effects_for_owner = actor_effects_by_owner.setdefault(owner_name, set())
+                calls_for_owner = actor_calls_by_owner.setdefault(owner_name, set())
+            else:
+                # A message call whose owning function cannot be identified is
+                # conservatively treated as an entry-point dynamic capability.
+                actor_entry_effects.update(_DYNAMIC_EFFECTS)
+                continue
+            effects_for_owner.add("State")
+            if target_name and target_name in units:
+                calls_for_owner.add(target_name)
+            else:
+                effects_for_owner.update(_DYNAMIC_EFFECTS)
+
         indirect_call_targets: dict[
             int, tuple[tuple[str, ...], tuple[str, ...], bool]
         ] = {}
@@ -423,32 +447,12 @@ class EffectAnalyzer:
                     effects.add("State")
             return effects, calls
 
-        def collect_actor_dispatch_effects(root: ASTNode) -> tuple[set[str], set[str]]:
-            """Resolve actor message calls by the semantic binding's expression identity."""
-            node_ids = {
-                id(node)
-                for node in _walk_nodes(root, skip_lambdas=True)
-            }
-            effects: set[str] = set()
-            calls: set[str] = set()
-            for expression_id, actor_method in semantic.actor_method_bindings.items():
-                if expression_id not in node_ids:
-                    continue
-                effects.add("State")
-                target_name = actor_method.function_name
-                if not target_name or target_name not in units:
-                    effects.update(_DYNAMIC_EFFECTS)
-                else:
-                    calls.add(target_name)
-            return effects, calls
-
         for name, unit in units.items():
             effects, calls = scan_scope(unit.body, name)
-            actor_effects, actor_calls = collect_actor_dispatch_effects(unit.body)
             direct_effects[name].update(effects)
-            direct_effects[name].update(actor_effects)
+            direct_effects[name].update(actor_effects_by_owner.get(name, set()))
             call_edges[name].update(calls)
-            call_edges[name].update(actor_calls)
+            call_edges[name].update(actor_calls_by_owner.get(name, set()))
 
         main_root = Program(
             declarations=tuple(
@@ -468,7 +472,6 @@ class EffectAnalyzer:
             span=program.span,
         )
         entry_direct, entry_calls = scan_scope(main_root, None)
-        actor_entry_effects, actor_entry_calls = collect_actor_dispatch_effects(main_root)
         entry_direct.update(actor_entry_effects)
         entry_calls.update(actor_entry_calls)
 

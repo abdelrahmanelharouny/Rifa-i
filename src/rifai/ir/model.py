@@ -154,6 +154,7 @@ class IRModule:
         object.__setattr__(self, "functions", tuple(self.functions))
         object.__setattr__(self, "required_effects", tuple(sorted(set(self.required_effects))))
         object.__setattr__(self, "actor_definitions", tuple(self.actor_definitions))
+        object.__setattr__(self, "actor_definitions", tuple(self.actor_definitions))
         object.__setattr__(
             self,
             "declared_effects",

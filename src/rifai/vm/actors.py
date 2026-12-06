@@ -13,7 +13,7 @@ from enum import Enum
 import math
 from typing import Callable, Deque
 
-from rifai.vm.runtime import ArrayValue, ClosureValue, EnumValue, StructValue, TaskHandle
+from rifai.vm.runtime import ActorRef, ArrayValue, ClosureValue, EnumValue, StructValue, TaskHandle
 
 
 class ActorRuntimeError(RuntimeError):
@@ -52,18 +52,6 @@ class Sendability(str, Enum):
     COPIED = "copied"
     ACTOR_REFERENCE = "actor_reference"
     UNSENDABLE = "unsendable"
-
-
-@dataclass(frozen=True, slots=True, eq=False)
-class ActorRef:
-    """Opaque capability identifying one actor in one ActorSystem."""
-
-    _system_token: object = field(repr=False)
-    actor_id: int
-    name: str
-
-    def __repr__(self) -> str:
-        return f"<actor {self.name}#{self.actor_id}>"
 
 
 @dataclass(frozen=True, slots=True)
@@ -234,6 +222,7 @@ class ActorSystem:
         *,
         state: object = None,
         name: str | None = None,
+        actor_type: str | None = None,
     ) -> ActorRef:
         """Create an actor with a private copy of its initial state."""
         self._ensure_open()
@@ -243,6 +232,11 @@ class ActorSystem:
             name = f"actor-{self._next_actor_id}"
         if not isinstance(name, str) or not name or len(name) > 128:
             raise ValueError("Actor name must be a non-empty string of at most 128 characters.")
+        if actor_type is not None and (
+            not isinstance(actor_type, str) or not actor_type
+            or len(actor_type) > 128
+        ):
+            raise ValueError("actor_type must be a non-empty string of at most 128 characters, or None.")
         if self._active_actor_count() >= self.max_actors:
             raise ActorLimitError(f"Actor limit ({self.max_actors}) exceeded.")
 
@@ -252,7 +246,7 @@ class ActorSystem:
         cell = _ActorCell(actor_id, name, handler, owned_state)
         self._cells[actor_id] = cell
         self._order.append(actor_id)
-        return ActorRef(self._token, actor_id, name)
+        return ActorRef(self._token, actor_id, name, actor_type)
 
     def send(self, actor: ActorRef, message: object) -> int:
         """Enqueue a one-way message and return its monotonically increasing id."""
@@ -408,7 +402,7 @@ class ActorSystem:
         for cell in self._cells.values():
             if cell.status is ActorStatus.RUNNING:
                 self.stop(
-                    ActorRef(self._token, cell.actor_id, cell.name),
+                    ActorRef(self._token, cell.actor_id, cell.name, None),
                     graceful=graceful,
                 )
         if graceful:
@@ -599,6 +593,21 @@ class ActorSystem:
             return Sendability.IMMUTABLE
         return Sendability.COPIED
 
+
+    @property
+    def roots(self):
+        """Yield actor-owned values that must remain live while this system exists."""
+        for cell in self._cells.values():
+            yield cell.state
+            for envelope in cell.mailbox:
+                yield envelope.payload
+
+    def raise_if_failed(self) -> None:
+        """Raise the first actor failure observed while draining one-way messages."""
+        for cell in self._cells.values():
+            if cell.status is ActorStatus.FAILED:
+                assert cell.failure is not None
+                raise ActorExecutionError(cell.actor_id, cell.name, cell.failure)
 
     @property
     def statistics(self) -> ActorSystemStatistics:

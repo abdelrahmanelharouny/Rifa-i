@@ -493,10 +493,12 @@ let value = ask reader.load("private.txt");
     semantic = SemanticAnalyzer().analyze(specialized.program)
     assert semantic.is_valid, semantic.diagnostics
 
-    request_decl = next(
+    request_declarations = [
         item for item in specialized.program.declarations
         if isinstance(item, FunctionDeclaration) and item.name == "request"
-    )
+    ]
+    assert len(request_declarations) == 1
+    request_decl = request_declarations[0]
     actor_asks = [
         item for item in _walk_nodes(request_decl.body)
         if isinstance(item, ActorAskExpression)

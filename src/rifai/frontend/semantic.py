@@ -16,6 +16,11 @@ from rifai.frontend.ast_nodes import (
     CancelStatement,
     SpawnExpression,
     AwaitExpression,
+    ActorDeclaration,
+    ActorAskExpression,
+    ActorSendExpression,
+    MethodCallExpression,
+    ActorMethodDeclaration,
     Expression,
     ExpressionStatement,
     FunctionCallExpression,
@@ -56,6 +61,7 @@ from rifai.frontend.types import (
     ArrayType,
     FunctionType,
     TaskType,
+    ActorType,
     RifaiType,
     StaticType,
     UserDefinedType,
@@ -109,6 +115,9 @@ class SemanticResult:
     lambda_function_bindings: dict[int, FunctionSymbol]
     lambda_captures: dict[int, tuple[VariableSymbol, ...]]
     lambda_capture_sources: dict[int, tuple[VariableSymbol, ...]]
+    actor_spawn_bindings: dict[int, ActorDeclaration]
+    actor_method_bindings: dict[int, ActorMethodDeclaration]
+    actor_declarations: dict[str, ActorDeclaration]
     effect_analysis: object | None = None
 
     @property
@@ -156,6 +165,9 @@ class SemanticAnalyzer:
         self._current_function: FunctionSymbol | None = None
         self._struct_declarations: dict[str, StructDeclaration] = {}
         self._enum_declarations: dict[str, EnumDeclaration] = {}
+        self._actor_declarations: dict[str, ActorDeclaration] = {}
+        self._actor_spawn_bindings: dict[int, ActorDeclaration] = {}
+        self._actor_method_bindings: dict[int, ActorMethodDeclaration] = {}
         self._nominal_types: dict[str, UserDefinedType] = {}
         self._constructor_bindings: dict[int, StructDeclaration] = {}
         self._member_bindings: dict[int, StructField] = {}
@@ -186,6 +198,9 @@ class SemanticAnalyzer:
         self._current_function = None
         self._struct_declarations = {}
         self._enum_declarations = {}
+        self._actor_declarations = {}
+        self._actor_spawn_bindings = {}
+        self._actor_method_bindings = {}
         self._nominal_types = {}
         self._constructor_bindings = {}
         self._member_bindings = {}
@@ -249,6 +264,9 @@ class SemanticAnalyzer:
             lambda_function_bindings=dict(self._lambda_function_bindings),
             lambda_captures=dict(self._lambda_captures),
             lambda_capture_sources=dict(self._lambda_capture_sources),
+            actor_spawn_bindings=dict(self._actor_spawn_bindings),
+            actor_method_bindings=dict(self._actor_method_bindings),
+            actor_declarations=dict(self._actor_declarations),
         )
 
     @staticmethod

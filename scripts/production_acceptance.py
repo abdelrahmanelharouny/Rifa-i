@@ -458,6 +458,8 @@ def collect_findings(
         and "class ActorTransition" in actor_runtime
         and "def copy_for_transfer" in actor_runtime
         and "def classify_sendability" in actor_runtime
+        and "max_total_actors" in actor_runtime
+        and "def _retire" in actor_runtime
         and "ActorBackpressureError" in actor_runtime
         and "ActorStatus.FAILED" in actor_runtime
         and "ActorSystem" in actor_vm_exports
@@ -488,7 +490,7 @@ def collect_findings(
             "quality.phase56_actor_runtime_isolation",
             "PASS",
             "repository",
-            "Deterministic ActorSystem, actor AST/parser and static type checking, compiler-checked Sendable, actor-aware IR, bytecode v11 metadata/opcodes/verifier, VM actor handler execution, runtime isolation, Phase 56 runtime/language tests and docs are present; Native parallel execution remains out of scope.",
+            "Deterministic ActorSystem with concurrent/lifetime actor bounds and terminal-scheduler retirement, actor AST/parser and static type checking, compiler-checked Sendable, actor-aware IR, bytecode v11 metadata/opcodes/verifier, VM actor handler execution, runtime isolation, Phase 56 runtime/language tests and docs are present; Native parallel execution remains out of scope.",
         )
     else:
         add(

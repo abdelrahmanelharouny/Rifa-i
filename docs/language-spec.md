@@ -289,11 +289,11 @@ Array element types may be primitive values, structs, enums, or other arrays. Ex
 
 ## 8. Bytecode compatibility
 
-Generic functions, structs, and enums are specialized into ordinary concrete declarations before IR generation. Type constraints remain compile-time checks and add no runtime generic dispatch. Bytecode v7 adds `ARRAY_NEW_TYPED` for nested arrays and arrays containing nominal values; bytecode v8 adds closure metadata and the `MAKE_CLOSURE` / `CALL_INDIRECT` instructions; bytecode v9 adds inferred function-effect rows and entry-point effect requirements.
+Generic functions, structs, and enums are specialized into ordinary concrete declarations before IR generation. Type constraints remain compile-time checks and add no runtime generic dispatch. Bytecode v7 adds `ARRAY_NEW_TYPED` for nested arrays and arrays containing nominal values; bytecode v8 adds closure metadata and the `MAKE_CLOSURE` / `CALL_INDIRECT` instructions; bytecode v9 adds inferred function-effect rows and entry-point effect requirements; bytecode v10 adds task-function metadata and the structured-concurrency opcodes.
 
 Bytecode v5 introduced `STRUCT_NEW`, `FIELD_GET`, `FIELD_SET`, and unit `ENUM_NEW`. Bytecode v6 adds `ENUM_NEW_PAYLOAD`, `ENUM_IS`, and `ENUM_GET`. Bytecode v7 adds generic typed-array construction. Bytecode v8 stores each function's hidden `capture_types` after its explicit parameters; a function chunk's arity therefore equals the explicit parameter count plus the capture count. `MAKE_CLOSURE` consumes the declared capture values and creates a callable object; `CALL_INDIRECT` consumes a callable and its explicit arguments. Direct `CALL` cannot invoke a function body that requires hidden captures.
 
-The serializer, verifier, and VM accept versions 1–9. Versions 1–8 retain their original schema and remain readable; only v9 carries function and entry-point effect metadata. The compiler emits v9 modules by default.
+The serializer, verifier, and VM accept versions 1–10. Versions 1–9 retain their original schemas and remain readable; v9 carries function and entry-point effect metadata, while v10 adds the `is_task` function marker and `TASK_SCOPE_ENTER`, `TASK_SCOPE_EXIT`, `TASK_SPAWN`, `TASK_AWAIT`, and `TASK_CANCEL`. The compiler emits v10 modules by default.
 
 ## 9. Evaluation order and runtime limits
 
@@ -581,10 +581,13 @@ once selected by the scheduler. Cancelling a terminal task is harmless.
 Failure of an awaited task or a child being joined at scope exit propagates to
 the owning execution; pending siblings are cancelled while scopes unwind.
 
-The Python VM uses a deterministic FIFO scheduler. It runs task bodies
-serially, in queue order, at await and scope-join boundaries. It does not
-create operating-system threads or promise parallel execution. This is the
-current cooperative scheduling contract and makes execution order reproducible.
+The Python VM uses a deterministic per-scope FIFO scheduler. An await advances
+the ready queue of the awaited handle's owning scope, so earlier siblings in
+that scope complete first. Leaving a nested scope joins only its direct
+children; queued work owned by an ancestor scope remains under that ancestor's
+control. Task bodies run serially to completion when selected. The scheduler
+does not create operating-system threads or promise parallel execution; this
+cooperative contract makes execution order reproducible.
 
 Task function effect rows participate in ordinary effect inference. Spawned
 tasks inherit the same immutable, host-owned CapabilityPolicy as their
@@ -595,7 +598,7 @@ again when executing the task body.
 Task handles are runtime-only values. Bytecode v10 records which functions
 are task functions and permits Task<T> debugger-local type names. The
 serializer/verifier/VM continue to read bytecode versions 1–9 without changing
-their original schemas.
+their original schemas; newly compiled modules use v10.
 
 The Native C11 backend does not implement this runtime in Phase 55. It rejects
 task-bearing IR explicitly with NativeBackendUnsupported; it never emits

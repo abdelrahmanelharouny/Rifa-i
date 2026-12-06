@@ -25,6 +25,7 @@ from rifai.bytecode.module import (
     GENERIC_TYPES_FORMAT_VERSION,
     CLOSURES_FORMAT_VERSION,
     EFFECTS_FORMAT_VERSION,
+    TASKS_FORMAT_VERSION,
     DEBUG_INFO_FORMAT_VERSION,
     FORMAT_VERSION,
     FUNCTIONS_FORMAT_VERSION,
@@ -92,11 +93,19 @@ def _valid_versioned_type_name(
     supports_generic: bool,
     supports_closures: bool = False,
     supports_effects: bool = False,
+    supports_tasks: bool = False,
 ) -> bool:
     if not isinstance(value, str) or not value or len(value) > MAX_TYPE_NAME_CHARS:
         return False
     if value == "void":
         return False
+    if value.startswith("Task<") and value.endswith(">"):
+        inner = value[5:-1]
+        if not supports_tasks or not inner or inner.startswith("Task<"):
+            return False
+        return inner == "void" or _valid_versioned_type_name(
+            inner, supports_nominal, supports_generic, supports_closures, supports_effects, False
+        )
     if value in _ALLOWED_VALUE_TYPES:
         return True
     if supports_closures and value.startswith("fn("):
@@ -373,6 +382,7 @@ class BytecodeVerifier:
             GENERIC_TYPES_FORMAT_VERSION,
             CLOSURES_FORMAT_VERSION,
             EFFECTS_FORMAT_VERSION,
+            TASKS_FORMAT_VERSION,
         ):
             report(f"Unsupported bytecode version {module.format_version!r}.")
         if module.source_name is not None and not isinstance(module.source_name, str):
@@ -432,6 +442,10 @@ class BytecodeVerifier:
         supports_effects = (
             type(module.format_version) is int
             and module.format_version >= EFFECTS_FORMAT_VERSION
+        )
+        supports_tasks = (
+            type(module.format_version) is int
+            and module.format_version >= TASKS_FORMAT_VERSION
         )
         allowed_effects = {"ConsoleWrite", "FileRead", "FileWrite", "State"}
         if not isinstance(module.required_effects, tuple):
@@ -896,7 +910,7 @@ class BytecodeVerifier:
                             report("TASK_SPAWN cannot target a closure body.", instruction)
                             continue
                     elif opcode is Opcode.TASK_AWAIT:
-                        if operand == "void" or not _valid_versioned_type_name(operand, supports_nominal_types, supports_generic_types, supports_closures, supports_effects, False):
+                        if operand != "void" and not _valid_versioned_type_name(operand, supports_nominal_types, supports_generic_types, supports_closures, supports_effects, False):
                             report("TASK_AWAIT has an invalid task result type.", instruction)
                             continue
                 elif opcode is Opcode.HALT and not is_main:

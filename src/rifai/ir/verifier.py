@@ -529,6 +529,8 @@ class IRVerifier:
         elif opcode is Opcode.MAKE_CLOSURE:
             target = functions.get(operation.operand)
             if target is not None:
+                if target.is_task:
+                    report(f"MAKE_CLOSURE in block {block_id} cannot capture task function '{target.name}'.")
                 actual_signature = output_types[0] if output_types else None
                 parsed = _parse_function_signature(actual_signature or "")
                 if parsed is None:
@@ -595,6 +597,8 @@ class IRVerifier:
         elif opcode is Opcode.CALL:
             target = functions.get(operation.operand)
             if target is not None:
+                if target.is_task:
+                    report(f"CALL in block {block_id} cannot invoke task function '{target.name}' directly.")
                 for index, expected in enumerate(target.parameter_types):
                     check_input(index, expected)
                 check_output(target.return_type if target.return_type != "void" else None)
@@ -602,6 +606,26 @@ class IRVerifier:
                 # Built-in signatures are checked by the semantic analyzer;
                 # runtime validation remains mandatory for serialized bytecode.
                 pass
+        elif opcode is Opcode.TASK_SPAWN:
+            target = functions.get(operation.operand)
+            if target is None or not target.is_task:
+                report(f"TASK_SPAWN in block {block_id} must target a declared task function.")
+            else:
+                if target.capture_types:
+                    report(f"TASK_SPAWN in block {block_id} cannot target a closure body.")
+                for index, expected in enumerate(target.parameter_types):
+                    check_input(index, expected)
+                check_output(f"Task<{target.return_type}>")
+        elif opcode is Opcode.TASK_AWAIT:
+            if len(input_types) == 1:
+                check_input(0, f"Task<{operation.operand}>")
+            if operation.operand != "void":
+                check_output(operation.operand if isinstance(operation.operand, str) else None)
+        elif opcode is Opcode.TASK_CANCEL:
+            if len(input_types) == 1 and input_types[0] is not None and not (input_types[0].startswith("Task<") and input_types[0].endswith(">")):
+                report(f"TASK_CANCEL in block {block_id} requires a Task<T> handle.")
+        elif opcode in (Opcode.TASK_SCOPE_ENTER, Opcode.TASK_SCOPE_EXIT):
+            pass
         elif opcode is Opcode.STRUCT_NEW:
             type_name = operation.operand.split("|", 1)[0] if isinstance(operation.operand, str) else None
             check_output(type_name)
@@ -706,6 +730,23 @@ class IRVerifier:
                 report("CALL_INDIRECT has an invalid function signature.")
                 return None, None
             return len(parameters) + 1, 0 if return_type == "void" else 1
+        if opcode in (Opcode.TASK_SCOPE_ENTER, Opcode.TASK_SCOPE_EXIT):
+            return 0, 0
+        if opcode is Opcode.TASK_CANCEL:
+            return 1, 0
+        if opcode is Opcode.TASK_SPAWN:
+            target = functions.get(operation.operand) if isinstance(operation.operand, str) else None
+            if target is None or not target.is_task:
+                report("TASK_SPAWN references an unknown or non-task function.")
+                return None, 1
+            if target.capture_types:
+                report("TASK_SPAWN cannot target a closure body.")
+            return target.arity, 1
+        if opcode is Opcode.TASK_AWAIT:
+            if not isinstance(operation.operand, str) or not operation.operand:
+                report("TASK_AWAIT requires a result type operand.")
+                return None, None
+            return 1, 0 if operation.operand == "void" else 1
         if opcode is Opcode.CALL:
             target = functions.get(operation.operand) if isinstance(operation.operand, str) else None
             if target is not None:

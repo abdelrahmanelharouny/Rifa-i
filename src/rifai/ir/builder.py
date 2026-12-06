@@ -209,6 +209,17 @@ def _stack_effect(
             raise ValueError("Malformed function signature in CALL_INDIRECT.")
         parameter_types, result_type, _declared_effects = parsed
         return len(parameter_types) + 1, 1 if result_type != "void" else 0
+    if opcode in (Opcode.TASK_SCOPE_ENTER, Opcode.TASK_SCOPE_EXIT):
+        return 0, 0
+    if opcode is Opcode.TASK_CANCEL:
+        return 1, 0
+    if opcode is Opcode.TASK_SPAWN:
+        target = functions.get(instruction.operand)
+        if target is None or not target.is_task:
+            raise ValueError(f"Unknown task target '{instruction.operand}'.")
+        return target.arity, 1
+    if opcode is Opcode.TASK_AWAIT:
+        return 1, 0 if instruction.operand == "void" else 1
     if opcode is Opcode.CALL:
         target = functions.get(instruction.operand)
         if target is not None:
@@ -277,6 +288,7 @@ class BytecodeToIR:
                 local_metadata.get(function.name, {}),
                 function.capture_types,
                 function.effects,
+                function.is_task,
             )
             for function in module.functions
         )
@@ -300,6 +312,7 @@ class BytecodeToIR:
         local_metadata: dict[int, tuple[str, str]],
         capture_types: tuple[str, ...] = (),
         effects: tuple[str, ...] = (),
+        is_task: bool = False,
     ) -> IRFunction:
         graph = build_control_flow_graph(chunk)
         heights = self._block_entry_heights(chunk, graph, functions, return_type)
@@ -495,6 +508,7 @@ class BytecodeToIR:
             local_symbols=locals_,
             capture_types=capture_types,
             effects=effects,
+            is_task=is_task,
         )
 
     @staticmethod

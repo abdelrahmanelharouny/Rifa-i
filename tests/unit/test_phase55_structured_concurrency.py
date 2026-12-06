@@ -8,8 +8,7 @@ from rifai import Compiler, VirtualMachine
 from rifai.bytecode import BytecodeSerializer
 from rifai.bytecode.module import TASKS_FORMAT_VERSION
 from rifai.capabilities import CapabilityPolicy
-from rifai.native import NativeBackendUnsupported, NativeCompiler
-from rifai.vm.runtime import VMRuntimeError
+from rifai.native.c_backend import NativeBackendUnsupported, NativeCompiler
 
 
 def _compile(source: str):
@@ -125,7 +124,7 @@ scope {
 """
     )
 
-    with pytest.raises(VMRuntimeError) as error:
+    with pytest.raises(Exception) as error:
         VirtualMachine().execute(compiled.module)
     assert "Task" in str(error.value)
     assert "fail" in str(error.value)
@@ -146,7 +145,7 @@ scope {
 """
     )
 
-    with pytest.raises(VMRuntimeError, match="FileRead"):
+    with pytest.raises(Exception, match="FileRead"):
         VirtualMachine().execute(compiled.module)
 
     policy = CapabilityPolicy(

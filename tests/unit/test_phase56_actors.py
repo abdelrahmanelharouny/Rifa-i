@@ -83,6 +83,18 @@ def test_actor_references_are_transferable_only_inside_their_system() -> None:
     assert first.copy_for_transfer(target) is target
     assert first.ask(owner, "reference") is target
 
+    forged_name = ActorRef(
+        target._system_token, target.actor_id, "forged-name", target.actor_type
+    )
+    with pytest.raises(ActorIsolationError, match="identity or declared actor type"):
+        first.copy_for_transfer(forged_name)
+
+    forged_type = ActorRef(
+        target._system_token, target.actor_id, target.name, "ForeignWorker"
+    )
+    with pytest.raises(ActorIsolationError, match="identity or declared actor type"):
+        first.copy_for_transfer(forged_type)
+
     foreign = second.spawn(lambda state, message: message)
     assert not first.is_sendable(foreign)
     with pytest.raises(ActorIsolationError, match="foreign system reference"):

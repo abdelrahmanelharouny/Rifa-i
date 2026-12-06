@@ -89,6 +89,42 @@ def test_actor_references_are_transferable_only_inside_their_system() -> None:
         first.send(owner, foreign)
 
 
+def test_actor_references_inside_sendable_arrays_and_structs_are_type_checked() -> None:
+    first = ActorSystem()
+    second = ActorSystem()
+    worker = first.spawn(lambda state, message: message, actor_type="Worker")
+    foreign = second.spawn(lambda state, message: message, actor_type="Worker")
+
+    array = ArrayValue("Actor<Worker>", [worker])
+    copied_array = first.copy_for_transfer(array)
+    assert copied_array == array
+    assert copied_array is not array
+    assert copied_array.items[0] is worker
+
+    envelope = StructValue(
+        "Envelope",
+        {"target": "Actor<Worker>", "workers": "Actor<Worker>[]"},
+        {"target": worker, "workers": array},
+    )
+    copied_envelope = first.copy_for_transfer(envelope)
+    assert copied_envelope == envelope
+    assert copied_envelope is not envelope
+    assert copied_envelope.fields["target"] is worker
+    assert copied_envelope.fields["workers"] is not array
+    assert copied_envelope.fields["workers"].items[0] is worker
+
+    with pytest.raises(ActorIsolationError):
+        first.copy_for_transfer(ArrayValue("Actor<Worker>", [foreign]))
+    with pytest.raises(ActorIsolationError):
+        first.copy_for_transfer(
+            StructValue(
+                "Envelope",
+                {"target": "Actor<Worker>"},
+                {"target": foreign},
+            )
+        )
+
+
 def test_task_handles_closures_and_futures_are_not_sendable() -> None:
     system = ActorSystem()
     actor = system.spawn(lambda state, message: None)

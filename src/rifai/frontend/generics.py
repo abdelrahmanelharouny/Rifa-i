@@ -114,8 +114,7 @@ class GenericSpecializer:
                 self._custom_traits.add(declaration.name)
                 self._trait_declarations[declaration.name] = declaration
 
-        self._prepare_actors()
-        self._reserved_names = set(self._functions) | self._nominal_names | self._custom_traits | set(self._actors) | {function.name for function in self._actor_method_functions}
+        self._reserved_names = set(self._functions) | self._nominal_names | self._custom_traits | set(self._actors)
         for trait_name, trait_declaration in self._trait_declarations.items():
             if (
                 trait_name in self._functions
@@ -128,6 +127,10 @@ class GenericSpecializer:
                             f"Trait name '{trait_name}' conflicts with a reserved declaration or built-in constraint.")
             self._validate_trait_declaration(trait_declaration)
         self._register_trait_implementations(program)
+        # Actor message contracts depend on the complete Sendable registry.
+        # Register every explicit impl before validating message boundaries.
+        self._prepare_actors()
+        self._reserved_names.update(function.name for function in self._actor_method_functions)
 
         for declaration in program.declarations:
             if isinstance(declaration, FunctionDeclaration) and declaration.type_parameters:

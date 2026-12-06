@@ -6,7 +6,8 @@
 - Added bounded mailbox/system queues, message transfer budgets, graceful/immediate stop, actor failure propagation, and scheduler re-entry guards.
 - Added copy-isolated transfer validation for supported primitive and aggregate values; rejected task handles, closures, foreign actor references, cyclic graphs, and unknown host objects.
 - Added the compiler-checked Sendable marker capability: primitive by-value transfer, element-checked arrays, explicit aggregate opt-in, and recursive field/enum-payload validation.
-- Added Phase 56 runtime/compiler documentation and regression tests. Source-level actor declarations, actor-aware bytecode/VM integration, and Native parallel actors are not claimed by this release.
+- Added source-level actor declarations, typed message validation, actor-aware IR and Bytecode v11 metadata/opcodes, and VM execution through isolated actor mailboxes.
+- Added Phase 56 actor runtime/language tests and documentation. Native parallel actor execution remains outside this release.
 
 ## 0.56.0 — Phase 55: Structured Concurrency & Task Runtime
 

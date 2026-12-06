@@ -10,7 +10,7 @@ package and the VS Code extension.
 - Git tags use the exact prefix form `vX.Y.Z`, for example `v0.43.0`.
 - The Python package version and bytecode format version are independent.
   Phase 54 added bytecode v9 effect metadata. Phase 55 adds structured task
-  metadata in bytecode v11; the current source compiler emits v10, while the
+  metadata in bytecode v11; the current source compiler emits v11, while the
   serializer, verifier, and VM retain support for v1–v11. Versions 1–9 keep
   their original schemas. A package release must not bump the bytecode
   format unless the serialized contract actually changes.

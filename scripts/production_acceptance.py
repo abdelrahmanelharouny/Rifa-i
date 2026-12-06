@@ -501,15 +501,15 @@ def collect_findings(
     release_docs = _read(root, "docs/release-process.md") or ""
     freeze_ok = (
         "1.0 candidate feature freeze" in release_docs
-        and "bytecode v10" in release_docs.casefold()
-        and "v1–v10" in release_docs
+        and "bytecode v11" in release_docs.casefold()
+        and "v1–v11" in release_docs
         and "closed effect rows" in release_docs.casefold()
         and "structured concurrency" in release_docs.casefold()
     )
     if freeze_ok:
-        add("compatibility.feature_freeze", "PASS", "repository", "The post-Phase-55 1.0 candidate freeze documents closed effect rows, structured concurrency, Bytecode v10 emission, and v1–v10 reader compatibility.")
+        add("compatibility.feature_freeze", "PASS", "repository", "The post-Phase-56 1.0 candidate freeze documents closed effect rows, structured concurrency, actor isolation, Bytecode v11 emission, and v1–v11 reader compatibility.")
     else:
-        add("compatibility.feature_freeze", "FAIL", "repository", "The release documentation must retain the post-Phase-55 language/ABI freeze and Bytecode v10/v1–v10 compatibility policy.")
+        add("compatibility.feature_freeze", "FAIL", "repository", "The release documentation must retain the post-Phase-56 language/ABI freeze and Bytecode v11/v1–v11 compatibility policy.")
 
     for key, (variable, description) in ATTESTATIONS.items():
         if _is_attested(env, variable):

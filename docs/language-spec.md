@@ -626,3 +626,57 @@ is itself Sendable. Function/closure values, Task<T> handles, unresolved
 types, and recursive aggregate layouts are rejected. This is a compile-time
 capability check; the actor runtime repeats validation and copying at the
 actual host boundary. The marker declaration never disables runtime checks.
+
+
+## Actor model and message isolation (Phase 56)
+
+Actors are isolated runtime entities. An actor declaration defines private state
+and named message handlers. State fields require explicit literal defaults and
+are restricted in this phase to primitive values and primitive arrays. Actor
+state is copied into a private runtime value when an instance is created.
+
+~~~rifai
+actor Counter {
+    state value: int = 0;
+
+    fn add(self: Self, amount: int) -> int {
+        self.value = self.value + amount;
+        return self.value;
+    }
+
+    fn current(self: Self) -> int {
+        return self.value;
+    }
+}
+
+let counter: Actor<Counter> = spawn Counter();
+print(ask counter.add(5));
+send counter.add(3);
+print(ask counter.current());
+~~~
+
+spawn Counter() creates an isolated instance using declared defaults.
+send actor.message(...) appends a one-way message to its bounded FIFO
+mailbox. ask actor.message(...) waits for and returns a non-void reply.
+Actor handlers execute one message at a time to completion under deterministic
+round-robin scheduling. Messages accepted before graceful shutdown are drained.
+A failed handler transitions its actor to a terminal failed state and rejects
+queued requests for that actor.
+
+Every actor state, message argument, state replacement, and reply passes through
+Sendable validation and copy isolation. Primitive values and primitive arrays
+are transferable by value. User-defined aggregate types require explicit
+impl Sendable for Type; and recursive validation of all nested fields and
+enum payloads. Actor references are opaque capabilities restricted to the
+ActorSystem that created them. Task handles, closures, unknown host objects,
+cyclic values, and values outside transfer bounds are rejected.
+
+Synchronous ask from inside an actor handler is rejected to prevent
+scheduler re-entry and actor-to-actor blocking. Handlers may use send to
+enqueue work for another actor. The ActorSystem is deterministic, cooperative,
+and serial in this phase; no OS-thread parallel execution is implied.
+
+Bytecode v11 adds actor descriptors and the ACTOR_NEW, ACTOR_SEND, and
+ACTOR_ASK instructions. The reader remains backward-compatible with v1
+through v11 bytecode. The Native backend does not execute actor operations in
+this phase and must reject actor-bearing IR explicitly.

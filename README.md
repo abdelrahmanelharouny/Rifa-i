@@ -533,10 +533,11 @@ with ActorSystem(max_mailbox_size=128) as actors:
     print(actors.ask(ref, 42))
 ~~~
 
-This is currently a Python host-embedding API; source-level actor declarations
-and actor-aware bytecode/VM integration are not yet implemented, and the
-runtime does not create OS threads. The compiler does provide a built-in
-Sendable capability for generic bounds and explicit aggregate opt-in:
+The ActorSystem is also wired into the Rifa'i language, IR, Bytecode v11 and
+VM. Source code can declare actors, spawn instances, and send or ask for
+messages. The execution model is deterministic and cooperative; it does not
+create OS threads. The compiler provides a built-in Sendable capability for
+generic bounds and explicit aggregate opt-in:
 
 ~~~rifai
 struct Point { x: int, y: int, }

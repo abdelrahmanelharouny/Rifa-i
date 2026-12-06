@@ -65,3 +65,18 @@ proven Sendable trait derivation, actor-aware IR/bytecode, VM execution of
 Rifa'i actor handlers, debugger integration, or Native C11 actor execution.
 The ActorSystem is a host-embedding runtime API. This is a deliberate and
 visible boundary; no source-language support or native parallelism is claimed.
+
+
+## Language integration update
+
+The actor model is now connected to the source language and VM:
+
+- Rifa'i source supports actor declarations, private state fields, actor message handlers, spawn ActorName(), send actor.message(...), and ask actor.message(...).
+- Semantic analysis binds Actor types and message signatures, validates arguments and responses, rejects task handles at message boundaries, rejects void ask, and rejects nested synchronous asks inside actor handlers.
+- Generic specialization materializes private actor state layouts and generated VM handler functions, requiring Sendable state, message arguments, and responses.
+- IR carries actor descriptors and effectful actor operations; Bytecode v11 stores actor metadata and ACTOR_NEW, ACTOR_SEND, and ACTOR_ASK.
+- The bytecode verifier checks actor metadata against handler signatures and validates every actor opcode.
+- The VM owns an ActorSystem, creates independent actor state, snapshots state for every handler invocation, commits state only after successful execution, preserves FIFO mailbox behavior, and drains one-way messages at the outer execution boundary.
+- Actor references carry a runtime actor type and an ActorSystem capability identity. Child task and actor VMs share the owning ActorSystem safely.
+
+**Native parallel execution is out of scope for Phase 56.** The current VM actor scheduler is deterministic, cooperative, and serial. The Native backend must explicitly reject actor operations; worker-thread execution belongs to the following roadmap phase.

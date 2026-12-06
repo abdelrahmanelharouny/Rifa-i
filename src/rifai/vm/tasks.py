@@ -334,7 +334,17 @@ class TaskScheduler:
                 self._try_finalize(record)
                 return
             if record.cancelled_requested:
-                self._request_completion(record, TaskState.CANCELLED, _NO_VALUE, None)
+                cleanup_error = None
+                if record.coroutine is not None:
+                    try:
+                        record.coroutine.close()
+                    except BaseException as error:
+                        cleanup_error = error
+                if cleanup_error is None:
+                    self._request_completion(record, TaskState.CANCELLED, _NO_VALUE, None)
+                else:
+                    self._request_completion(record, TaskState.FAILED, _NO_VALUE, cleanup_error)
+                    self._cancel_after_failure(record)
                 return
             if not record.started:
                 record.started = True

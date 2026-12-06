@@ -210,14 +210,14 @@ class SemanticAnalyzer:
         for struct in self._struct_declarations.values():
             for field in struct.fields:
                 field_type = self._resolve_type(field.type_annotation.name)
-                if field_type is None or field_type is RifaiType.VOID:
+                if field_type is None or field_type is RifaiType.VOID or self._contains_task_type(field_type):
                     self._error(field.type_annotation.span,
                                 f"Unknown or invalid field type '{field.type_annotation.name}'.")
         for enum in self._enum_declarations.values():
             for variant in enum.variants:
                 for payload_type in variant.payload_types:
                     resolved = self._resolve_type(payload_type.name)
-                    if resolved is None or resolved is RifaiType.VOID:
+                    if resolved is None or resolved is RifaiType.VOID or self._contains_task_type(resolved):
                         self._error(payload_type.span,
                                     f"Unknown or invalid payload type '{payload_type.name}'.")
         self._collect_function_signatures(program)
@@ -317,6 +317,16 @@ class SemanticAnalyzer:
                     self._error(declaration.span, f"Enum '{name}' must declare at least one variant.")
                 self._enum_declarations[name] = declaration
                 self._nominal_types[name] = UserDefinedType(name, "enum")
+
+    @staticmethod
+    def _contains_task_type(value: StaticType | None) -> bool:
+        if isinstance(value, TaskType):
+            return True
+        if isinstance(value, ArrayType):
+            return SemanticAnalyzer._contains_task_type(value.element_type)
+        if isinstance(value, FunctionType):
+            return any(SemanticAnalyzer._contains_task_type(item) for item in value.parameter_types) or SemanticAnalyzer._contains_task_type(value.return_type)
+        return False
 
     def _resolve_type(self, name: str) -> StaticType | None:
         resolved = type_from_name(name)
@@ -589,6 +599,8 @@ class SemanticAnalyzer:
             for argument in call.arguments:
                 self._analyze_expression(argument)
             return RifaiType.ERROR
+        if self._current_function is symbol:
+            self._error(call.span, "A task function cannot spawn itself directly; use a distinct child task function.")
         previous = self._allow_task_call
         self._allow_task_call = True
         try:
@@ -603,6 +615,9 @@ class SemanticAnalyzer:
             if stmt.type_annotation is not None
             else None
         )
+        if declared_type is not None and self._contains_task_type(declared_type) and not isinstance(declared_type, TaskType):
+            self._error(stmt.type_annotation.span if stmt.type_annotation is not None else stmt.span, "Task handles cannot be nested inside arrays or callable types.")
+            declared_type = RifaiType.ERROR
         if stmt.type_annotation is not None and declared_type is None:
             self._error(
                 stmt.type_annotation.span,
@@ -707,6 +722,9 @@ class SemanticAnalyzer:
             stmt.value,
             expected_type=symbol.rifai_type if is_array_type(symbol.rifai_type) else None,
         )
+        if self._contains_task_type(symbol.rifai_type) or self._contains_task_type(value_type):
+            self._error(stmt.value.span, "Task handles cannot be reassigned or moved into another variable; initialize them directly from 'spawn'.")
+            return
         if (
             not is_error_type(symbol.rifai_type)
             and not is_error_type(value_type)
@@ -736,6 +754,8 @@ class SemanticAnalyzer:
             stmt.value,
             expected_type=element_type,
         )
+        if self._contains_task_type(element_type) or self._contains_task_type(value_type):
+            self._error(stmt.value.span, "Task handles cannot be stored in arrays.")
         if (
             element_type is not None
             and not is_error_type(value_type)
@@ -749,6 +769,8 @@ class SemanticAnalyzer:
     def _analyze_member_assignment(self, stmt: MemberAssignmentStatement) -> None:
         member_type = self._member_type(stmt.object, stmt.name, stmt.name_token, id(stmt))
         value_type = self._analyze_expression(stmt.value)
+        if self._contains_task_type(member_type) or self._contains_task_type(value_type):
+            self._error(stmt.value.span, "Task handles cannot be stored in struct fields.")
         if not is_error_type(member_type) and not is_error_type(value_type) and member_type != value_type:
             self._error(stmt.value.span,
                         f"Field '{stmt.name}' expects '{member_type.value}', got '{value_type.value}'.")
@@ -1145,6 +1167,9 @@ class SemanticAnalyzer:
             for item in expr.elements
         ]
         first_type = element_types[0]
+        if any(self._contains_task_type(item) for item in element_types):
+            self._error(expr.span, "Task handles cannot be stored in arrays.")
+            return RifaiType.ERROR
         inferred_array = (
             array_type_for(first_type)
             if not is_error_type(first_type) and first_type is not RifaiType.VOID
@@ -1226,6 +1251,9 @@ class SemanticAnalyzer:
 
     def _capture_if_needed(self, symbol: VariableSymbol) -> VariableSymbol:
         """Forward an outer symbol through every intervening closure environment."""
+        if self._contains_task_type(symbol.rifai_type):
+            self._error(symbol.declaration_span, "Task handles cannot be captured by closures.")
+            return symbol
         if not self._lambda_contexts or symbol.is_global:
             return symbol
         captured = symbol

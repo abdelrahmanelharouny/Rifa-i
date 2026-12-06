@@ -47,11 +47,14 @@ tasks.
 
 ## Scheduling order
 
-The scheduler is FIFO and cooperative at task boundaries. It runs a selected
-task body to completion, then records its result or failure. An await may run
-earlier queued siblings first to preserve FIFO order. Scope exit drains
-remaining children in queue order. This is deterministic serial scheduling,
-not time-slicing or operating-system concurrency.
+Each lexical scope schedules its direct children in FIFO order. An await
+advances the ready queue of the awaited handle's owning scope, so earlier
+siblings in that scope complete first. Leaving a nested scope joins only that
+scope's direct children; it does not implicitly run queued tasks owned by an
+ancestor scope. The parent scope remains responsible for its own queue when
+it is awaited or closed. A selected task body runs to completion before the
+next task starts. This is deterministic serial scheduling, not time-slicing
+or operating-system concurrency.
 
 ## Cancellation and failure
 

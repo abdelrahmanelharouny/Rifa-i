@@ -458,3 +458,56 @@ print(await pending);
         source_name="phase56-actor-formatting.rif",
     )
     assert compiled.is_success, compiled.diagnostics
+
+
+
+def test_actor_message_effects_flow_into_caller_and_bytecode_metadata() -> None:
+    compiled = Compiler(optimize=False).compile(
+        """
+actor Reader {
+    state reads: int = 0;
+    fn load(self: Self, path: string) -> string {
+        return read_text(path);
+    }
+}
+fn request(reader: Actor<Reader>, path: string) -> string {
+    return ask reader.load(path);
+}
+let reader = spawn Reader();
+let value = ask reader.load("private.txt");
+""",
+        source_name="actor-effect-propagation.rif",
+    )
+    assert compiled.is_success, compiled.diagnostics
+    assert compiled.module is not None
+
+    request = next(item for item in compiled.module.functions if item.name == "request")
+    assert {"FileRead", "State"}.issubset(set(request.effects))
+
+    actor = compiled.module.actor_definitions[0]
+    assert {"FileRead"}.issubset(set(actor.methods[0].effects))
+    assert "FileRead" in compiled.module.required_effects
+
+
+def test_actor_message_effects_cannot_escape_caller_effect_contract() -> None:
+    source = """
+actor Reader {
+    state reads: int = 0;
+    fn load(self: Self, path: string) -> string {
+        return read_text(path);
+    }
+}
+fn request(reader: Actor<Reader>, path: string) -> string !{State} {
+    return ask reader.load(path);
+}
+"""
+    result = Compiler(optimize=False).compile(
+        source,
+        source_name="actor-effect-contract.rif",
+    )
+    assert not result.is_success
+    assert any(
+        "Effect contract violation in 'request'" in item.message
+        and "FileRead" in item.message
+        for item in result.diagnostics
+    )

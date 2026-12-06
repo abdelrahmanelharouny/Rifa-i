@@ -107,14 +107,15 @@ actor Worker {
 }
 actor Forwarder {
     state calls: int = 0;
-    fn forward(self: Self, target: Actor<Worker>, value: int) -> void {
+    fn forward(self: Self, target: Actor<Worker>, value: int) -> int {
         self.calls = self.calls + 1;
         send target.add(value);
+        return self.calls;
     }
 }
 let worker = spawn Worker();
 let forwarder = spawn Forwarder();
-send forwarder.forward(worker, 17);
+print(ask forwarder.forward(worker, 17));
 print(ask worker.current());
 """
     )
@@ -225,7 +226,7 @@ def test_actor_handler_failure_is_propagated_after_one_way_send() -> None:
 actor Fragile {
     state count: int = 0;
     fn fail(self: Self) -> int {
-        return 1 / 0;
+        return 1 % 0;
     }
 }
 let worker = spawn Fragile();

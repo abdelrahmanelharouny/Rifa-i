@@ -367,7 +367,7 @@ class ASTToIR:
             main=main,
             functions=tuple(functions),
             source_name=source_name,
-            format_version=ACTORS_FORMAT_VERSION if actor_definitions else TASKS_FORMAT_VERSION,
+            format_version=FORMAT_VERSION,
             debug_info=debug_info,
             requires_materialized_values=True,
             required_effects=effect_analysis.entry_effects,

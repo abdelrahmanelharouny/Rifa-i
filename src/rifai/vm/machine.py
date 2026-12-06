@@ -871,7 +871,7 @@ class VirtualMachine:
             captured: list[RuntimeValue] = []
 
             def capture_result(snapshot: InstructionSnapshot) -> None:
-                if result_slot is None or snapshot.frame_name != "<task-entry>" or snapshot.instruction.opcode is not Opcode.HALT:
+                if result_slot is None or snapshot.frame_name != "<main>" or snapshot.instruction.opcode is not Opcode.HALT:
                     return
                 local = snapshot.frames[-1].locals[result_slot]
                 if local.initialized and local.value is not None:
@@ -884,7 +884,7 @@ class VirtualMachine:
                 task_module,
                 initial_globals=child_globals,
                 on_instruction=capture_result,
-                debug_symbols={"<task-entry>": {0: ("_rifai_task_result", target.return_type)}} if result_slot is not None else None,
+                debug_symbols={"<main>": {0: ("_rifai_task_result", target.return_type)}} if result_slot is not None else None,
             )
             executed += result.instructions_executed
             for name, value in result.globals.items():

@@ -36,8 +36,8 @@ classification, transfer rejection, and request/reply failure semantics.
 The previous final-head CI run (commit c5fa0fc) passed 768 tests on Python
 3.11, 3.12, 3.13, and 3.14; Windows Native runtime tests, deterministic
 fuzzing, production acceptance, VSIX packaging, and wheel/sdist build plus
-isolated installation also passed. The compiler Sendable addition is newer
-than that run and must pass its own CI before it can be described as validated.
+isolated installation also passed. The final post-Sendable CI run is recorded below after the compiler checks,
+acceptance gate, and runtime changes are all validated on one commit.
 
 ## Explicit gaps
 

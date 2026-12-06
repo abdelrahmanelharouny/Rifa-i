@@ -5,7 +5,8 @@
 - Added a deterministic cooperative ActorSystem host API with opaque actor references, FIFO mailboxes, round-robin scheduling, request/reply futures, and explicit lifecycle handling.
 - Added bounded mailbox/system queues, message transfer budgets, graceful/immediate stop, actor failure propagation, and scheduler re-entry guards.
 - Added copy-isolated transfer validation for supported primitive and aggregate values; rejected task handles, closures, foreign actor references, cyclic graphs, and unknown host objects.
-- Added Phase 56 runtime documentation and regression tests. Source-level actor declarations, compiler-proven Sendable, actor bytecode, and Native parallel actors are not claimed by this release.
+- Added the compiler-checked Sendable marker capability: primitive by-value transfer, element-checked arrays, explicit aggregate opt-in, and recursive field/enum-payload validation.
+- Added Phase 56 runtime/compiler documentation and regression tests. Source-level actor declarations, actor-aware bytecode/VM integration, and Native parallel actors are not claimed by this release.
 
 ## 0.56.0 — Phase 55: Structured Concurrency & Task Runtime
 

@@ -533,7 +533,19 @@ with ActorSystem(max_mailbox_size=128) as actors:
     print(actors.ask(ref, 42))
 ~~~
 
-This is currently a Python host-embedding API. The compiler does not yet parse
-actor declarations or derive a source-level Sendable trait, and the actor
-runtime does not create OS threads. See docs/actor-model.md for supported
-semantics and explicit boundaries.
+This is currently a Python host-embedding API; source-level actor declarations
+and actor-aware bytecode/VM integration are not yet implemented, and the
+runtime does not create OS threads. The compiler does provide a built-in
+Sendable capability for generic bounds and explicit aggregate opt-in:
+
+~~~rifai
+struct Point { x: int, y: int, }
+impl Sendable for Point;
+
+fn transfer<T: Sendable>(value: T) -> T { return value; }
+~~~
+
+Aggregate opt-in is rejected unless every nested field or enum payload is
+Sendable. The runtime still validates and copies every actual transfer.
+See docs/actor-model.md and docs/language-spec.md for the supported semantics
+and explicit boundaries.

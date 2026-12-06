@@ -145,7 +145,7 @@ def type_from_name(name: str) -> StaticType | None:
         return direct
     if name.startswith("Task<") and name.endswith(">"):
         inner = type_from_name(name[5:-1])
-        if inner is not None and inner not in (RifaiType.VOID, RifaiType.ERROR) and not isinstance(inner, TaskType):
+        if inner is not None and inner is not RifaiType.ERROR and not isinstance(inner, TaskType):
             return TaskType(inner)
         return None
     if name.startswith("fn("):

@@ -320,4 +320,6 @@ def format_value(value: RuntimeValue) -> str:
         return f"{value.type_name}.{value.variant}"
     if isinstance(value, ClosureValue):
         return f"<closure {value.signature}>"
+    if isinstance(value, TaskHandle):
+        return repr(value)
     return str(value)

@@ -98,7 +98,7 @@ class TaskScheduler:
     ) -> object:
         self._assert_owned_and_active(handle)
         while handle.state not in (TaskStatus.SUCCEEDED, TaskStatus.FAILED, TaskStatus.CANCELLED):
-            next_task = self._next_runnable()
+            next_task = self._next_runnable(handle.owner_scope_id)
             if next_task is None:
                 raise RuntimeError("Task scheduler reached a deadlock: no runnable child remains.")
             self._run(next_task, runner)

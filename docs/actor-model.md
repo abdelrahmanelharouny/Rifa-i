@@ -67,8 +67,9 @@ that created them.
 The VM checks transfers again at runtime. Messages, state snapshots,
 replacement state, and replies are copied at each boundary. Sender-side
 mutation after \`send\` therefore cannot modify the queued message or the
-receiver's state. Runtime limits bound actor count, mailbox depth, global
-queued messages, nesting depth, item count, string/byte size, and integer size.
+receiver's state. Runtime limits bound concurrent and lifetime actor count,
+mailbox depth, global queued messages, nesting depth, item count, string/byte
+size, and integer size.
 Malformed schemas, cycles, foreign actor capabilities, unknown host objects,
 and transfer-budget violations fail closed.
 
@@ -106,8 +107,13 @@ signatures, actor references, message arity, and opcode operands. The reader
 continues to accept bytecode v1 through v11.
 
 The VM's heap-root walk includes ActorSystem-owned state and queued message
-payloads. Instruction-level debug snapshots expose actor ID, declared actor
-type, lifecycle status, and mailbox size without exposing private actor state.
+payloads. The scheduler retains only live actors in its round-robin queue; terminal
+actors are removed from scheduling while their opaque identity/status records remain
+available for existing ActorRefs. \`ActorSystem\` also bounds lifetime actor creation
+with \`max_total_actors\` (default 65,536), separately from the concurrent \`max_actors\`
+limit (default 1,024), preventing unbounded tombstone growth in long-running hosts.
+Instruction-level debug snapshots expose actor ID, declared actor type, lifecycle
+status, and mailbox size without exposing private actor state.
 The Bytecode disassembler lists actor state layouts and message signatures.
 
 ## Native backend boundary

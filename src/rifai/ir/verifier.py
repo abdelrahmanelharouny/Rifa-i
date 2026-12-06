@@ -629,6 +629,34 @@ class IRVerifier:
                 # Built-in signatures are checked by the semantic analyzer;
                 # runtime validation remains mandatory for serialized bytecode.
                 pass
+        elif opcode is Opcode.ACTOR_NEW:
+            actor = next((item for item in module.actor_definitions if item.name == operation.operand), None)
+            if actor is None:
+                report(f"ACTOR_NEW in block {block_id} references an unknown actor.")
+            check_output(f"Actor<{operation.operand}>")
+        elif opcode in (Opcode.ACTOR_SEND, Opcode.ACTOR_ASK):
+            parts = operation.operand.split("|", 2) if isinstance(operation.operand, str) else ()
+            if len(parts) != 3 or not parts[2].isdigit():
+                report(f"{opcode.value} in block {block_id} has invalid actor message metadata.")
+            else:
+                actor_name, method_name, count_text = parts
+                actor = next((item for item in module.actor_definitions if item.name == actor_name), None)
+                method = next((item for item in actor.methods if item.name == method_name), None) if actor else None
+                if actor is None or method is None:
+                    report(f"{opcode.value} in block {block_id} references an unknown actor message.")
+                else:
+                    count = int(count_text)
+                    if count != len(method.parameter_types) or len(input_types) != count + 1:
+                        report(f"{opcode.value} in block {block_id} has an actor message arity mismatch.")
+                    check_input(0, f"Actor<{actor_name}>")
+                    for index, expected in enumerate(method.parameter_types, start=1):
+                        check_input(index, expected)
+                    if opcode is Opcode.ACTOR_ASK:
+                        if method.return_type == "void":
+                            report(f"ACTOR_ASK in block {block_id} cannot target a void handler.")
+                        check_output(method.return_type)
+                    elif method.return_type == "void":
+                        check_output(None)
         elif opcode is Opcode.TASK_SPAWN:
             target = functions.get(operation.operand)
             if target is None or not target.is_task:
@@ -753,6 +781,27 @@ class IRVerifier:
                 report("CALL_INDIRECT has an invalid function signature.")
                 return None, None
             return len(parameters) + 1, 0 if return_type == "void" else 1
+        if opcode is Opcode.ACTOR_NEW:
+            if not isinstance(operation.operand, str) or not operation.operand:
+                report("ACTOR_NEW requires an actor name.")
+            elif not any(item.name == operation.operand for item in module.actor_definitions):
+                report(f"ACTOR_NEW references unknown actor '{operation.operand}'.")
+            return 0, 1
+        if opcode in (Opcode.ACTOR_SEND, Opcode.ACTOR_ASK):
+            parts = operation.operand.split("|", 2) if isinstance(operation.operand, str) else ()
+            if len(parts) != 3 or not parts[0] or not parts[1] or not parts[2].isdigit():
+                report(f"{opcode.value} requires ActorName|method|argument-count metadata.")
+                return None, None
+            actor = next((item for item in module.actor_definitions if item.name == parts[0]), None)
+            method = next((item for item in actor.methods if item.name == parts[1]), None) if actor else None
+            count = int(parts[2])
+            if method is None or count != len(method.parameter_types) or count > 256:
+                report(f"{opcode.value} references an unknown actor message or invalid argument count.")
+                return None, None
+            if opcode is Opcode.ACTOR_ASK and method.return_type == "void":
+                report("ACTOR_ASK cannot target a void actor message.")
+                return None, None
+            return count + 1, 1 if opcode is Opcode.ACTOR_ASK else 0
         if opcode in (Opcode.TASK_SCOPE_ENTER, Opcode.TASK_SCOPE_EXIT):
             return 0, 0
         if opcode is Opcode.TASK_CANCEL:

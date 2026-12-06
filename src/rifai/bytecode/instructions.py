@@ -75,6 +75,11 @@ class Opcode(str, Enum):
     TASK_AWAIT = "TASK_AWAIT"
     TASK_CANCEL = "TASK_CANCEL"
 
+    # Isolated actor instances and message dispatch (bytecode v11).
+    ACTOR_NEW = "ACTOR_NEW"
+    ACTOR_SEND = "ACTOR_SEND"
+    ACTOR_ASK = "ACTOR_ASK"
+
     HALT = "HALT"
 
 
@@ -111,7 +116,7 @@ _INTEGER_OPERAND_OPCODES = frozenset(
     }
 )
 _STRING_OPERAND_OPCODES = frozenset(
-    {Opcode.LOAD_GLOBAL, Opcode.STORE_GLOBAL, Opcode.CALL, Opcode.STRUCT_NEW, Opcode.FIELD_GET, Opcode.FIELD_SET, Opcode.ENUM_NEW, Opcode.ENUM_NEW_PAYLOAD, Opcode.ENUM_IS, Opcode.ENUM_GET, Opcode.ARRAY_NEW_TYPED, Opcode.MAKE_CLOSURE, Opcode.CALL_INDIRECT, Opcode.TASK_SPAWN, Opcode.TASK_AWAIT}
+    {Opcode.LOAD_GLOBAL, Opcode.STORE_GLOBAL, Opcode.CALL, Opcode.STRUCT_NEW, Opcode.FIELD_GET, Opcode.FIELD_SET, Opcode.ENUM_NEW, Opcode.ENUM_NEW_PAYLOAD, Opcode.ENUM_IS, Opcode.ENUM_GET, Opcode.ARRAY_NEW_TYPED, Opcode.MAKE_CLOSURE, Opcode.CALL_INDIRECT, Opcode.TASK_SPAWN, Opcode.TASK_AWAIT, Opcode.ACTOR_NEW, Opcode.ACTOR_SEND, Opcode.ACTOR_ASK}
 )
 
 

@@ -16,6 +16,11 @@ from rifai.frontend.ast_nodes import (
     CancelStatement,
     SpawnExpression,
     AwaitExpression,
+    ActorDeclaration,
+    ActorAskExpression,
+    ActorSendExpression,
+    MethodCallExpression,
+    ActorMethodDeclaration,
     Expression,
     ExpressionStatement,
     FunctionCallExpression,
@@ -56,6 +61,7 @@ from rifai.frontend.types import (
     ArrayType,
     FunctionType,
     TaskType,
+    ActorType,
     RifaiType,
     StaticType,
     UserDefinedType,
@@ -109,6 +115,9 @@ class SemanticResult:
     lambda_function_bindings: dict[int, FunctionSymbol]
     lambda_captures: dict[int, tuple[VariableSymbol, ...]]
     lambda_capture_sources: dict[int, tuple[VariableSymbol, ...]]
+    actor_spawn_bindings: dict[int, ActorDeclaration]
+    actor_method_bindings: dict[int, ActorMethodDeclaration]
+    actor_declarations: dict[str, ActorDeclaration]
     effect_analysis: object | None = None
 
     @property
@@ -156,6 +165,9 @@ class SemanticAnalyzer:
         self._current_function: FunctionSymbol | None = None
         self._struct_declarations: dict[str, StructDeclaration] = {}
         self._enum_declarations: dict[str, EnumDeclaration] = {}
+        self._actor_declarations: dict[str, ActorDeclaration] = {}
+        self._actor_spawn_bindings: dict[int, ActorDeclaration] = {}
+        self._actor_method_bindings: dict[int, ActorMethodDeclaration] = {}
         self._nominal_types: dict[str, UserDefinedType] = {}
         self._constructor_bindings: dict[int, StructDeclaration] = {}
         self._member_bindings: dict[int, StructField] = {}
@@ -186,6 +198,9 @@ class SemanticAnalyzer:
         self._current_function = None
         self._struct_declarations = {}
         self._enum_declarations = {}
+        self._actor_declarations = {}
+        self._actor_spawn_bindings = {}
+        self._actor_method_bindings = {}
         self._nominal_types = {}
         self._constructor_bindings = {}
         self._member_bindings = {}
@@ -249,6 +264,9 @@ class SemanticAnalyzer:
             lambda_function_bindings=dict(self._lambda_function_bindings),
             lambda_captures=dict(self._lambda_captures),
             lambda_capture_sources=dict(self._lambda_capture_sources),
+            actor_spawn_bindings=dict(self._actor_spawn_bindings),
+            actor_method_bindings=dict(self._actor_method_bindings),
+            actor_declarations=dict(self._actor_declarations),
         )
 
     @staticmethod
@@ -284,7 +302,13 @@ class SemanticAnalyzer:
     def _collect_type_declarations(self, program: Program) -> None:
         """Register all nominal types before resolving any function signatures."""
         for declaration in program.declarations:
-            if isinstance(declaration, StructDeclaration):
+            if isinstance(declaration, ActorDeclaration):
+                name = declaration.name
+                if name in self._actor_declarations or name in self._nominal_types or type_from_name(name) is not None or name in _BUILTIN_FUNCTIONS:
+                    self._error(SourceSpan.from_token(declaration.name_token), f"Duplicate or reserved actor name '{name}'.")
+                    continue
+                self._actor_declarations[name] = declaration
+            elif isinstance(declaration, StructDeclaration):
                 name = declaration.name
                 if name in self._nominal_types or type_from_name(name) is not None or name in _BUILTIN_FUNCTIONS:
                     self._error(SourceSpan.from_token(declaration.name_token),
@@ -336,6 +360,9 @@ class SemanticAnalyzer:
                 return resolved
             result = self._resolve_function_type(name)
             return None if result is not None and self._contains_task_type(result) else result
+        if name.startswith("Actor<") and name.endswith(">"):
+            actor_name = name[6:-1]
+            return ActorType(actor_name) if actor_name in self._actor_declarations else None
         if name.startswith("fn("):
             return self._resolve_function_type(name)
         if name.endswith("[]"):
@@ -591,9 +618,17 @@ class SemanticAnalyzer:
             self._error(stmt.span, "Nested function declarations are not allowed.")
 
     def _analyze_spawn_expression(self, expression: SpawnExpression) -> StaticType:
-        if self._task_scope_depth == 0:
-            self._error(expression.span, "'spawn' is only allowed inside a task scope.")
         call = expression.call
+        actor = self._actor_declarations.get(call.callee)
+        if actor is not None:
+            if call.arguments:
+                self._error(call.span, f"Actor '{actor.name}' currently has no constructor parameters; state uses declared defaults.")
+                for argument in call.arguments:
+                    self._analyze_expression(argument)
+            self._actor_spawn_bindings[id(call)] = actor
+            return ActorType(actor.name)
+        if self._task_scope_depth == 0:
+            self._error(expression.span, "'spawn' is only allowed inside a task scope for task functions.")
         symbol = self._symbol_table.resolve(call.callee)
         if not isinstance(symbol, FunctionSymbol) or not symbol.is_task:
             self._error(call.span, "'spawn' requires a call to a function declared with 'task fn'.")
@@ -917,6 +952,11 @@ class SemanticAnalyzer:
             )
         elif isinstance(expr, SpawnExpression):
             result_type = self._analyze_spawn_expression(expr)
+        elif isinstance(expr, ActorAskExpression):
+            result_type = self._analyze_actor_message(expr.call, expects_reply=True)
+        elif isinstance(expr, ActorSendExpression):
+            self._analyze_actor_message(expr.call, expects_reply=False)
+            result_type = RifaiType.VOID
         elif isinstance(expr, AwaitExpression):
             if self._task_scope_depth == 0:
                 self._error(expr.span, "'await' is only allowed inside a task scope.")
@@ -985,6 +1025,53 @@ class SemanticAnalyzer:
 
         self._expression_types[id(expr)] = result_type
         return result_type
+
+
+    def _analyze_actor_message(self, call: MethodCallExpression, *, expects_reply: bool) -> StaticType:
+        if (
+            expects_reply
+            and self._current_function is not None
+            and self._current_function.name.startswith("__rifai_actor_")
+        ):
+            self._error(call.span, "Actor handlers cannot synchronously 'ask' another actor; use 'send' to avoid scheduler re-entry.")
+        receiver_type = self._analyze_expression(call.receiver)
+        if not isinstance(receiver_type, ActorType):
+            if not is_error_type(receiver_type):
+                self._error(call.receiver.span, f"Actor message receiver must be an Actor<T> reference, got '{receiver_type.value}'.")
+            for argument in call.arguments:
+                self._analyze_expression(argument)
+            return RifaiType.ERROR
+
+        actor = self._actor_declarations.get(receiver_type.actor_name)
+        method = next((item for item in actor.methods if item.name == call.name), None) if actor else None
+        if method is None:
+            self._error(call.span, f"Actor '{receiver_type.actor_name}' has no message handler '{call.name}'.")
+            for argument in call.arguments:
+                self._analyze_expression(argument)
+            return RifaiType.ERROR
+
+        if len(call.arguments) != len(method.params):
+            self._error(call.span, f"Actor message '{actor.name}.{method.name}' expects {len(method.params)} argument(s), got {len(call.arguments)}.")
+        for index, argument in enumerate(call.arguments):
+            expected = self._resolve_type(method.params[index].type_annotation.name) if index < len(method.params) else None
+            actual = self._analyze_expression(
+                argument,
+                expected_type=expected if expected is not None and is_array_type(expected) else None,
+            )
+            if self._contains_task_type(actual):
+                self._error(argument.span, "Task handles cannot cross actor message boundaries.")
+            if expected is not None and not is_error_type(actual) and not self._types_compatible(actual, expected):
+                self._error(argument.span, f"Actor message argument {index + 1} expects '{expected.value}', got '{actual.value}'.")
+
+        response_type = self._resolve_type(method.return_type.name)
+        if response_type is None:
+            self._error(method.return_type.span, f"Actor message '{actor.name}.{method.name}' has unknown response type '{method.return_type.name}'.")
+            return RifaiType.ERROR
+        self._actor_method_bindings[id(call)] = method
+        if expects_reply and response_type is RifaiType.VOID:
+            self._error(call.span, f"Actor message '{actor.name}.{method.name}' returns void; use 'send' instead of 'ask'.")
+            return RifaiType.ERROR
+        return response_type
 
     def _analyze_enum_constructor(self, expr: EnumConstructorExpression) -> StaticType:
         declaration = self._enum_declarations.get(expr.enum_name)

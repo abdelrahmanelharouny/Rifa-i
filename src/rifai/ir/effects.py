@@ -61,6 +61,9 @@ class IRSideEffectAnalysis:
         Opcode.TASK_SPAWN,
         Opcode.TASK_AWAIT,
         Opcode.TASK_CANCEL,
+        Opcode.ACTOR_NEW,
+        Opcode.ACTOR_SEND,
+        Opcode.ACTOR_ASK,
         Opcode.PRINT,
     })
     _READS_MEMORY = frozenset({
@@ -97,6 +100,9 @@ class IRSideEffectAnalysis:
         Opcode.TASK_SPAWN,
         Opcode.TASK_AWAIT,
         Opcode.TASK_CANCEL,
+        Opcode.ACTOR_NEW,
+        Opcode.ACTOR_SEND,
+        Opcode.ACTOR_ASK,
         Opcode.ADD,
         Opcode.SUBTRACT,
         Opcode.MULTIPLY,

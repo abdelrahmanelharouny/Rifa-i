@@ -49,6 +49,7 @@ class IRToBytecode:
             functions=functions,
             debug_info=module.debug_info,
             required_effects=module.required_effects,
+            actor_definitions=module.actor_definitions,
         )
         validation = BytecodeVerifier().verify(bytecode)
         if not validation.is_valid:

@@ -18,6 +18,8 @@ from rifai.frontend.ast_nodes import (
     Statement, StructDeclaration, TraitMethodSignature, TypeAnnotation, TypeApplicationExpression, UnaryExpression,
     VariableDeclaration, VariableExpression, WhileStatement, TraitDeclaration,
     TraitImplementation,
+    ActorDeclaration, ActorMethodDeclaration, ActorAskExpression, ActorSendExpression,
+    ActorStateField, StructField, SpawnExpression,
 )
 from rifai.frontend.tokens import Token, TokenType
 from rifai.frontend.types import type_from_name
@@ -73,6 +75,9 @@ class GenericSpecializer:
         self._method_return_types: dict[tuple[str, str], str] = {}
         self._associated_type_bindings: dict[tuple[str, str], dict[str, str]] = {}
         self._trait_method_functions: list[FunctionDeclaration] = []
+        self._actors: dict[str, ActorDeclaration] = {}
+        self._actor_state_structs: list[StructDeclaration] = []
+        self._actor_method_functions: list[FunctionDeclaration] = []
         self._current_return_type: str | None = None
 
     def specialize(self, program: Program) -> GenericSpecializationResult:
@@ -98,6 +103,10 @@ class GenericSpecializer:
                 self._enum_type_names.add(declaration.name)
                 if declaration.type_parameters:
                     self._generic_enums[declaration.name] = declaration
+            elif isinstance(declaration, ActorDeclaration):
+                if declaration.name in self._actors:
+                    self._error(SourceSpan.from_token(declaration.name_token), f"Duplicate actor declaration '{declaration.name}'.")
+                self._actors[declaration.name] = declaration
             elif isinstance(declaration, TraitDeclaration):
                 if declaration.name in self._custom_traits:
                     self._error(SourceSpan.from_token(declaration.name_token),
@@ -105,11 +114,12 @@ class GenericSpecializer:
                 self._custom_traits.add(declaration.name)
                 self._trait_declarations[declaration.name] = declaration
 
-        self._reserved_names = set(self._functions) | self._nominal_names | self._custom_traits
+        self._reserved_names = set(self._functions) | self._nominal_names | self._custom_traits | set(self._actors)
         for trait_name, trait_declaration in self._trait_declarations.items():
             if (
                 trait_name in self._functions
                 or trait_name in self._nominal_names
+                or trait_name == "Sendable"
                 or trait_name.startswith(_TRAIT_PREFIX)
                 or type_from_name(trait_name) is not None
             ):
@@ -117,6 +127,10 @@ class GenericSpecializer:
                             f"Trait name '{trait_name}' conflicts with a reserved declaration or built-in constraint.")
             self._validate_trait_declaration(trait_declaration)
         self._register_trait_implementations(program)
+        # Actor message contracts depend on the complete Sendable registry.
+        # Register every explicit impl before validating message boundaries.
+        self._prepare_actors()
+        self._reserved_names.update(function.name for function in self._actor_method_functions)
 
         for declaration in program.declarations:
             if isinstance(declaration, FunctionDeclaration) and declaration.type_parameters:
@@ -155,10 +169,14 @@ class GenericSpecializer:
                 rewritten.append(self._rewrite_enum_declaration(declaration, {}))
             elif isinstance(declaration, (TraitDeclaration, TraitImplementation)):
                 continue
+            elif isinstance(declaration, ActorDeclaration):
+                rewritten.append(self._specialize_actor_metadata(declaration))
             else:
                 rewritten.append(self._rewrite_statement(declaration, globals_, {}))
 
+        rewritten.extend(self._rewrite_function(method) for method in self._actor_method_functions)
         rewritten.extend(self._rewrite_function(method) for method in self._trait_method_functions)
+        rewritten.extend(self._actor_state_structs)
 
         if self._diagnostics:
             return GenericSpecializationResult(program, tuple(self._diagnostics))
@@ -171,6 +189,112 @@ class GenericSpecializer:
             ]),
         )
         return GenericSpecializationResult(expanded, ())
+
+
+    def _prepare_actors(self) -> None:
+        """Create private state structs and ordinary VM functions for actor handlers."""
+        for actor in self._actors.values():
+            if actor.name in self._functions or actor.name in self._nominal_names or actor.name in self._custom_traits:
+                self._error(SourceSpan.from_token(actor.name_token), f"Actor name '{actor.name}' conflicts with another declaration.")
+                continue
+            if not actor.fields:
+                self._error(actor.span, f"Actor '{actor.name}' must declare at least one state field.")
+            state_type = f"__rifai_actor_state_{actor.name}"
+            names: set[str] = set()
+            struct_fields: list[StructField] = []
+            for field in actor.fields:
+                if field.name in names:
+                    self._error(SourceSpan.from_token(field.name_token), f"Duplicate actor state field '{field.name}'.")
+                    continue
+                names.add(field.name)
+                if not self._actor_default_matches(field.initializer, field.type_annotation.name):
+                    self._error(field.initializer.span, f"Actor state field '{field.name}' requires a matching primitive or primitive-array literal default.")
+                if field.type_annotation.name not in {"int", "float", "bool", "string", "int[]", "float[]", "bool[]", "string[]"}:
+                    self._error(field.type_annotation.span, f"Actor state field '{field.name}' must use a primitive or primitive-array type in this version.")
+                struct_fields.append(StructField(field.name, field.name_token, field.type_annotation, field.span))
+                ok, reason = self._sendable_type_details(field.type_annotation.name)
+                if not ok:
+                    self._error(field.type_annotation.span, f"Actor state field '{field.name}' is not Sendable: {reason}.")
+            state_struct = StructDeclaration(
+                name=state_type,
+                name_token=replace(actor.name_token, lexeme=state_type),
+                fields=tuple(struct_fields),
+                span=actor.span,
+                visibility="private",
+            )
+            self._actor_state_structs.append(state_struct)
+            self._structs[state_type] = state_struct
+            self._nominal_names.add(state_type)
+
+            seen_methods: set[str] = set()
+            metadata: list[ActorMethodDeclaration] = []
+            for method in actor.methods:
+                if method.name in seen_methods:
+                    self._error(SourceSpan.from_token(method.name_token), f"Actor '{actor.name}' declares message '{method.name}' more than once.")
+                    continue
+                seen_methods.add(method.name)
+                original = method.function
+                if original is None:
+                    self._error(method.span, f"Actor method '{method.name}' has no function body.")
+                    continue
+                if original.type_parameters or original.is_task:
+                    self._error(original.span, "Actor message handlers cannot be generic or task functions.")
+                    continue
+                if not original.params or original.params[0].name != "self" or original.params[0].type_annotation.name != "Self":
+                    self._error(original.span, f"Actor method '{method.name}' must start with 'self: Self'.")
+                    continue
+                function_name = f"__rifai_actor_{actor.name}_{method.name}"
+                params = list(original.params)
+                params[0] = replace(params[0], type_annotation=replace(params[0].type_annotation, name=state_type))
+                function = replace(
+                    original,
+                    name=function_name,
+                    name_token=replace(original.name_token, lexeme=function_name),
+                    params=tuple(params),
+                    visibility="private",
+                )
+                self._actor_method_functions.append(function)
+                self._functions[function_name] = function
+                self._function_returns[function_name] = function.return_type.name
+                for parameter in function.params[1:]:
+                    ok, reason = self._sendable_type_details(parameter.type_annotation.name)
+                    if not ok:
+                        self._error(parameter.type_annotation.span, f"Actor message parameter '{parameter.name}' is not Sendable: {reason}.")
+                if function.return_type.name != "void":
+                    ok, reason = self._sendable_type_details(function.return_type.name)
+                    if not ok:
+                        self._error(function.return_type.span, f"Actor message response is not Sendable: {reason}.")
+                metadata.append(ActorMethodDeclaration(
+                    name=method.name,
+                    name_token=method.name_token,
+                    actor_name=actor.name,
+                    function_name=function_name,
+                    params=tuple(function.params[1:]),
+                    return_type=function.return_type,
+                    span=function.span,
+                    effect_annotation=function.effect_annotation,
+                    function=None,
+                ))
+            self._actors[actor.name] = replace(actor, methods=tuple(metadata), state_type_name=state_type)
+
+    @staticmethod
+    def _actor_default_matches(expression: Expression, type_name: str) -> bool:
+        primitive = {
+            "int": int, "float": float, "bool": bool, "string": str,
+        }
+        if isinstance(expression, LiteralExpression):
+            return type_name in primitive and type(expression.value) is primitive[type_name]
+        if isinstance(expression, ArrayLiteralExpression) and type_name.endswith("[]"):
+            element = type_name[:-2]
+            expected = primitive.get(element)
+            return expected is not None and all(
+                isinstance(item, LiteralExpression) and type(item.value) is expected
+                for item in expression.elements
+            )
+        return False
+
+    def _specialize_actor_metadata(self, actor: ActorDeclaration) -> ActorDeclaration:
+        return self._actors.get(actor.name, actor)
 
     def _result_type_arguments(self, type_name: str | None) -> tuple[str, str] | None:
         """Return (T, E) for the imported generic Result<T, E> enum instance."""
@@ -305,6 +429,28 @@ class GenericSpecializer:
             trait_name = declaration.trait_name
             concrete_type = declaration.type_annotation.name
             trait = self._trait_declarations.get(trait_name)
+            if trait_name == "Sendable":
+                if not self._is_known_concrete_type(concrete_type) or concrete_type == "void":
+                    self._error(
+                        declaration.type_annotation.span,
+                        f"Sendable implementation target '{concrete_type}' is not a known concrete value type.",
+                    )
+                    continue
+                if declaration.methods or declaration.associated_types:
+                    self._error(
+                        declaration.span,
+                        "Sendable is a built-in marker capability and cannot define methods or associated types.",
+                    )
+                    continue
+                implementation_key = ("Sendable", self._canonical_type_name(concrete_type))
+                if implementation_key in self._trait_implementations:
+                    self._error(
+                        declaration.span,
+                        f"Duplicate implementation of trait 'Sendable' for '{concrete_type}'.",
+                    )
+                    continue
+                self._trait_implementations.add(implementation_key)
+                continue
             if trait is None:
                 self._error(declaration.span, f"Unknown trait '{trait_name}' in implementation.")
                 continue
@@ -472,6 +618,19 @@ class GenericSpecializer:
                     self._method_dispatch[dispatch_key] = generated_name
                     self._method_return_types[dispatch_key] = return_type.name
 
+        # Validate Sendable implementations only after every marker impl has
+        # been registered, so nested aggregate order does not affect safety.
+        for declaration in program.declarations:
+            if not isinstance(declaration, TraitImplementation) or declaration.trait_name != "Sendable":
+                continue
+            concrete_type = declaration.type_annotation.name
+            is_sendable, reason = self._sendable_type_details(concrete_type)
+            if not is_sendable:
+                self._error(
+                    declaration.type_annotation.span,
+                    f"Type '{concrete_type}' cannot implement Sendable: {reason}.",
+                )
+
         # Validate generic target bounds after every impl has been registered so
         # forward trait implementations are independent of declaration order.
         for declaration in program.declarations:
@@ -501,7 +660,7 @@ class GenericSpecializer:
 
     _KNOWN_CONSTRAINTS = frozenset({
         "Numeric", "Integral", "Addable", "Comparable", "Ordered",
-        "Equatable", "Display", "Printable", "ArrayElement", "Copy",
+        "Equatable", "Display", "Printable", "ArrayElement", "Copy", "Sendable",
     })
 
     @staticmethod
@@ -623,6 +782,8 @@ class GenericSpecializer:
         )
 
     def _is_known_concrete_type(self, name: str) -> bool:
+        if name.startswith('Actor<') and name.endswith('>'):
+            return name[6:-1] in self._actors
         base, arguments, rank = self._parse_type_shape(name)
         if rank:
             return self._is_known_concrete_type(base + (("<" + ",".join(arguments) + ">") if arguments else ""))
@@ -634,8 +795,111 @@ class GenericSpecializer:
             or base in self._specialized_type_names
         )
 
+    def _substitute_type_name(
+        self, type_name: str, substitutions: dict[str, str]
+    ) -> str:
+        """Substitute generic type variables in nested value type names."""
+        function = self._parse_function_signature(type_name)
+        if function is not None:
+            parameters, result, effects = function
+            rewritten = tuple(self._substitute_type_name(item, substitutions) for item in parameters)
+            rewritten_result = self._substitute_type_name(result, substitutions)
+            suffix = "!{" + ",".join(effects) + "}" if effects is not None else ""
+            return "fn(" + ",".join(rewritten) + ")->" + rewritten_result + suffix
+
+        base, arguments, rank = self._parse_type_shape(type_name)
+        if base in substitutions and not arguments:
+            return substitutions[base] + "[]" * rank
+        if arguments:
+            nested = tuple(self._substitute_type_name(item, substitutions) for item in arguments)
+            return base + "<" + ",".join(nested) + ">" + "[]" * rank
+        return base + "[]" * rank
+
+    def _sendable_type_details(
+        self,
+        type_name: str,
+        visiting: set[str] | None = None,
+    ) -> tuple[bool, str]:
+        """Prove that a concrete aggregate is explicitly opted into safe copying."""
+        if type_name in {"int", "float", "bool", "string"}:
+            return True, "primitive values are transferable by value"
+        if type_name.startswith('Actor<') and type_name.endswith('>'):
+            return (type_name[6:-1] in self._actors, "actor references are local-system capabilities")
+
+        if not isinstance(type_name, str) or not type_name or type_name == "void":
+            return False, "void and unresolved types are not transferable"
+        if type_name.startswith("fn("):
+            return False, "function and closure values cannot cross actor boundaries"
+
+        base, arguments, rank = self._parse_type_shape(type_name)
+        if rank:
+            element = base + (("<" + ",".join(arguments) + ">") if arguments else "") + "[]" * (rank - 1)
+            return self._sendable_type_details(element, visiting)
+
+        canonical = self._canonical_type_name(type_name)
+        if visiting is None:
+            visiting = set()
+        if canonical in visiting:
+            return False, "recursive aggregate layouts are rejected by the transfer policy"
+
+        if ("Sendable", type_name) not in self._trait_implementations and (
+            "Sendable", canonical
+        ) not in self._trait_implementations:
+            return False, "aggregate types require an explicit 'impl Sendable for Type;' declaration"
+
+        descriptor = self._type_descriptors.get(type_name)
+        if descriptor is not None:
+            owner, concrete_arguments, kind = descriptor
+            template = self._structs.get(owner) or self._enums.get(owner)
+        elif arguments:
+            template = self._generic_structs.get(base) or self._generic_enums.get(base)
+            concrete_arguments = arguments
+            kind = "struct" if base in self._generic_structs else "enum" if base in self._generic_enums else ""
+        else:
+            template = self._structs.get(base) or self._enums.get(base)
+            concrete_arguments = ()
+            kind = "struct" if base in self._structs else "enum" if base in self._enums else ""
+
+        if template is None:
+            return False, "only declared structs and enums can opt into aggregate transfer"
+        parameters = getattr(template, "type_parameters", ())
+        if len(parameters) != len(concrete_arguments):
+            return False, "generic aggregate type arguments are incomplete"
+
+        substitutions = {
+            token.lexeme: argument
+            for token, argument in zip(parameters, concrete_arguments)
+        }
+        visiting.add(canonical)
+        try:
+            if kind == "struct":
+                for field in template.fields:
+                    field_type = self._substitute_type_name(field.type_annotation.name, substitutions)
+                    valid, reason = self._sendable_type_details(field_type, visiting)
+                    if not valid:
+                        return False, (
+                            f"field '{field.name}' has non-Sendable type '{field_type}' ({reason})"
+                        )
+            elif kind == "enum":
+                for variant in template.variants:
+                    for payload in variant.payload_types:
+                        payload_type = self._substitute_type_name(payload.name, substitutions)
+                        valid, reason = self._sendable_type_details(payload_type, visiting)
+                        if not valid:
+                            return False, (
+                                f"variant '{variant.name}' contains non-Sendable type "
+                                f"'{payload_type}' ({reason})"
+                            )
+            else:
+                return False, "unsupported aggregate kind"
+        finally:
+            visiting.remove(canonical)
+        return True, "all nested fields are transferable"
+
     def _satisfies_constraint(self, type_name: str, constraint: str) -> bool:
         """Evaluate a built-in static capability against one concrete type."""
+        if constraint == "Sendable":
+            return self._sendable_type_details(type_name)[0]
         if constraint in self._custom_traits:
             canonical_type = self._canonical_type_name(type_name)
             return (
@@ -710,6 +974,12 @@ class GenericSpecializer:
         substitutions: dict[str, str],
     ) -> str:
         """Resolve type variables and create concrete nominal generic instances."""
+        if name.startswith('Actor<') and name.endswith('>'):
+            actor_name = name[6:-1]
+            if actor_name in self._actors:
+                return name
+            self._error(span, f"Unknown actor type '{actor_name}'.")
+            return name
         function_signature = self._parse_function_signature(name)
         if function_signature is not None:
             parameters, return_type, effects = function_signature
@@ -1378,6 +1648,13 @@ class GenericSpecializer:
         env: dict[str, str],
         substitutions: dict[str, str],
     ) -> Expression:
+        if isinstance(expr, (ActorAskExpression, ActorSendExpression)):
+            call = expr.call
+            receiver = self._rewrite_expression(call.receiver, env, substitutions)
+            arguments = tuple(self._rewrite_expression(item, env, substitutions) for item in call.arguments)
+            rewritten_call = replace(call, receiver=receiver, arguments=arguments)
+            return replace(expr, call=rewritten_call) if (receiver, arguments) != (call.receiver, call.arguments) else expr
+
         if isinstance(expr, TryExpression):
             value = self._rewrite_expression(expr.expression, env, substitutions)
             input_type = self._infer_expression_type(value, env)
@@ -1773,6 +2050,19 @@ class GenericSpecializer:
         return self._specialize_annotation(annotation, substitutions)
 
     def _infer_expression_type(self, expr: Expression, env: dict[str, str]) -> str | None:
+        if isinstance(expr, SpawnExpression):
+            if expr.call.callee in self._actors:
+                return f"Actor<{expr.call.callee}>"
+            function = self._functions.get(expr.call.callee)
+            return f"Task<{function.return_type.name}>" if function is not None and function.is_task else None
+        if isinstance(expr, ActorAskExpression):
+            actor_type = self._infer_expression_type(expr.call.receiver, env)
+            actor_name = actor_type[6:-1] if actor_type and actor_type.startswith("Actor<") and actor_type.endswith(">") else None
+            actor = self._actors.get(actor_name) if actor_name else None
+            method = next((item for item in actor.methods if item.name == expr.call.name), None) if actor else None
+            return method.return_type.name if method else None
+        if isinstance(expr, ActorSendExpression):
+            return "void"
         if isinstance(expr, LambdaExpression):
             signature = "fn(" + ",".join(
                 item.type_annotation.name for item in expr.params

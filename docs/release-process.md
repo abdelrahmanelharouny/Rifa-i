@@ -10,8 +10,8 @@ package and the VS Code extension.
 - Git tags use the exact prefix form `vX.Y.Z`, for example `v0.43.0`.
 - The Python package version and bytecode format version are independent.
   Phase 54 added bytecode v9 effect metadata. Phase 55 adds structured task
-  metadata in bytecode v10; the current source compiler emits v10, while the
-  serializer, verifier, and VM retain support for v1–v10. Versions 1–9 keep
+  metadata in bytecode v11; the current source compiler emits v11, while the
+  serializer, verifier, and VM retain support for v1–v11. Versions 1–9 keep
   their original schemas. A package release must not bump the bytecode
   format unless the serialized contract actually changes.
 - The VS Code extension has its own version in
@@ -25,7 +25,7 @@ language/runtime extension for closed effect rows and capability metadata.
 Phase 55 was then accepted as a pre-1.0 structured-concurrency extension,
 providing structured concurrency through scope-owned tasks and deterministic
 cooperative scheduling,
-adding task functions, lexical scopes, Task<T> ownership, and Bytecode v10 task
+adding task functions, lexical scopes, Task<T> ownership, and bytecode v11 task
 metadata. The 1.0 candidate baseline is therefore re-established at Phase 55. From this point onward, the following
 public contracts are frozen:
 
@@ -33,7 +33,7 @@ public contracts are frozen:
   annotations, task functions, structured scopes, Task<T> ownership,
   evaluation order, and runtime semantics.
 - The public `@std` module/function surface and documented behavior.
-- Bytecode v10 emission and the v1–v10 reader/verifier/VM compatibility range;
+- bytecode v11 emission and the v1–v11 reader/verifier/VM compatibility range;
   bytecode v1–v9 retain their original schemas.
 - Native C11 behavior and documented resource/diagnostic boundaries.
 - Native FFI ABI v1, including its primitive-only types and ownership rules.

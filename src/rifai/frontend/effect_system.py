@@ -8,6 +8,8 @@ from typing import Iterable
 from rifai.errors.diagnostics import Diagnostic, DiagnosticPhase
 from rifai.frontend.ast_nodes import (
     ASTNode,
+    ActorAskExpression,
+    ActorSendExpression,
     AssignmentStatement,
     FunctionCallExpression,
     FunctionDeclaration,
@@ -417,26 +419,26 @@ class EffectAnalyzer:
                         effects.update(stated)
                         if unknown:
                             effects.update(_DYNAMIC_EFFECTS)
-                elif isinstance(node, MethodCallExpression):
-                    # Actor message calls have a statically resolved handler.
-                    # Model that handler as a call-graph edge so its FileRead,
-                    # FileWrite, ConsoleWrite, and State effects propagate to
-                    # the enclosing function/entry point and are checked against
-                    # any explicit effect-row upper bound.
-                    actor_method = semantic.actor_method_bindings.get(id(node))
-                    if actor_method is not None:
-                        effects.add("State")
+                elif isinstance(node, (ActorAskExpression, ActorSendExpression)):
+                    # The wrapper node is the stable source-level representation
+                    # of an actor message. Resolve its contained method call here
+                    # rather than relying on generic traversal of its receiver.
+                    effects.add("State")
+                    actor_method = semantic.actor_method_bindings.get(id(node.call))
+                    if actor_method is None:
+                        # A validated actor message must have a handler binding.
+                        # Fail closed if the semantic binding is unexpectedly absent.
+                        effects.update(_DYNAMIC_EFFECTS)
+                    else:
                         target_name = actor_method.function_name
                         if target_name in units:
                             calls.add(target_name)
                         else:
-                            # Fail closed if the semantic actor binding has no
-                            # matching generated handler unit.
                             effects.update(_DYNAMIC_EFFECTS)
-                    else:
-                        # Trait dispatch can hide the concrete implementation
-                        # at this layer; conservatively expose shared-state behavior.
-                        effects.add("State")
+                elif isinstance(node, MethodCallExpression):
+                    # Trait dispatch can hide the concrete implementation at this
+                    # layer; conservatively expose shared-state behavior.
+                    effects.add("State")
             return effects, calls
 
         for name, unit in units.items():

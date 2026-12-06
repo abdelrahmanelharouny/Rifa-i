@@ -302,7 +302,13 @@ class SemanticAnalyzer:
     def _collect_type_declarations(self, program: Program) -> None:
         """Register all nominal types before resolving any function signatures."""
         for declaration in program.declarations:
-            if isinstance(declaration, StructDeclaration):
+            if isinstance(declaration, ActorDeclaration):
+                name = declaration.name
+                if name in self._actor_declarations or name in self._nominal_types or type_from_name(name) is not None or name in _BUILTIN_FUNCTIONS:
+                    self._error(SourceSpan.from_token(declaration.name_token), f"Duplicate or reserved actor name '{name}'.")
+                    continue
+                self._actor_declarations[name] = declaration
+            elif isinstance(declaration, StructDeclaration):
                 name = declaration.name
                 if name in self._nominal_types or type_from_name(name) is not None or name in _BUILTIN_FUNCTIONS:
                     self._error(SourceSpan.from_token(declaration.name_token),
@@ -354,6 +360,9 @@ class SemanticAnalyzer:
                 return resolved
             result = self._resolve_function_type(name)
             return None if result is not None and self._contains_task_type(result) else result
+        if name.startswith("Actor<") and name.endswith(">"):
+            actor_name = name[6:-1]
+            return ActorType(actor_name) if actor_name in self._actor_declarations else None
         if name.startswith("fn("):
             return self._resolve_function_type(name)
         if name.endswith("[]"):
@@ -609,9 +618,17 @@ class SemanticAnalyzer:
             self._error(stmt.span, "Nested function declarations are not allowed.")
 
     def _analyze_spawn_expression(self, expression: SpawnExpression) -> StaticType:
-        if self._task_scope_depth == 0:
-            self._error(expression.span, "'spawn' is only allowed inside a task scope.")
         call = expression.call
+        actor = self._actor_declarations.get(call.callee)
+        if actor is not None:
+            if call.arguments:
+                self._error(call.span, f"Actor '{actor.name}' currently has no constructor parameters; state uses declared defaults.")
+                for argument in call.arguments:
+                    self._analyze_expression(argument)
+            self._actor_spawn_bindings[id(call)] = actor
+            return ActorType(actor.name)
+        if self._task_scope_depth == 0:
+            self._error(expression.span, "'spawn' is only allowed inside a task scope for task functions.")
         symbol = self._symbol_table.resolve(call.callee)
         if not isinstance(symbol, FunctionSymbol) or not symbol.is_task:
             self._error(call.span, "'spawn' requires a call to a function declared with 'task fn'.")
@@ -935,6 +952,11 @@ class SemanticAnalyzer:
             )
         elif isinstance(expr, SpawnExpression):
             result_type = self._analyze_spawn_expression(expr)
+        elif isinstance(expr, ActorAskExpression):
+            result_type = self._analyze_actor_message(expr.call, expects_reply=True)
+        elif isinstance(expr, ActorSendExpression):
+            self._analyze_actor_message(expr.call, expects_reply=False)
+            result_type = RifaiType.VOID
         elif isinstance(expr, AwaitExpression):
             if self._task_scope_depth == 0:
                 self._error(expr.span, "'await' is only allowed inside a task scope.")

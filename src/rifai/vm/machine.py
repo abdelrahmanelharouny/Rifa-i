@@ -155,6 +155,7 @@ class VirtualMachine:
         enable_superinstructions: bool = True,
         max_task_depth: int = 64,
         actor_system: ActorSystem | None = None,
+        defer_actor_drain: bool = False,
     ) -> None:
         limits = {
             "max_steps": max_steps,
@@ -214,6 +215,9 @@ class VirtualMachine:
         if actor_system is not None and not isinstance(actor_system, ActorSystem):
             raise TypeError("actor_system must be an ActorSystem instance or None.")
         self.actor_system = actor_system
+        if type(defer_actor_drain) is not bool:
+            raise TypeError("defer_actor_drain must be a boolean.")
+        self._defer_actor_drain = defer_actor_drain
 
     @staticmethod
     def _parse_function_type_signature(
@@ -887,6 +891,7 @@ class VirtualMachine:
                 enable_superinstructions=self.enable_superinstructions,
                 max_task_depth=self.max_task_depth,
                 actor_system=actor_system,
+                defer_actor_drain=True,
             )
             child._task_depth = self._task_depth + 1
             child_globals = dict(globals_)
@@ -1031,6 +1036,7 @@ class VirtualMachine:
                 enable_superinstructions=self.enable_superinstructions,
                 max_task_depth=self.max_task_depth,
                 actor_system=actor_system,
+                defer_actor_drain=True,
             )
             result = child.execute(
                 actor_module,
@@ -1932,7 +1938,7 @@ class VirtualMachine:
 
             frame.ip = next_ip
 
-        if actor_system is not None and actor_definitions:
+        if actor_system is not None and actor_definitions and not self._defer_actor_drain and not actor_system.is_running_handler:
             try:
                 actor_system.run_until_idle(max_steps=max(1, self.max_steps - executed))
                 actor_system.raise_if_failed()

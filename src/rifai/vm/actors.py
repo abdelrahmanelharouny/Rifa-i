@@ -595,6 +595,11 @@ class ActorSystem:
 
 
     @property
+    def is_running_handler(self) -> bool:
+        """Return whether the scheduler is currently executing an actor handler."""
+        return self._running_actor_id is not None
+
+    @property
     def roots(self):
         """Yield actor-owned values that must remain live while this system exists."""
         for cell in self._cells.values():

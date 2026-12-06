@@ -1,6 +1,7 @@
 # Phase 56 — Actor Model & Safe Data Isolation
 
 **Repository phase:** 56  
+**Roadmap phase:** 55  
 **Status:** Complete and merged into \`main\` by PR #60 on December 6, 2026. The source-language, compiler, Bytecode v11, and Python VM integration is part of the main branch. Native parallel execution remains explicitly out of scope.
 
 ## Scope and execution contract

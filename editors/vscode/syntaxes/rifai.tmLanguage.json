@@ -2,18 +2,42 @@
   "scopeName": "source.rifai",
   "name": "Rifa'i",
   "patterns": [
-    { "include": "#comments" },
-    { "include": "#strings" },
-    { "include": "#numbers" },
-    { "include": "#function-declarations" },
-    { "include": "#effect-rows" },
-    { "include": "#trait-declarations" },
-    { "include": "#associated-types" },
-    { "include": "#function-calls" },
-    { "include": "#keywords" },
-    { "include": "#types" },
-    { "include": "#constants" },
-    { "include": "#operators" }
+    {
+      "include": "#comments"
+    },
+    {
+      "include": "#strings"
+    },
+    {
+      "include": "#numbers"
+    },
+    {
+      "include": "#function-declarations"
+    },
+    {
+      "include": "#effect-rows"
+    },
+    {
+      "include": "#trait-declarations"
+    },
+    {
+      "include": "#associated-types"
+    },
+    {
+      "include": "#function-calls"
+    },
+    {
+      "include": "#keywords"
+    },
+    {
+      "include": "#types"
+    },
+    {
+      "include": "#constants"
+    },
+    {
+      "include": "#operators"
+    }
   ],
   "repository": {
     "comments": {
@@ -140,11 +164,11 @@
     },
     "keywords": {
       "name": "keyword.control.rifai",
-      "match": "\\b(?:fn|let|return|if|else|while|for|in|break|continue|match|print|import|as|struct|enum|trait|impl|type|and|or|not|pub|public|private|len|push|pop)\\b"
+      "match": "\\b(?:fn|task|scope|spawn|await|cancel|let|return|if|else|while|for|in|break|continue|match|print|import|as|struct|enum|trait|impl|type|and|or|not|pub|public|private|len|push|pop)\\b"
     },
     "types": {
       "name": "storage.type.rifai",
-      "match": "\\b(?:int|float|bool|string|void|Self|Result|Iterator)\\b"
+      "match": "\\b(?:int|float|bool|string|void|Self|Task|Result|Iterator)\\b"
     },
     "constants": {
       "name": "constant.language.boolean.rifai",

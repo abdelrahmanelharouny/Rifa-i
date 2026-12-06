@@ -265,3 +265,8 @@ and Python-specific execution hooks remain VM capabilities. Floating-point
 math-library results may differ in the final unit in the last place, as
 described above. Unsupported native operations fail explicitly with
 `NativeBackendUnsupported`; the native target never falls back to the VM.
+
+
+## Structured concurrency boundary (Phase 55)
+
+The language frontend and Python VM support task fn, scope, spawn, await, and cancel. The Native C11 backend deliberately does not accept task-bearing IR in Phase 55. It raises NativeBackendUnsupported with an explicit explanation before emitting C. This avoids representing a structured task program as an ordinary function call with different lifetime or failure semantics. Native scheduling and any future parallel execution require a separate runtime design and compatibility phase; no Native ABI change is made here.

@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.56.0 — Phase 55: Structured Concurrency & Task Runtime
+
+- Added the Task<T> handle type with lexical task-scope ownership and conservative no-escape rules across calls, returns, arrays, nominal fields, assignments, and closure captures.
+- Added task fn, scope, spawn, await, and cancel language constructs, semantic validation, IR lowering, and task-aware effect propagation.
+- Added a deterministic FIFO scheduler to the Python VM with automatic scope joins, frame-return unwinding, queued-task cancellation, fail-fast child error propagation, and task nesting limits.
+- Propagated the immutable host capability policy into child task VMs and included scheduler-owned task arguments/results in heap tracing.
+- Added Bytecode v10 task function metadata and task opcodes while preserving the v1–v9 decoding schemas.
+- Added explicit Native C11 rejection for structured-task IR; Native task scheduling and parallel execution remain outside this phase.
+- Added Phase 55 runtime, ownership, cancellation, capability, compatibility, and control-flow regression coverage and updated the release baseline.
+
+## 0.55.0 — Phase 54: Effect System & Capability Security
+
 ## 0.55.0 — Phase 54
 
 - Added inferred source-level effect rows and closed effect contracts for functions, lambdas, and callback types (ConsoleWrite, FileRead, FileWrite, and State).

@@ -23,6 +23,7 @@ from rifai.frontend.ast_nodes import (
     PrintStatement,
     Program,
     ReturnStatement,
+    SpawnExpression,
     SourceSpan,
     VariableDeclaration,
     VariableExpression,
@@ -373,6 +374,12 @@ class EffectAnalyzer:
             for node in _walk_nodes(root, skip_lambdas=True):
                 if isinstance(node, PrintStatement):
                     effects.add("ConsoleWrite")
+                elif isinstance(node, SpawnExpression):
+                    # Creating an actor allocates an identity and initializes
+                    # actor-owned state. Task spawns retain their structured
+                    # concurrency semantics and do not use this capability row.
+                    if id(node.call) in semantic.actor_spawn_bindings:
+                        effects.add("State")
                 elif isinstance(node, VariableDeclaration):
                     symbol = semantic.variable_bindings.get(id(node))
                     if symbol is not None and symbol.is_global:

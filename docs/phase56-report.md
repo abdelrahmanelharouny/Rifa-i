@@ -27,7 +27,7 @@
 
 ## Validation
 
-The dedicated Phase 56 suite contains 18 tests covering lifecycle, scheduling,
+The dedicated Phase 56 suite contains 20 tests covering lifecycle, scheduling,
 mailbox limits, copy isolation, typed aggregate validation, sendability
 classification, transfer rejection, and request/reply failure semantics.
 GitHub Actions results must be checked on the final PR head before this phase

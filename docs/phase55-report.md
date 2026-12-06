@@ -1,0 +1,66 @@
+# Phase 55 Implementation Report — Structured Concurrency and Task Runtime
+
+**Repository phase:** 55  
+**Roadmap phase:** 54  
+**Status:** Implemented on the Phase 55 feature branch; complete CI validation is pending the pull-request workflows.
+
+## Summary
+
+Phase 55 introduces a scope-owned task model for the Python VM. A task is not
+a detached thread or a normal function handle. The compiler enforces lexical
+ownership, the verifier validates task opcodes and metadata, and the VM runs
+children through a deterministic FIFO scheduler. Phase 54 effects and
+host capabilities remain in force for spawned child executions.
+
+## Language and frontend
+
+- Added task fn, scope, spawn, await, and cancel.
+- Added Task<T> and Task<void> type recognition.
+- Task functions cannot be invoked as ordinary functions or captured as
+  function values.
+- Task handles cannot be reassigned, returned, passed to function parameters,
+  nested in arrays or nominal fields, or captured by closures.
+- Spawn, await, and cancel require the correct lexical task-scope context.
+
+## Compiler and verification
+
+- Extended AST and semantic analysis for task constructs.
+- Lowered task operations into dedicated IR opcodes.
+- Propagated is_task metadata through IR and Bytecode function records.
+- Added verifier checks for task targets, closure restrictions, stack shapes,
+  Task result typing, scope depth, and task call-graph effect propagation.
+- Updated optimizer and data-flow reconstruction to preserve task metadata
+  and account for task stack effects.
+
+## Runtime
+
+- Added FIFO TaskScheduler with scope IDs, parent links, task IDs, and
+  explicit lifecycle states.
+- Scope exit joins queued children; function return unwinds all scopes owned
+  by the returning frame.
+- Break/continue paths close scopes they leave.
+- Await and scope exit propagate child failures; pending siblings are
+  cancelled while scopes unwind.
+- Cancellation applies to tasks that have not started; running tasks are
+  never preempted.
+- Child VMs inherit the parent's immutable capability policy and share the
+  global-state snapshot/merge contract of the deterministic serial runtime.
+- Scheduler-owned task arguments/results participate in VM heap tracing.
+- Nested task execution is bounded by the VM's max_task_depth limit.
+
+## Bytecode and Native boundary
+
+Bytecode v10 adds a task-function boolean marker and five task opcodes. The
+serializer and verifier retain v1–v9 compatibility without modifying their
+schemas. The Native C11 backend rejects task-bearing IR explicitly; no Native
+parallelism or task ABI is claimed in this phase.
+
+## Regression coverage
+
+The Phase 55 suite covers typed spawn/await and v10 round-trip, FIFO ordering,
+scope-exit joins, cancellation before first scheduling, failure propagation,
+capability inheritance, break/continue scope unwinding, function-return
+unwinding, non-escaping handles, and explicit Native rejection.
+
+**CI result:** Pending the complete Phase 55 pull-request workflow. This
+report must not be treated as a CI pass until every required job completes.

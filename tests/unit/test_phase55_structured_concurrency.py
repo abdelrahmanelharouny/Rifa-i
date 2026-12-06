@@ -72,6 +72,37 @@ scope {
     )
 
 
+def test_nested_scope_await_does_not_run_parent_scope_tasks() -> None:
+    compiled = _compile(
+        """
+task fn outer_work() -> void {
+    print("outer");
+}
+task fn inner_work() -> int {
+    print("inner");
+    return 7;
+}
+scope {
+    let outer: Task<void> = spawn outer_work();
+    scope {
+        let inner: Task<int> = spawn inner_work();
+        print(await inner);
+    }
+    print("after-inner");
+}
+print("after-outer");
+"""
+    )
+
+    assert VirtualMachine().execute(compiled.module).output == (
+        "inner",
+        "7",
+        "after-inner",
+        "outer",
+        "after-outer",
+    )
+
+
 def test_scope_exit_joins_unawaited_children() -> None:
     compiled = _compile(
         """

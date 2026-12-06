@@ -512,3 +512,28 @@ Pipeline benchmark timing samples now retain raw measurements and report median 
     rifai compare-benchmarks baseline.json candidate.json
 
 The comparator refuses cross-environment speed claims when Python, platform, processor, or workload size differ. When sample counts or dispersion are unavailable, it labels the result directional-only rather than implying statistical confidence. Bytecode v8, language semantics, native ABI, and the feature freeze are unchanged.
+
+
+## Actor runtime (host embedding API)
+
+Phase 56 adds a deterministic cooperative ActorSystem for Python applications
+that embed Rifa'i. Actors have private state, bounded FIFO mailboxes, copied
+messages and replies, request/reply futures, round-robin scheduling, and
+explicit stop/failure semantics. The API is available from rifai and rifai.vm.
+
+~~~python
+from rifai import ActorSystem, ActorTransition
+
+def counter(state, message):
+    value = state + message
+    return ActorTransition(value, value)
+
+with ActorSystem(max_mailbox_size=128) as actors:
+    ref = actors.spawn(counter, state=0, name="counter")
+    print(actors.ask(ref, 42))
+~~~
+
+This is currently a Python host-embedding API. The compiler does not yet parse
+actor declarations or derive a source-level Sendable trait, and the actor
+runtime does not create OS threads. See docs/actor-model.md for supported
+semantics and explicit boundaries.

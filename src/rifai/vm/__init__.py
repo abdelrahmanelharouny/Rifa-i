@@ -1,5 +1,20 @@
 """Runtime execution components for the Rifa'i VM."""
 
+from rifai.vm.actors import (
+    ActorBackpressureError,
+    ActorExecutionError,
+    ActorFuture,
+    ActorIsolationError,
+    ActorLimitError,
+    ActorRef,
+    ActorRuntimeError,
+    ActorStatus,
+    ActorSystem,
+    ActorSystemStatistics,
+    ActorTerminatedError,
+    ActorTransition,
+    Sendability,
+)
 from rifai.vm.heap import ManagedHeap
 from rifai.vm.observability import RuntimeProfiler
 from rifai.vm.machine import (
@@ -27,6 +42,19 @@ from rifai.vm.runtime import (
 )
 
 __all__ = [
+    "ActorBackpressureError",
+    "ActorExecutionError",
+    "ActorFuture",
+    "ActorIsolationError",
+    "ActorLimitError",
+    "ActorRef",
+    "ActorRuntimeError",
+    "ActorStatus",
+    "ActorSystem",
+    "ActorSystemStatistics",
+    "ActorTerminatedError",
+    "ActorTransition",
+    "Sendability",
     "ArrayValue",
     "TaskHandle",
     "TaskStatus",

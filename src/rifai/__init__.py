@@ -94,6 +94,19 @@ from rifai.frontend.semantic import SemanticAnalyzer, SemanticResult
 from rifai.frontend.tokens import KEYWORDS, Token, TokenType
 from rifai.frontend.types import ArrayType, FunctionType, TaskType, RifaiType, StaticType, UserDefinedType
 from rifai.vm import (
+    ActorBackpressureError,
+    ActorExecutionError,
+    ActorFuture,
+    ActorIsolationError,
+    ActorLimitError,
+    ActorRef,
+    ActorRuntimeError,
+    ActorStatus,
+    ActorSystem,
+    ActorSystemStatistics,
+    ActorTerminatedError,
+    ActorTransition,
+    Sendability,
     ArrayValue,
     ClosureValue,
     StructValue,
@@ -116,7 +129,7 @@ from rifai.vm import (
     VMRuntimeError,
 )
 
-__version__ = "0.56.0"
+__version__ = "0.57.0"
 
 __all__ = [
     "BasicBlock",
@@ -169,6 +182,19 @@ __all__ = [
     "EFFECTS_FORMAT_VERSION",
     "TASKS_FORMAT_VERSION",
     "DEBUG_INFO_FORMAT_VERSION",
+    "ActorBackpressureError",
+    "ActorExecutionError",
+    "ActorFuture",
+    "ActorIsolationError",
+    "ActorLimitError",
+    "ActorRef",
+    "ActorRuntimeError",
+    "ActorStatus",
+    "ActorSystem",
+    "ActorSystemStatistics",
+    "ActorTerminatedError",
+    "ActorTransition",
+    "Sendability",
     "ArrayValue",
     "TaskHandle",
     "TaskStatus",
@@ -217,7 +243,6 @@ __all__ = [
     "NativeBuildResult",
     "NativeCompiler",
     "NativeFFIBuildResult",
-    "NativeFFICompiler",
     "NativeInteropCompiler",
     "Instruction",
     "InstructionSnapshot",

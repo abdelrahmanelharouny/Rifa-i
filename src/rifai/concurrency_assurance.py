@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import argparse
 import ast
-from collections import Counter
 from dataclasses import dataclass
 import hashlib
 import json
@@ -666,8 +665,10 @@ class _Exploration:
 def _replay_selected(
     scenario: ScheduleScenario,
     schedule: Sequence[str],
+    *,
+    blocked: Sequence[str] = (),
 ) -> dict[str, Any] | None:
-    selected_ids = set(schedule)
+    selected_ids = set(schedule) | set(blocked)
     operations = [item for item in scenario.operations if item.operation_id in selected_ids]
     if not operations:
         return None
@@ -691,7 +692,7 @@ def _replay_selected(
     for operation_id in schedule:
         operation = by_id.get(operation_id)
         if operation is None:
-            continue
+            return None
         if not set(operation.after) <= done or not _is_enabled(operation, state):
             return None
         try:
@@ -701,7 +702,32 @@ def _replay_selected(
         done.add(operation_id)
         failure = _check_invariants(candidate, state, terminal=False)
         if failure is not None:
-            return {**failure, "schedule": [item for item in schedule if item in done | {operation_id}]}
+            return {**failure, "schedule": [item for item in schedule if item in done]}
+
+    if blocked:
+        pending = [
+            item for item in candidate.operations
+            if item.operation_id not in done
+        ]
+        if not pending:
+            return None
+        try:
+            enabled = [
+                item for item in pending
+                if set(item.after) <= done and _is_enabled(item, state)
+            ]
+        except ScheduleExplorationError:
+            return None
+        if enabled:
+            return None
+        return {
+            "kind": "deadlock",
+            "message": "No operation is enabled while the scenario still has pending operations.",
+            "blocked_operations": [item.operation_id for item in pending],
+            "schedule": list(schedule),
+            "state": _copy_state(state),
+        }
+
     if len(done) == len(candidate.operations):
         failure = _check_invariants(candidate, state, terminal=True)
         if failure is not None:
@@ -714,11 +740,51 @@ def _shrink_failure(
     failure: Mapping[str, Any],
     *,
     budget: int,
-) -> tuple[list[str], int]:
+) -> tuple[list[str], list[str], int]:
     schedule = list(failure.get("schedule", []))
-    if not schedule or failure.get("kind") == "deadlock" or budget <= 0:
-        return schedule, 0
+    blocked = list(failure.get("blocked_operations", [])) if failure.get("kind") == "deadlock" else []
+    if budget <= 0 or (not schedule and not blocked):
+        return schedule, blocked, 0
+
     target = (failure.get("kind"), failure.get("invariant"), failure.get("operation"))
+    if failure.get("kind") == "deadlock":
+        attempts = 0
+        granularity = 2
+        current_schedule = schedule[:]
+        current_blocked = blocked[:]
+        while len(current_schedule) + len(current_blocked) >= 2 and attempts < budget:
+            combined = current_schedule + current_blocked
+            chunk_size = max(1, (len(combined) + granularity - 1) // granularity)
+            reduced = False
+            for start in range(0, len(combined), chunk_size):
+                if attempts >= budget:
+                    break
+                removed = set(combined[start:start + chunk_size])
+                candidate_schedule = [item for item in current_schedule if item not in removed]
+                candidate_blocked = [item for item in current_blocked if item not in removed]
+                if not candidate_blocked:
+                    continue
+                attempts += 1
+                reproduced = _replay_selected(
+                    scenario, candidate_schedule, blocked=candidate_blocked
+                )
+                if reproduced is not None and reproduced.get("kind") == "deadlock":
+                    current_schedule = candidate_schedule
+                    current_blocked = candidate_blocked
+                    granularity = max(2, granularity - 1)
+                    reduced = True
+                    break
+            if not reduced:
+                if granularity >= len(current_schedule) + len(current_blocked):
+                    break
+                granularity = min(
+                    len(current_schedule) + len(current_blocked),
+                    granularity * 2,
+                )
+        return current_schedule, current_blocked, attempts
+
+    if not schedule:
+        return schedule, blocked, 0
     observed: set[str] = set()
     for invariant in scenario.invariants:
         observed.update(
@@ -758,7 +824,7 @@ def _shrink_failure(
             if granularity >= len(current):
                 break
             granularity = min(len(current), granularity * 2)
-    return current, attempts
+    return current, [], attempts
 
 
 @dataclass(frozen=True, slots=True)
@@ -795,11 +861,14 @@ def explore_schedules(
 
     first_failure = run.first_failure
     minimized_schedule: list[str] | None = None
+    minimized_blocked_operations: list[str] = []
     shrink_attempts = 0
     if first_failure is not None and minimize:
-        minimized_schedule, shrink_attempts = _shrink_failure(
-            scenario, first_failure, budget=shrink_budget
-        )
+        (
+            minimized_schedule,
+            minimized_blocked_operations,
+            shrink_attempts,
+        ) = _shrink_failure(scenario, first_failure, budget=shrink_budget)
 
     if scenario.require_consistent_results and len(run.terminal_states) > 1:
         finding = {
@@ -842,10 +911,22 @@ def explore_schedules(
         report["first_failure"] = {
             **dict(first_failure),
             "minimized_schedule": minimized_schedule,
+            "minimized_blocked_operations": minimized_blocked_operations,
             "shrink_attempts": shrink_attempts,
             "minimized_reproduced": (
                 minimized_schedule is not None
-                and _replay_selected(scenario, minimized_schedule) is not None
+                and (
+                    lambda reproduced: reproduced is not None
+                    and reproduced.get("kind") == first_failure.get("kind")
+                    and reproduced.get("invariant") == first_failure.get("invariant")
+                    and reproduced.get("operation") == first_failure.get("operation")
+                )(
+                    _replay_selected(
+                        scenario,
+                        minimized_schedule,
+                        blocked=minimized_blocked_operations,
+                    )
+                )
             ),
         }
     return ScheduleExplorationResult(report)

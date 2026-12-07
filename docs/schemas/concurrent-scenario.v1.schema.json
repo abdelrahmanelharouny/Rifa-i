@@ -69,21 +69,21 @@
       "allOf": [
         {
           "if": {"properties": {"kind": {"const": "set"}}, "required": ["kind"]},
-          "then": {"required": ["target", "value"], "not": {"anyOf": [{"required": ["queue"]}, {"required": ["source"]}]}}
+          "then": {"required": ["target", "value"], "not": {"anyOf": [{"required": ["queue"]}, {"required": ["source"]}, {"required": ["capacity"]}]}}
         },
         {
           "if": {"properties": {"kind": {"const": "copy"}}, "required": ["kind"]},
-          "then": {"required": ["target", "source"], "not": {"anyOf": [{"required": ["queue"]}, {"required": ["value"]}]}}
+          "then": {"required": ["target", "source"], "not": {"anyOf": [{"required": ["queue"]}, {"required": ["value"]}, {"required": ["capacity"]}]}}
         },
         {
           "if": {"properties": {"kind": {"const": "add"}}, "required": ["kind"]},
-          "then": {"required": ["target", "value"], "properties": {"value": {"type": "number"}}, "not": {"anyOf": [{"required": ["queue"]}, {"required": ["source"]}]}}
+          "then": {"required": ["target", "value"], "properties": {"value": {"type": "number"}}, "not": {"anyOf": [{"required": ["queue"]}, {"required": ["source"]}, {"required": ["capacity"]}]}}
         },
         {
           "if": {"properties": {"kind": {"const": "append"}}, "required": ["kind"]},
           "then": {
             "required": ["target"],
-            "not": {"required": ["queue"]},
+            "not": {"anyOf": [{"required": ["queue"]}, {"required": ["capacity"]}]},
             "oneOf": [{"required": ["value"], "not": {"required": ["source"]}}, {"required": ["source"], "not": {"required": ["value"]}}]
           }
         },
@@ -97,7 +97,7 @@
         },
         {
           "if": {"properties": {"kind": {"const": "receive"}}, "required": ["kind"]},
-          "then": {"required": ["queue", "target"], "not": {"anyOf": [{"required": ["source"]}, {"required": ["value"]}]}}
+          "then": {"required": ["queue", "target"], "not": {"anyOf": [{"required": ["source"]}, {"required": ["value"]}, {"required": ["capacity"]}]}}
         }
       ]
     }

@@ -119,6 +119,8 @@ def _eval_node(node: ast.AST, state: Mapping[str, Any]) -> Any:
             return False
         if node.id == "null":
             return None
+        if node.id == "len":
+            raise ScheduleExplorationError("len is only available as len(value).")
         if node.id not in state:
             raise ScheduleExplorationError(f"Expression references missing state value {node.id!r}.")
         return state[node.id]
@@ -305,6 +307,8 @@ class ScheduleScenario:
         initial = json.loads(json.dumps(initial, ensure_ascii=False, allow_nan=False))
         for key in initial:
             _name(key, "initial_state key")
+            if key in {"true", "false", "null", "len"} or key.startswith("__"):
+                raise ScheduleExplorationError(f"initial_state key {key!r} is reserved.")
 
         raw_operations = document.get("operations")
         if not isinstance(raw_operations, list) or not 1 <= len(raw_operations) <= _MAX_OPERATIONS:
@@ -342,6 +346,7 @@ class ScheduleScenario:
             value = raw.get("value")
             if "value" in raw:
                 _json_value(value)
+                value = json.loads(json.dumps(value, ensure_ascii=False, allow_nan=False))
             capacity = raw.get("capacity")
             if capacity is not None and (type(capacity) is not int or not 1 <= capacity <= 1_000_000):
                 raise ScheduleExplorationError(f"Operation {operation_id!r} capacity must be between 1 and 1000000.")

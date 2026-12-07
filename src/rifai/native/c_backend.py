@@ -18,6 +18,7 @@ import subprocess
 import tempfile
 
 from rifai.bytecode.instructions import Opcode
+from rifai.bytecode.module import ActorDefinition, ActorMethodDefinition
 from rifai.capabilities import CapabilityPolicy
 from rifai.ir.model import (
     IRBranch,
@@ -75,6 +76,7 @@ _SUPPORTED_OPCODES = frozenset(
         Opcode.ENUM_NEW, Opcode.ENUM_NEW_PAYLOAD, Opcode.ENUM_IS, Opcode.ENUM_GET,
         Opcode.TASK_SCOPE_ENTER, Opcode.TASK_SCOPE_EXIT, Opcode.TASK_SPAWN,
         Opcode.TASK_AWAIT, Opcode.TASK_CANCEL,
+        Opcode.ACTOR_NEW, Opcode.ACTOR_SEND, Opcode.ACTOR_ASK,
     }
 )
 _NUMERIC_TYPES = frozenset({"int", "float"})
@@ -453,16 +455,12 @@ class NativeCompiler:
         """Validate and lower an IR module to portable C11 source."""
         if not isinstance(module, IRModule):
             raise TypeError("module must be an IRModule.")
-        if any(
+        has_actors = any(
             operation.opcode in {Opcode.ACTOR_NEW, Opcode.ACTOR_SEND, Opcode.ACTOR_ASK}
             for function in (module.main, *module.functions)
             for block in function.blocks
             for operation in block.operations
-        ):
-            raise NativeBackendUnsupported(
-                "Actor isolation and message dispatch are currently supported by the Python VM only; "
-                "native actor execution is reserved for a later runtime phase."
-            )
+        )
         has_tasks = any(function.is_task for function in module.functions) or any(
             operation.opcode in {
                 Opcode.TASK_SCOPE_ENTER, Opcode.TASK_SCOPE_EXIT,
@@ -500,6 +498,12 @@ class NativeCompiler:
         }
         if has_tasks:
             self._validate_parallel_tasks(module, function_types)
+        actor_names = {
+            actor.name: f"rif_actor_new_{index}"
+            for index, actor in enumerate(module.actor_definitions)
+        }
+        if has_actors:
+            self._validate_parallel_actors(module, function_types)
         globals_: dict[str, str] = {}
         for function in (module.main, *module.functions):
             types = function_types[function.name]
@@ -595,6 +599,13 @@ class NativeCompiler:
                 ))
                 source.append("")
 
+        for actor_index, actor in enumerate(module.actor_definitions):
+            source.extend(self._emit_actor_handler(
+                actor, actor_index, function_names, module.functions
+            ))
+            source.extend(self._emit_actor_factory(actor, actor_index))
+            source.append("")
+
         for function in module.functions:
             source.extend(self._emit_closure_adapter(
                 function, closure_names[function.name], function_names[function.name]
@@ -611,6 +622,7 @@ class NativeCompiler:
                     function_names,
                     closure_names,
                     task_names,
+                    actor_names,
                     globals_,
                     is_main=False,
                 )
@@ -626,6 +638,7 @@ class NativeCompiler:
                 function_names,
                 closure_names,
                 task_names,
+                actor_names,
                 globals_,
                 is_main=True,
             )
@@ -942,6 +955,254 @@ class NativeCompiler:
             lines.append(f"    {_c_type(function.return_type)} rif_result = {call};")
             lines.append("    rif_task_complete(rif_task, " + _box_expression(function.return_type, "rif_result") + ");")
         lines.append("}")
+        return lines
+
+    def _validate_parallel_actors(
+        self,
+        module: IRModule,
+        function_types: dict[str, _FunctionTypes],
+    ) -> None:
+        """Validate isolated actor handlers before enabling native mailbox workers."""
+        functions = {function.name: function for function in module.functions}
+        actor_by_name = {actor.name: actor for actor in module.actor_definitions}
+        scalar_types = {"float", "bool"}
+        for actor in module.actor_definitions:
+            if not actor.fields or any(
+                field.type_name not in scalar_types
+                or type(field.default_value) not in (float, bool)
+                for field in actor.fields
+            ):
+                raise NativeBackendUnsupported(
+                    f"Native actor '{actor.name}' currently requires float/bool state fields."
+                )
+            methods = {method.name: method for method in actor.methods}
+            for method in actor.methods:
+                if any(item not in scalar_types for item in method.parameter_types):
+                    raise NativeBackendUnsupported(
+                        f"Native actor message '{actor.name}.{method.name}' accepts only float/bool parameters."
+                    )
+                if method.return_type not in scalar_types | {"void"}:
+                    raise NativeBackendUnsupported(
+                        f"Native actor message '{actor.name}.{method.name}' must return float, bool, or void."
+                    )
+                if set(method.effects) - {"State"}:
+                    raise NativeBackendUnsupported(
+                        f"Native actor message '{actor.name}.{method.name}' has unsupported effects."
+                    )
+                target = functions.get(method.function_name)
+                if target is None or target.is_task or target.capture_types:
+                    raise NativeBackendUnsupported(
+                        f"Native actor handler '{method.function_name}' is missing or has captures."
+                    )
+                if not target.parameter_types or target.parameter_types[0] != actor.state_type:
+                    raise NativeBackendUnsupported(
+                        f"Native actor handler '{method.function_name}' has an invalid state parameter."
+                    )
+                if tuple(target.parameter_types[1:]) != tuple(method.parameter_types):
+                    raise NativeBackendUnsupported(
+                        f"Native actor handler '{method.function_name}' has inconsistent message metadata."
+                    )
+                if target.return_type != method.return_type:
+                    raise NativeBackendUnsupported(
+                        f"Native actor handler '{method.function_name}' has an inconsistent result type."
+                    )
+
+                pending = [target.name]
+                checked: set[str] = set()
+                while pending:
+                    name = pending.pop()
+                    if name in checked:
+                        continue
+                    checked.add(name)
+                    current = functions.get(name)
+                    if current is None:
+                        raise NativeBackendUnsupported(
+                            f"Native actor call graph references missing function '{name}'."
+                        )
+                    if current.capture_types or current.is_task:
+                        raise NativeBackendUnsupported(
+                            f"Native actor call graph for '{actor.name}.{method.name}' cannot use tasks or closures."
+                        )
+                    if set(current.effects) - {"State"}:
+                        raise NativeBackendUnsupported(
+                            f"Native actor call graph for '{actor.name}.{method.name}' has non-State effects."
+                        )
+                    types = function_types[name]
+                    allowed_value_types = scalar_types | {actor.state_type}
+                    if any(item not in allowed_value_types for item in types.values.values()):
+                        raise NativeBackendUnsupported(
+                            f"Native actor call graph for '{actor.name}.{method.name}' creates a non-scalar value."
+                        )
+                    if any(item not in allowed_value_types for item in types.locals.values()):
+                        raise NativeBackendUnsupported(
+                            f"Native actor call graph for '{actor.name}.{method.name}' has a non-scalar local."
+                        )
+                    if any(
+                        item not in allowed_value_types
+                        for item in (*current.parameter_types, current.return_type)
+                        if item != "void"
+                    ):
+                        raise NativeBackendUnsupported(
+                            f"Native actor call graph for '{actor.name}.{method.name}' has an unsupported signature."
+                        )
+                    for block in current.blocks:
+                        for operation in block.operations:
+                            if operation.opcode not in {
+                                Opcode.CONSTANT, Opcode.POP, Opcode.DUP,
+                                Opcode.LOAD_LOCAL, Opcode.STORE_LOCAL,
+                                Opcode.NEGATE, Opcode.NOT,
+                                Opcode.ADD, Opcode.SUBTRACT, Opcode.MULTIPLY, Opcode.DIVIDE,
+                                Opcode.EQUAL, Opcode.NOT_EQUAL, Opcode.LESS, Opcode.LESS_EQUAL,
+                                Opcode.GREATER, Opcode.GREATER_EQUAL, Opcode.AND, Opcode.OR,
+                                Opcode.FIELD_GET, Opcode.FIELD_SET, Opcode.CALL,
+                            }:
+                                raise NativeBackendUnsupported(
+                                    f"Native actor handler '{name}' uses unsupported operation {operation.opcode.value}."
+                                )
+                            if operation.opcode is Opcode.CONSTANT:
+                                if type(module.constants[operation.operand]) not in (float, bool):
+                                    raise NativeBackendUnsupported(
+                                        f"Native actor handler '{name}' uses a non-float/bool constant."
+                                    )
+                            elif operation.opcode in (Opcode.FIELD_GET, Opcode.FIELD_SET):
+                                if not operation.inputs or types.values.get(operation.inputs[0]) != actor.state_type:
+                                    raise NativeBackendUnsupported(
+                                        f"Native actor handler '{name}' may access only its own private state."
+                                    )
+                                field = next((item for item in actor.fields if item.name == operation.operand), None)
+                                if field is None:
+                                    raise NativeBackendUnsupported(
+                                        f"Native actor handler '{name}' references an unknown state field."
+                                    )
+                                if operation.opcode is Opcode.FIELD_GET:
+                                    if not operation.outputs or operation.outputs[0].type_name != field.type_name:
+                                        raise NativeBackendUnsupported(
+                                            f"Native actor field read '{name}.{field.name}' has an invalid type."
+                                        )
+                                elif len(operation.inputs) != 2 or types.values.get(operation.inputs[1]) != field.type_name:
+                                    raise NativeBackendUnsupported(
+                                        f"Native actor field write '{name}.{field.name}' has an invalid type."
+                                    )
+                            elif operation.opcode is Opcode.CALL:
+                                called_name = str(operation.operand)
+                                called = functions.get(called_name)
+                                if called is None:
+                                    raise NativeBackendUnsupported(
+                                        f"Native actor handler '{name}' cannot call built-in or FFI function '{called_name}'."
+                                    )
+                                if len(operation.inputs) != len(called.parameter_types):
+                                    raise NativeBackendUnsupported(
+                                        f"Native actor helper call '{called_name}' has invalid arity."
+                                    )
+                                if any(
+                                    types.values.get(value_id) != expected
+                                    for value_id, expected in zip(operation.inputs, called.parameter_types)
+                                ):
+                                    raise NativeBackendUnsupported(
+                                        f"Native actor helper call '{called_name}' has incompatible arguments."
+                                    )
+                                pending.append(called_name)
+        for function in (module.main, *module.functions):
+            types = function_types[function.name]
+            for block in function.blocks:
+                for operation in block.operations:
+                    if operation.opcode is Opcode.ACTOR_NEW:
+                        actor = actor_by_name.get(str(operation.operand))
+                        if actor is None:
+                            raise NativeBackendUnsupported(
+                                f"Native actor '{operation.operand}' is not defined."
+                            )
+                        if not operation.outputs or types.values.get(operation.outputs[0].value_id) != f"Actor<{actor.name}>":
+                            raise NativeBackendUnsupported(
+                                f"Native actor constructor '{actor.name}' has an invalid result type."
+                            )
+                    elif operation.opcode in (Opcode.ACTOR_SEND, Opcode.ACTOR_ASK):
+                        parts = str(operation.operand).split("|", 2)
+                        if len(parts) != 3 or not parts[2].isdigit():
+                            raise NativeBackendUnsupported("Native actor message metadata is malformed.")
+                        actor_name, method_name, count_text = parts
+                        actor = actor_by_name.get(actor_name)
+                        method = next((item for item in actor.methods if item.name == method_name), None) if actor else None
+                        count = int(count_text)
+                        if method is None or count != len(method.parameter_types) or len(operation.inputs) != count + 1:
+                            raise NativeBackendUnsupported("Native actor message target or argument count is invalid.")
+                        if types.values.get(operation.inputs[0]) != f"Actor<{actor_name}>":
+                            raise NativeBackendUnsupported("Native actor message receiver has an invalid type.")
+                        if any(
+                            types.values.get(value_id) != expected
+                            for value_id, expected in zip(operation.inputs[1:], method.parameter_types)
+                        ):
+                            raise NativeBackendUnsupported("Native actor message arguments have invalid types.")
+                        if operation.opcode is Opcode.ACTOR_ASK:
+                            if method.return_type == "void" or not operation.outputs:
+                                raise NativeBackendUnsupported("Native actor ask cannot target a void handler.")
+                            if types.values.get(operation.outputs[0].value_id) != method.return_type:
+                                raise NativeBackendUnsupported("Native actor ask result has an invalid type.")
+
+    @staticmethod
+    def _emit_actor_handler(
+        actor: ActorDefinition,
+        actor_index: int,
+        function_names: dict[str, str],
+        functions: tuple[IRFunction, ...],
+    ) -> list[str]:
+        actor_handler_name = f"rif_actor_handler_{actor_index}"
+        by_name = {function.name: function for function in functions}
+        lines = [
+            f"static void {actor_handler_name}(rif_object *rif_actor, const char *rif_method, const rif_value *rif_arguments, size_t rif_argument_count, rif_value *rif_reply, bool *rif_has_reply) {{",
+            "    if (rif_actor == NULL || rif_actor->kind != RIF_OBJECT_ACTOR || rif_actor->as.actor == NULL) rif_fail(\"invalid native actor handler receiver\");",
+            "    *rif_has_reply = false;",
+        ]
+        for method in actor.methods:
+            target = by_name[method.function_name]
+            function_name = function_names[method.function_name]
+            lines.extend([
+                f"    if (strcmp(rif_method, {_c_string(method.name)}) == 0) {{",
+                f"        if (rif_argument_count != {len(method.parameter_types)}) rif_fail(\"native actor message argument count mismatch\");",
+            ])
+            arguments = ["rif_actor->as.actor->state"]
+            for index, type_name in enumerate(method.parameter_types):
+                helper = "rif_value_float" if type_name == "float" else "rif_value_bool"
+                ctype = "double" if type_name == "float" else "bool"
+                lines.append(f"        {ctype} arg{index} = {helper}(rif_arguments[{index}]);")
+                arguments.append(f"arg{index}")
+            call = f"{function_name}({', '.join(arguments)})"
+            if method.return_type == "void":
+                lines.append(f"        (void){call};")
+            else:
+                ctype = "double" if method.return_type == "float" else "bool"
+                lines.append(f"        {ctype} result = {call};")
+                box = "rif_box_float" if method.return_type == "float" else "rif_box_bool"
+                lines.append(f"        *rif_reply = {box}(result);")
+                lines.append("        *rif_has_reply = true;")
+            lines.extend(["        return;", "    }"])
+        lines.extend([
+            "    rif_fail(\"unknown native actor message\");",
+            "}",
+        ])
+        return lines
+
+    @staticmethod
+    def _emit_actor_factory(actor: ActorDefinition, actor_index: int) -> list[str]:
+        actor_factory_name = f"rif_actor_new_{actor_index}"
+        names = ", ".join(_c_string(field.name) for field in actor.fields)
+        types = ", ".join(_c_string(field.type_name) for field in actor.fields)
+        names_expr = f"(const char *const[]){{{names}}}" if actor.fields else "NULL"
+        types_expr = f"(const char *const[]){{{types}}}" if actor.fields else "NULL"
+        lines = [
+            f"static rif_object *{actor_factory_name}(void) {{",
+            f"    rif_object *rif_state = rif_struct_new({_c_string(actor.state_type)}, {len(actor.fields)}, {names_expr}, {types_expr});",
+        ]
+        for field in actor.fields:
+            box = "rif_box_float" if field.type_name == "float" else "rif_box_bool"
+            value = _c_float(field.default_value) if field.type_name == "float" else ("true" if field.default_value else "false")
+            lines.append(
+                f"    rif_struct_set(rif_state, {_c_string(field.name)}, {box}({value}));"
+            )
+        lines.extend([
+            f"    return rif_actor_spawn({_c_string('Actor<' + actor.name + '>')}, rif_state, rif_actor_handler_{actor_index});",
+            "}",
+        ])
         return lines
 
     def _analyze_function(
@@ -1464,6 +1725,7 @@ class NativeCompiler:
         function_names: dict[str, str],
         closure_names: dict[str, str],
         task_names: dict[str, str],
+        actor_names: dict[str, str],
         global_types: dict[str, str],
         *,
         is_main: bool,
@@ -1633,6 +1895,7 @@ class NativeCompiler:
                         function_names,
                         closure_names,
                         task_names,
+                        actor_names,
                     )
                 )
             term = block.terminator
@@ -1759,6 +2022,7 @@ class NativeCompiler:
         function_names: dict[str, str],
         closure_names: dict[str, str],
         task_names: dict[str, str],
+        actor_names: dict[str, str],
     ) -> list[str]:
         opcode = operation.opcode
         inputs = operation.inputs
@@ -2000,6 +2264,30 @@ class NativeCompiler:
             enum_name, variant, index_text, payload_type = str(operation.operand).split("|", 3)
             expression = f"rif_enum_get(v{inputs[0]}, {_c_string(enum_name)}, {_c_string(variant)}, {int(index_text)})"
             return [f"v{output_id} = {_unbox_expression(payload_type, expression)};"]
+
+        if opcode is Opcode.ACTOR_NEW:
+            actor_factory = actor_names.get(str(operation.operand))
+            if actor_factory is None:
+                raise NativeBackendUnsupported(
+                    f"Native actor '{operation.operand}' is not defined in this module."
+                )
+            return [f"v{output_id} = {actor_factory}();"]
+        if opcode in (Opcode.ACTOR_SEND, Opcode.ACTOR_ASK):
+            actor_name, method_name, count_text = str(operation.operand).split("|", 2)
+            argument_ids = inputs[1:]
+            arguments = [
+                _box_expression(value_types[value_id], f"v{value_id}")
+                for value_id in argument_ids
+            ]
+            values = f"(const rif_value[]){{{', '.join(arguments)}}}" if arguments else "NULL"
+            call = (
+                f"rif_actor_ask(v{inputs[0]}, {_c_string(method_name)}, {values}, {len(arguments)})"
+                if opcode is Opcode.ACTOR_ASK
+                else f"rif_actor_send(v{inputs[0]}, {_c_string(method_name)}, {values}, {len(arguments)})"
+            )
+            if opcode is Opcode.ACTOR_SEND:
+                return [f"{call};"]
+            return [f"v{output_id} = {_unbox_expression(output_type or '', call)};"]
 
         if opcode is Opcode.TASK_SCOPE_ENTER:
             return ["rif_task_scope_enter();"]

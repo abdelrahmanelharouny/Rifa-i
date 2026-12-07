@@ -11,6 +11,7 @@ import ast
 from dataclasses import dataclass
 import hashlib
 import json
+import math
 import random
 import re
 from pathlib import Path
@@ -29,10 +30,19 @@ _MAX_JSON_NODES = 20_000
 _MAX_STATES = 250_000
 _MAX_SCHEDULES = 50_000
 _MAX_DEPTH = 256
+_MAX_INTEGER_BITS = 4096
 
 
 class ScheduleExplorationError(ValueError):
     """A scenario is invalid, unsafe, or exceeds a supported configuration."""
+
+
+def _bounded_number(value: int | float, label: str) -> int | float:
+    if type(value) is int and value.bit_length() > _MAX_INTEGER_BITS:
+        raise ScheduleExplorationError(f"{label} exceeds the {_MAX_INTEGER_BITS}-bit integer limit.")
+    if type(value) is float and not math.isfinite(value):
+        raise ScheduleExplorationError(f"{label} must be finite.")
+    return value
 
 
 def _json_value(value: Any, *, depth: int = 0, budget: list[int] | None = None) -> None:
@@ -42,8 +52,8 @@ def _json_value(value: Any, *, depth: int = 0, budget: list[int] | None = None) 
     if budget[0] < 0 or depth > _MAX_JSON_DEPTH:
         raise ScheduleExplorationError("Scenario JSON exceeds its structural limits.")
     if value is None or type(value) in (bool, int, float, str):
-        if isinstance(value, float) and (value != value or abs(value) == float("inf")):
-            raise ScheduleExplorationError("Scenario numbers must be finite.")
+        if type(value) in (int, float):
+            _bounded_number(value, "Scenario number")
         if isinstance(value, str) and len(value) > 65_536:
             raise ScheduleExplorationError("Scenario strings are limited to 65536 characters.")
         return
@@ -110,6 +120,8 @@ def _eval_node(node: ast.AST, state: Mapping[str, Any]) -> Any:
         return _eval_node(node.body, state)
     if isinstance(node, ast.Constant):
         if node.value is None or type(node.value) in (bool, int, float, str):
+            if type(node.value) in (int, float):
+                _bounded_number(node.value, "Expression number")
             return node.value
         raise ScheduleExplorationError("Expression contains an unsupported literal.")
     if isinstance(node, ast.Name):
@@ -148,20 +160,22 @@ def _eval_node(node: ast.AST, state: Mapping[str, Any]) -> Any:
         if type(left) not in (int, float) or type(right) not in (int, float):
             raise ScheduleExplorationError("Arithmetic expressions require numeric values.")
         if isinstance(node.op, ast.Add):
-            return left + right
-        if isinstance(node.op, ast.Sub):
-            return left - right
-        if isinstance(node.op, ast.Mult):
-            return left * right
-        if isinstance(node.op, ast.FloorDiv):
+            result = left + right
+        elif isinstance(node.op, ast.Sub):
+            result = left - right
+        elif isinstance(node.op, ast.Mult):
+            result = left * right
+        elif isinstance(node.op, ast.FloorDiv):
             if right == 0:
                 raise ScheduleExplorationError("Division by zero in scenario expression.")
-            return left // right
-        if isinstance(node.op, ast.Mod):
+            result = left // right
+        elif isinstance(node.op, ast.Mod):
             if right == 0:
                 raise ScheduleExplorationError("Modulo by zero in scenario expression.")
-            return left % right
-        raise ScheduleExplorationError("Unsupported arithmetic operator.")
+            result = left % right
+        else:
+            raise ScheduleExplorationError("Unsupported arithmetic operator.")
+        return _bounded_number(result, "Expression result")
     if isinstance(node, ast.BoolOp):
         if isinstance(node.op, ast.And):
             for item in node.values:
@@ -538,7 +552,10 @@ def _apply(operation: ScheduleOperation, state: Mapping[str, Any]) -> dict[str, 
         current = updated.get(target or "")
         if type(current) not in (int, float):
             raise ScheduleExplorationError(f"add target {target!r} must contain a number.")
-        updated[target or ""] = current + operation.value
+        updated[target or ""] = _bounded_number(
+            current + operation.value,
+            f"add operation {operation.operation_id!r} result",
+        )
     elif operation.kind in {"append", "send"}:
         destination = target if operation.kind == "append" else operation.queue
         values = updated.get(destination or "")

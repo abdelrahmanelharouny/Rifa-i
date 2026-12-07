@@ -1347,6 +1347,10 @@ static void rif_actor_dispatch(void *argument) {
         if (actor->head == NULL) actor->tail = NULL;
         rif_mutex_unlock(&actor->mutex);
 
+        /* The sender may destroy a completed request immediately after the
+         * condition signal. Snapshot ownership before publishing completion;
+         * the worker must not read the message again after finish_message(). */
+        const bool expects_reply = message->expects_reply;
         rif_value reply = rif_box_bool(false);
         bool has_reply = false;
         rif_parallel_worker_error[0] = '\0';
@@ -1375,7 +1379,7 @@ static void rif_actor_dispatch(void *argument) {
             (void)snprintf(actor->error, sizeof(actor->error), "%s", rif_parallel_worker_error);
             rif_mutex_unlock(&actor->mutex);
             rif_actor_finish_message(message, rif_box_bool(false), false, rif_parallel_worker_error);
-            if (!message->expects_reply) rif_actor_message_destroy(message);
+            if (!expects_reply) rif_actor_message_destroy(message);
 
             /* Fail every queued request consistently after actor failure. */
             rif_mutex_lock(&actor->mutex);
@@ -1386,15 +1390,16 @@ static void rif_actor_dispatch(void *argument) {
             rif_mutex_unlock(&actor->mutex);
             while (pending != NULL) {
                 rif_actor_message *next = pending->next;
+                const bool pending_expects_reply = pending->expects_reply;
                 rif_actor_finish_message(pending, rif_box_bool(false), false, actor->error);
-                if (!pending->expects_reply) rif_actor_message_destroy(pending);
+                if (!pending_expects_reply) rif_actor_message_destroy(pending);
                 pending = next;
             }
             break;
         }
 
         rif_actor_finish_message(message, reply, has_reply, NULL);
-        if (!message->expects_reply) rif_actor_message_destroy(message);
+        if (!expects_reply) rif_actor_message_destroy(message);
     }
     rif_parallel_worker_active = false;
     atomic_fetch_sub_explicit(&rif_parallel_active_workers, 1, memory_order_relaxed);

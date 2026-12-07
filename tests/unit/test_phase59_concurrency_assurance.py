@@ -229,6 +229,26 @@ def test_blocked_operations_are_reported_as_deadlock_not_success() -> None:
     assert result.report["first_failure"]["shrink_attempts"] > 0
 
 
+def test_copy_operations_do_not_create_hidden_mutable_aliases() -> None:
+    scenario = ScheduleScenario.from_document({
+        "format": "rifai.concurrent-scenario.v1",
+        "name": "copy isolation",
+        "initial_state": {"source": [1]},
+        "operations": [
+            {"id": "copy", "task": "worker", "kind": "copy", "target": "copied", "source": "source"},
+            {"id": "append", "task": "worker", "kind": "append", "target": "copied", "value": 2},
+        ],
+        "invariants": [
+            {"name": "source_unchanged", "expression": "len(source) == 1", "terminal_only": True},
+            {"name": "copy_updated", "expression": "len(copied) == 2", "terminal_only": True},
+        ],
+    })
+    result = explore_schedules(scenario)
+
+    assert result.passed
+    assert result.report["summary"]["terminal_states"] == 1
+
+
 def test_schedule_budget_is_reported_as_incomplete_not_pass() -> None:
     result = explore_schedules(_race_scenario(), max_states=1)
     assert result.report["summary"]["status"] == "INCOMPLETE"

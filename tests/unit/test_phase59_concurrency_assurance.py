@@ -90,6 +90,27 @@ def test_partial_order_reduction_prunes_only_commuting_enabled_operations() -> N
     assert reduced.report["summary"]["states_visited"] < exhaustive.report["summary"]["states_visited"]
 
 
+def test_partial_order_reduction_respects_guard_dependencies() -> None:
+    scenario = ScheduleScenario.from_document({
+        "format": "rifai.concurrent-scenario.v1",
+        "name": "guard dependency race",
+        "initial_state": {"enabled": True, "value": 0},
+        "operations": [
+            {"id": "disable", "task": "controller", "kind": "set", "target": "enabled", "value": False},
+            {"id": "consume", "task": "worker", "kind": "set", "target": "value", "value": 1, "when": "enabled == true"},
+        ],
+        "invariants": [
+            {"name": "enabled_work_was_committed", "expression": "value == 1", "terminal_only": True}
+        ],
+    })
+    result = explore_schedules(scenario, seed=7, partial_order_reduction=True)
+
+    assert result.report["summary"]["partial_order_reduction"] is True
+    assert result.report["summary"]["pruned_branches"] == 0
+    assert result.report["summary"]["deadlocks"] == 1
+    assert result.report["summary"]["status"] == "FAIL"
+
+
 def test_blocked_operations_are_reported_as_deadlock_not_success() -> None:
     scenario = ScheduleScenario.from_document({
         "format": "rifai.concurrent-scenario.v1",

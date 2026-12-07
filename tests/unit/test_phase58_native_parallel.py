@@ -294,7 +294,7 @@ actor Counter {
     state value: float = 0.0;
     fn get(self: Self, name: string) -> float { return self.value; }
 }
-let actor = spawn Counter();
+let native_actor = spawn Counter();
 print(ask native_actor.get("value"));
 """,
     )
@@ -315,7 +315,7 @@ actor Counter {
         return self.value;
     }
 }
-let actor = spawn Counter();
+let native_actor = spawn Counter();
 print(ask native_actor.add(1.0));
 """
     )

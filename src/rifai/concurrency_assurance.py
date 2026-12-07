@@ -761,10 +761,11 @@ def _replay_selected(
     selected_ids = set(schedule) | set(blocked)
     operations = [item for item in scenario.operations if item.operation_id in selected_ids]
     if not operations:
+        # A zero-step trace can reproduce an invariant checked after every
+        # transition, but it cannot stand in for a terminal-only check: no
+        # complete operation schedule has reached a terminal state.
         initial_state = _copy_state(scenario.initial_state)
         violation = _check_invariants(scenario, initial_state, terminal=False)
-        if violation is None:
-            violation = _check_invariants(scenario, initial_state, terminal=True)
         return {**violation, "schedule": []} if violation is not None else None
     # A reduced trace must retain every causal predecessor of each retained op.
     if any(not set(item.after) <= selected_ids for item in operations):

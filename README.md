@@ -207,7 +207,7 @@ python -m pytest -v
 | rifai format file.rif [--write] [--check] [-o output] | Format or validate source formatting |
 | rifai test [path] [-v] | Run Rifa'i language smoke/golden tests |
 | rifai twinspec suite.toml [--targets vm,native] [--seed N] [--cases N] | Run deterministic properties and compare selected execution backends |
-| rifai assure [path] [--targets vm,native] [--format text,json,markdown] [-o report] | Run configured language, source, and TwinSpec checks with one versioned assurance report |
+| rifai assure [path] [--targets vm,native] [--format text,json,markdown] [-o report] | Run configured language, source, TwinSpec, and concurrent schedule checks with one versioned assurance report |
 | rifai pkg init / new / add / remove / install / update / build / publish / search / info / verify; rifai pkg workspace list / graph / check / build | Manage packages, build artifacts, dependencies, lockfiles, workspaces, and registries |
 
 ## Package Manager and Standard Library

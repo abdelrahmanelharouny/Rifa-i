@@ -42,6 +42,7 @@ rifai-fmt = "rifai.formatter:main"
 rifai-test = "rifai.testing:main"
 rifai-twinspec = "rifai.twinspec:main"
 rifai-assure = "rifai.assurance:main"
+rifai-schedule-explore = "rifai.concurrency_assurance:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]

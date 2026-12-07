@@ -135,6 +135,7 @@ def stack_requirement(opcode: Opcode) -> int:
         Opcode.POP, Opcode.STORE_LOCAL, Opcode.STORE_GLOBAL, Opcode.PRINT,
         Opcode.JUMP_IF_FALSE, Opcode.NEGATE, Opcode.NOT, Opcode.FIELD_GET,
         Opcode.ENUM_IS, Opcode.ENUM_GET, Opcode.TASK_AWAIT, Opcode.TASK_CANCEL,
+        Opcode.ACTOR_SEND, Opcode.ACTOR_ASK,
     }:
         return 1
     if opcode in {
@@ -180,6 +181,8 @@ def stack_delta(opcode: Opcode) -> int:
     if opcode in (Opcode.ARRAY_PUSH, Opcode.FIELD_SET):
         return -2
     if opcode is Opcode.DUP:
+        return 1
+    if opcode is Opcode.ACTOR_NEW:
         return 1
     if opcode is Opcode.TASK_CANCEL:
         return -1

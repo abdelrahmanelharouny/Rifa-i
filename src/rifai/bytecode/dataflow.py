@@ -136,7 +136,14 @@ def _stack_heights(
         block = by_id[block_id]
         for instruction in chunk.instructions[block.start:block.end + 1]:
             opcode = instruction.opcode
-            if opcode is Opcode.TASK_SPAWN:
+            if opcode is Opcode.ACTOR_NEW:
+                height += 1
+            elif opcode in (Opcode.ACTOR_SEND, Opcode.ACTOR_ASK):
+                argument_count = int(instruction.operand.rsplit("|", 1)[1])
+                height -= argument_count + 1
+                if opcode is Opcode.ACTOR_ASK:
+                    height += 1
+            elif opcode is Opcode.TASK_SPAWN:
                 target = functions.get(instruction.operand)
                 if target is None or not target.is_task:
                     raise ValueError(f"Unknown task target '{instruction.operand}'.")
@@ -282,6 +289,14 @@ def _execute_abstract_instruction(
             raise ValueError(f"Unknown closure target '{instruction.operand}'.")
         _pop(stack, len(target.capture_types))
         stack.append(_UNKNOWN)
+    elif opcode is Opcode.ACTOR_NEW:
+        stack.append(_UNKNOWN)
+    elif opcode in (Opcode.ACTOR_SEND, Opcode.ACTOR_ASK):
+        argument_count = int(instruction.operand.rsplit("|", 1)[1])
+        _pop(stack, argument_count + 1)
+        globals_.clear()
+        if opcode is Opcode.ACTOR_ASK:
+            stack.append(_UNKNOWN)
     elif opcode is Opcode.TASK_SCOPE_ENTER:
         pass
     elif opcode is Opcode.TASK_SCOPE_EXIT:
@@ -907,6 +922,7 @@ def optimize_module_dataflow(module: BytecodeModule) -> DataFlowResult:
             functions=tuple(new_functions),
             debug_info=current.debug_info,
             required_effects=current.required_effects,
+            actor_definitions=current.actor_definitions,
         )
         stats += DataFlowStats(propagated, folded, removed, 0)
         if current == before:
@@ -959,6 +975,7 @@ def optimize_module_dataflow(module: BytecodeModule) -> DataFlowResult:
             function.name, chunk, function.parameter_types, function.return_type,
             function.capture_types,
             function.effects,
+            function.is_task,
         ))
 
     debug_info = current.debug_info
@@ -985,6 +1002,7 @@ def optimize_module_dataflow(module: BytecodeModule) -> DataFlowResult:
         functions=tuple(new_functions),
         debug_info=debug_info,
         required_effects=current.required_effects,
+        actor_definitions=current.actor_definitions,
     )
     stats += DataFlowStats(0, 0, 0, cse_hits)
     final_validation = BytecodeVerifier().verify(optimized)

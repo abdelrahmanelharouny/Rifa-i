@@ -553,3 +553,24 @@ Aggregate opt-in is rejected unless every nested field or enum payload is
 Sendable. The runtime still validates and copies every actual transfer.
 See docs/actor-model.md and docs/language-spec.md for the supported semantics
 and explicit boundaries.
+
+
+## Phase 59: Concurrency Assurance & Schedule Exploration
+
+Rifa'i now includes a bounded concurrency model checker for declarative
+operation schedules. It explores interleavings across tasks, detects deadlocks
+and invariant violations, applies conservative partial-order reduction,
+replays failing schedules, and shrinks irrelevant operations while preserving
+the state observed by the failing invariants.
+
+Create a .schedule.json scenario and run:
+
+~~~bash
+rifai-schedule-explore examples/concurrency/message-pipeline.schedule.json --seed 42 --format json -o schedule-report.json
+rifai assure .
+~~~
+
+The model checker is tooling-only. It does not claim to instrument arbitrary
+native memory accesses or prove that a model matches a program. Exploration
+bounds and read/write footprints are explicit; incomplete exploration cannot
+pass Assurance. See docs/phase59-concurrency-assurance.md.

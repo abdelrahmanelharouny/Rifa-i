@@ -97,10 +97,11 @@ operation, and invariant limits.
 
 The explorer uses bounded delta debugging over the failing operation sequence.
 A candidate is retained only when it reproduces the same failure kind and
-invariant/operation identity. Deadlock traces are currently retained without
-shrinking because deleting a blocked operation can erase the deadlock itself.
-The report includes the original schedule, minimized candidate, shrink-attempt
-count, and whether the minimized candidate reproduced the failure.
+invariant/operation identity. For deadlocks, it separately retains the
+completed execution prefix and the still-blocked operation set; it can remove
+irrelevant completed or blocked operations only when the reduced model remains
+deadlocked. The report includes the minimized schedule, minimized blocked
+operations, shrink-attempt count, and explicit reproduction confirmation.
 
 Reports use rifai.schedule-exploration.report.v1. They include the seed,
 limits, visited state count, explored schedule count, terminal-state count,

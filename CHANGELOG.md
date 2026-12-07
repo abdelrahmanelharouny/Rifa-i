@@ -9,7 +9,9 @@
 - Added task result/error synchronization, queued cancellation, per-task failure trapping, POSIX/Win32 mutex and condition-variable abstractions, and concurrent execution profiling metrics.
 - Serialized exported Native FFI calls using a process-wide atomic gate. Native FFI modules reject task/actor bytecode, and NativeInterop modules with external bindings reject parallel task graphs.
 - Added NativeCompiler(worker_count=..., sanitizers=...), native parallel regression tests, threaded FFI tests, and AddressSanitizer/UndefinedBehaviorSanitizer/ThreadSanitizer CI coverage where the toolchain supports them.
-- Native Actor opcodes and mailbox execution remain explicitly unsupported in the Native C11 backend; the ActorSystem remains a serialized Python VM runtime. This phase does not claim a general concurrent mark-and-sweep heap or arbitrary shared-object transfer across Workers.
+- Added Native ACTOR_NEW, ACTOR_SEND, and ACTOR_ASK for scalar float/bool actor state and messages. Each mailbox is FIFO and executes one handler at a time, while different actors execute concurrently on the native worker pool; failures from one-way messages are surfaced before process exit.
+- Added a shared/exclusive heap-world lock: actor handlers hold a shared lock while updating private managed state, and mark-and-sweep takes the exclusive lock. The main runtime thread remains the only allocator/collector owner; general managed-object transfer and worker allocation remain unsupported.
+- Native Actor handlers reject I/O, external C interop, closures, aggregate payloads, nested Tasks, and nested actor message operations. The broader Sendable ActorSystem remains available in the Python VM.
 - Preserved source syntax, Bytecode v11, Native ABI v1, and FFI ABI v1.
 
 

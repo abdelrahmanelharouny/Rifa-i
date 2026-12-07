@@ -23,7 +23,7 @@
     },
     "summary": {
       "type": "object",
-      "required": ["status", "states_visited", "schedules_explored", "terminal_states", "deadlocks", "findings", "partial_order_reduction", "pruned_branches", "truncated"],
+      "required": ["status", "states_visited", "schedules_explored", "terminal_states", "deadlocks", "findings", "findings_truncated", "partial_order_reduction", "pruned_branches", "truncated"],
       "properties": {
         "status": {"enum": ["PASS", "FAIL", "INCOMPLETE"]},
         "states_visited": {"type": "integer", "minimum": 0},
@@ -31,6 +31,7 @@
         "terminal_states": {"type": "integer", "minimum": 0},
         "deadlocks": {"type": "integer", "minimum": 0},
         "findings": {"type": "integer", "minimum": 0},
+        "findings_truncated": {"type": "boolean"},
         "partial_order_reduction": {"type": "boolean"},
         "pruned_branches": {"type": "integer", "minimum": 0},
         "truncated": {"type": "boolean"}

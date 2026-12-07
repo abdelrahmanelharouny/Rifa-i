@@ -38,7 +38,7 @@ from rifai.vm.runtime import BytecodeValidationError, VMRuntimeError
 
 MANIFEST_NAME = "rifai-assurance.toml"
 REPORT_FORMAT = "rifai.assurance.report.v1"
-SUPPORTED_CHECKS = frozenset({"language-tests", "source", "twinspec"})
+SUPPORTED_CHECKS = frozenset({"language-tests", "source", "twinspec", "schedule"})
 SUPPORTED_TARGETS = frozenset({"vm", "native"})
 _EXCLUDED_DIRS = frozenset({
     ".git", ".venv", "venv", "env", "__pycache__", ".pytest_cache",
@@ -151,6 +151,8 @@ def _validate_check_path(root: Path, check: AssuranceCheck) -> Path:
         raise AssuranceError(f"source check {check.name!r} needs an existing .rif file.")
     if check.kind == "twinspec" and (not path.is_file() or not path.name.endswith(".twinspec.toml")):
         raise AssuranceError(f"twinspec check {check.name!r} needs an existing *.twinspec.toml file.")
+    if check.kind == "schedule" and (not path.is_file() or not path.name.endswith(".schedule.json")):
+        raise AssuranceError(f"schedule check {check.name!r} needs an existing *.schedule.json file.")
     return path
 
 
@@ -223,8 +225,8 @@ def _load_manifest(root: Path, path: Path) -> AssuranceConfig:
             raise AssuranceError(f"Check {check_name!r} needs a non-empty path.")
         check_targets = None
         if "targets" in raw:
-            if kind == "language-tests":
-                raise AssuranceError(f"Check {check_name!r}: targets are not valid for language-tests.")
+            if kind in {"language-tests", "schedule"}:
+                raise AssuranceError(f"Check {check_name!r}: targets are not valid for {kind}.")
             if not isinstance(raw["targets"], list) or any(not isinstance(item, str) for item in raw["targets"]):
                 raise AssuranceError(f"Check {check_name!r}: targets must be an array of strings.")
             check_targets = parse_targets(raw["targets"])
@@ -286,15 +288,39 @@ def _walk_for_suites(root: Path) -> tuple[Path, ...]:
     return tuple(sorted(set(found)))
 
 
+def _walk_for_schedules(root: Path) -> tuple[Path, ...]:
+    found: list[Path] = []
+    for search_root in (root / "tests", root / "examples", root / "assurance"):
+        if not search_root.is_dir():
+            continue
+        for current, directories, filenames in os.walk(search_root, followlinks=False):
+            current_path = Path(current)
+            directories[:] = sorted(
+                name for name in directories
+                if name not in _EXCLUDED_DIRS and not (current_path / name).is_symlink()
+            )
+            for filename in sorted(filenames):
+                if filename.endswith(".schedule.json"):
+                    candidate = (current_path / filename).resolve()
+                    try:
+                        candidate.relative_to(root.resolve())
+                    except ValueError:
+                        continue
+                    found.append(candidate)
+    return tuple(sorted(set(found)))
+
+
 def _discover_config(root: Path, requested: Path) -> AssuranceConfig:
     checks: list[AssuranceCheck] = []
     if requested.is_file():
         if requested.name.endswith(".twinspec.toml"):
             checks.append(AssuranceCheck(requested.name, "twinspec", requested.relative_to(root).as_posix()))
+        elif requested.name.endswith(".schedule.json"):
+            checks.append(AssuranceCheck(requested.name, "schedule", requested.relative_to(root).as_posix()))
         elif requested.suffix.lower() == ".rif":
             checks.append(AssuranceCheck(requested.name, "source", requested.relative_to(root).as_posix()))
         else:
-            raise AssuranceError("Assurance target must be a project directory, .rif file, or *.twinspec.toml file.")
+            raise AssuranceError("Assurance target must be a project directory, .rif file, *.twinspec.toml, or *.schedule.json file.")
     else:
         language_tests = root / "tests" / "language"
         if language_tests.is_dir():
@@ -304,6 +330,12 @@ def _discover_config(root: Path, requested: Path) -> AssuranceConfig:
                 suite.name.removesuffix(".twinspec.toml"),
                 "twinspec",
                 suite.relative_to(root).as_posix(),
+            ))
+        for scenario in _walk_for_schedules(root):
+            checks.append(AssuranceCheck(
+                scenario.name.removesuffix(".schedule.json"),
+                "schedule",
+                scenario.relative_to(root).as_posix(),
             ))
         package_manifest = root / "rifai.toml"
         if package_manifest.is_file():
@@ -319,7 +351,7 @@ def _discover_config(root: Path, requested: Path) -> AssuranceConfig:
     if not checks:
         raise AssuranceError(
             f"No assurance checks were discovered in {root}. Add {MANIFEST_NAME}, "
-            "a tests/language directory, a TwinSpec suite, or pass a .rif file."
+            "a tests/language directory, a TwinSpec suite, a schedule scenario, or pass a supported file."
         )
     return AssuranceConfig(
         root=root.resolve(),
@@ -793,6 +825,104 @@ def _run_twinspec_check(
     )
 
 
+def _run_schedule_check(
+    root: Path,
+    spec: AssuranceCheck,
+    path: Path,
+    *,
+    seed: int,
+    max_schedules: int | None,
+    minimize: bool,
+    minimize_budget: int,
+) -> AssuranceCheckResult:
+    started = time.perf_counter()
+    from rifai.concurrency_assurance import ScheduleExplorationError, run_schedule_file
+
+    artifact_root = root / ".rifai" / "assurance" / "schedules"
+    report_path = artifact_root / f"{_slug(spec.name)}.json"
+    try:
+        result = run_schedule_file(
+            path,
+            seed=seed,
+            max_schedules=max_schedules,
+            minimize=minimize,
+            minimize_budget=minimize_budget,
+        )
+        report = dict(result.report)
+        report_path.parent.mkdir(parents=True, exist_ok=True)
+        report_path.write_text(
+            json.dumps(report, ensure_ascii=False, indent=2, sort_keys=True) + "\n",
+            encoding="utf-8",
+        )
+    except (ScheduleExplorationError, OSError, ValueError) as exc:
+        finding = _failure(
+            "schedule.invalid_or_unavailable",
+            f"Schedule exploration could not complete: {exc}",
+            spec.path,
+        )
+        return AssuranceCheckResult(
+            spec.name, spec.kind, "FAIL", spec.path,
+            max(0, round((time.perf_counter() - started) * 1000)),
+            "Schedule scenario was invalid or could not be explored.",
+            {}, (finding,),
+        )
+
+    summary = report.get("summary", {})
+    findings: list[AssuranceFinding] = []
+    for item in report.get("findings", []):
+        kind = str(item.get("kind", "unknown"))
+        findings.append(_failure(
+            f"schedule.{kind}",
+            str(item.get("message", "Concurrent schedule failure.")),
+            spec.path,
+            schedule=item.get("schedule", []),
+            invariant=item.get("invariant"),
+            operation=item.get("operation"),
+            blocked_operations=item.get("blocked_operations", []),
+            state=item.get("state", {}),
+        ))
+    blocked = summary.get("status") == "INCOMPLETE"
+    if blocked:
+        findings.append(AssuranceFinding(
+            "schedule.exploration_incomplete",
+            "blocked",
+            "The configured state/schedule/depth budget was reached; incomplete exploration is not a pass.",
+            spec.path,
+            {
+                "states_visited": summary.get("states_visited", 0),
+                "schedules_explored": summary.get("schedules_explored", 0),
+                "truncated": summary.get("truncated", False),
+            },
+        ))
+    first_failure = report.get("first_failure")
+    evidence = {
+        "scenario_sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
+        "seed": seed,
+        "summary": summary,
+        "report_path": _relative(root, report_path),
+        "first_failure": first_failure,
+    }
+    passed = summary.get("status") == "PASS" and not findings
+    status = "PASS" if passed else "BLOCKED" if blocked and not any(
+        item.severity == "error" for item in findings
+    ) else "FAIL"
+    return AssuranceCheckResult(
+        spec.name,
+        spec.kind,
+        status,
+        spec.path,
+        max(0, round((time.perf_counter() - started) * 1000)),
+        (
+            f"{summary.get('schedules_explored', 0)} schedule(s), "
+            f"{summary.get('states_visited', 0)} state(s), "
+            f"{summary.get('pruned_branches', 0)} POR branch(es) pruned."
+            if passed else "Concurrent schedule exploration found a failure or did not finish its configured bound."
+        ),
+        evidence,
+        tuple(findings),
+    )
+
+
 def _check_result(
     root: Path,
     config: AssuranceConfig,
@@ -826,6 +956,14 @@ def _check_result(
             compile_timeout=compile_timeout,
             run_timeout=run_timeout,
             max_steps=max_steps,
+        )
+    if spec.kind == "schedule":
+        return _run_schedule_check(
+            root, spec, path,
+            seed=seed,
+            max_schedules=cases,
+            minimize=minimize_override if minimize_override is not None else config.minimize,
+            minimize_budget=config.minimize_budget,
         )
     return _run_twinspec_check(
         root, spec, path,

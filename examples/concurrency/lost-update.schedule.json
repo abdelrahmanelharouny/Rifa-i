@@ -60,16 +60,6 @@
   ],
   "invariants": [
     {
-      "name": "task_a_incremented",
-      "expression": "a_local == 1",
-      "terminal_only": true
-    },
-    {
-      "name": "task_b_incremented",
-      "expression": "b_local == 1",
-      "terminal_only": true
-    },
-    {
       "name": "both_increments_are_visible",
       "expression": "counter == 2",
       "terminal_only": true

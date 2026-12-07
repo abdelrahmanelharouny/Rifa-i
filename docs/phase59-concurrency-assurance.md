@@ -19,7 +19,8 @@ truncated exploration is reported as INCOMPLETE and is never treated as a pass.
 ## Scenario format
 
 A scenario is a JSON file ending in .schedule.json with format
-rifai.concurrent-scenario.v1:
+rifai.concurrent-scenario.v1. Its published validation contract is
+docs/schemas/concurrent-scenario.v1.schema.json:
 
 ~~~json
 {

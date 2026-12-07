@@ -269,8 +269,8 @@ actor Fragile {
         return 1.0 / 0.0;
     }
 }
-let actor = spawn Fragile();
-send actor.fail();
+let native_actor = spawn Fragile();
+send native_actor.fail();
 """
     _native, completed, _profile = _build_and_run(
         source, tmp_path, worker_count=2
@@ -286,8 +286,8 @@ actor Counter {
     state value: int = 0;
     fn current(self: Self) -> int { return self.value; }
 }
-let actor = spawn Counter();
-print(ask actor.current());
+let native_actor = spawn Counter();
+print(ask native_actor.current());
 """,
         """
 actor Counter {
@@ -295,7 +295,7 @@ actor Counter {
     fn get(self: Self, name: string) -> float { return self.value; }
 }
 let actor = spawn Counter();
-print(ask actor.get("value"));
+print(ask native_actor.get("value"));
 """,
     )
     for source in invalid_sources:
@@ -316,7 +316,7 @@ actor Counter {
     }
 }
 let actor = spawn Counter();
-print(ask actor.add(1.0));
+print(ask native_actor.add(1.0));
 """
     )
     from rifai.native import NativeInteropCompiler

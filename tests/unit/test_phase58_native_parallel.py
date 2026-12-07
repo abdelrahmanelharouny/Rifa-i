@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+from dataclasses import replace
 from pathlib import Path
 import shutil
 import subprocess
@@ -171,6 +172,37 @@ scope { let handle: Task<void> = spawn mutate(); }
         compiled = _compile(source)
         with pytest.raises(NativeBackendUnsupported):
             NativeCompiler().emit_c(compiled.ir_module)
+
+
+def test_native_backend_rejects_unbalanced_task_scopes_in_hand_built_ir():
+    compiled = _compile(
+        """
+task fn child() -> float { return 2.0; }
+scope {
+    let handle: Task<float> = spawn child();
+    print(await handle);
+}
+"""
+    )
+    assert compiled.ir_module is not None
+    main = compiled.ir_module.main
+    malformed_blocks = tuple(
+        replace(
+            block,
+            operations=tuple(
+                operation
+                for operation in block.operations
+                if operation.opcode is not Opcode.TASK_SCOPE_EXIT
+            ),
+        )
+        for block in main.blocks
+    )
+    malformed = replace(
+        compiled.ir_module,
+        main=replace(main, blocks=malformed_blocks),
+    )
+    with pytest.raises(NativeBackendUnsupported, match="Task scope"):
+        NativeCompiler().emit_c(malformed)
 
 
 def test_native_ffi_rejects_task_bearing_modules():

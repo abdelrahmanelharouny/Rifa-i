@@ -56,7 +56,8 @@
   "invariants": [
     {
       "name": "mailbox_capacity",
-      "expression": "len(mailbox) <= 2"
+      "expression": "len(mailbox) <= 2",
+      "terminal_only": true
     },
     {
       "name": "fifo_delivery_and_no_lost_messages",

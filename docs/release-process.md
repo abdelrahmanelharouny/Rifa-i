@@ -32,9 +32,7 @@ model, compiler-checked Sendable capability, deterministic mailbox scheduling,
 and bytecode v11 actor metadata/opcodes. The 1.0 candidate language/runtime baseline is
 therefore re-established at Phase 56. Phase 57 adds deterministic event-level
 record/replay tooling only; it does not extend source syntax, type-system or
-bytecode contracts. The baseline freezes closed effect rows, structured
-concurrency, actor isolation, and Sendable-checked message transfer. From this
-point onward, the following public contracts are frozen:
+bytecode contracts. The 1.0 candidate feature freeze preserves closed effect rows, structured concurrency, actor isolation, and Sendable-checked message transfer. The baseline freezes these contracts. From this point onward, the following public contracts are frozen:
 
 - Source syntax and static typing, including the accepted `!{...}` effect-row
   annotations, task functions and scopes, Task<T> ownership, actor declarations,

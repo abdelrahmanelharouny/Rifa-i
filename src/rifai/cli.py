@@ -1530,9 +1530,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     assure_parser = subparsers.add_parser(
         "assure",
-        help="Run unified compiler, language-test, and TwinSpec assurance checks.",
+        help="Run configured language, source, TwinSpec, and concurrent-schedule assurance checks.",
     )
-    assure_parser.add_argument("path", nargs="?", type=Path, default=Path("."), help="Project directory, .rif file, or TwinSpec suite.")
+    assure_parser.add_argument("path", nargs="?", type=Path, default=Path("."), help="Project directory, .rif file, TwinSpec suite, or *.schedule.json scenario.")
     assure_parser.add_argument("--manifest", type=Path, help="Use a project-local rifai-assurance.toml manifest.")
     assure_parser.add_argument("--targets", help="Override execution targets: vm,native (default: manifest/discovery).")
     assure_parser.add_argument("--seed", type=int, help="Override the deterministic property-test seed.")

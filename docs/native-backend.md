@@ -311,9 +311,9 @@ and UndefinedBehaviorSanitizer; sanitizers=("thread",) enables ThreadSanitizer
 when supported by the compiler/platform. ThreadSanitizer cannot be combined
 with AddressSanitizer.
 
-Native Actors remain unsupported. The Python VM ActorSystem continues to use
-its serialized FIFO mailbox scheduler; Phase 58 does not claim parallel actor
-mailboxes, arbitrary shared-object transfer, or a general concurrent GC.
-Native FFI exports are serialized and cannot be combined with task/actor IR.
-The native task runtime keeps the existing Native ABI v1 and bytecode v11
-unchanged.
+Native Actors are supported for the restricted float/bool contract documented
+in docs/native-parallel-execution.md. Each mailbox is FIFO and serial per
+actor, while different actor mailboxes can run on different workers. The Python
+VM ActorSystem retains its broader Sendable/copy-isolated runtime. Native FFI
+exports are serialized and cannot be combined with task/actor IR. The native
+Task/Actor runtime keeps the existing Native ABI v1 and bytecode v11 unchanged.

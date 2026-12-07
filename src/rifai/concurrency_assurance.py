@@ -869,6 +869,8 @@ def _replay_terminal_state(
     )
     by_id = {item.operation_id: item for item in rewritten}
     state = _copy_state(scenario.initial_state)
+    if _check_invariants(scenario, state, terminal=False) is not None:
+        return None
     done: set[str] = set()
     for operation_id in schedule:
         operation = by_id.get(operation_id)
@@ -881,7 +883,13 @@ def _replay_terminal_state(
         except (ScheduleExplorationError, KeyError, IndexError, TypeError, ValueError):
             return None
         done.add(operation_id)
-    return state if len(done) == len(rewritten) else None
+        if _check_invariants(scenario, state, terminal=False) is not None:
+            return None
+    if len(done) != len(rewritten):
+        return None
+    if _check_invariants(scenario, state, terminal=True) is not None:
+        return None
+    return state
 
 
 def _shrink_consistency_pair(

@@ -131,9 +131,10 @@ def test_operation_errors_are_replayed_and_shrunk() -> None:
     scenario = ScheduleScenario.from_document({
         "format": "rifai.concurrent-scenario.v1",
         "name": "invalid numeric state",
-        "initial_state": {"count": "not-a-number", "unrelated": 0},
+        "initial_state": {"count": "not-a-number", "ready": False, "unrelated": 0},
         "operations": [
-            {"id": "increase", "task": "worker", "kind": "add", "target": "count", "value": 1},
+            {"id": "prepare", "task": "setup", "kind": "set", "target": "ready", "value": True},
+            {"id": "increase", "task": "worker", "kind": "add", "target": "count", "value": 1, "after": ["prepare"]},
             {"id": "noise.set", "task": "noise", "kind": "set", "target": "unrelated", "value": 99},
         ],
     })
@@ -143,7 +144,7 @@ def test_operation_errors_are_replayed_and_shrunk() -> None:
     failure = result.report["first_failure"]
     assert failure["kind"] == "operation_error"
     assert failure["operation"] == "increase"
-    assert failure["minimized_schedule"] == ["increase"]
+    assert failure["minimized_schedule"] == ["prepare", "increase"]
     assert failure["minimized_reproduced"] is True
 
 

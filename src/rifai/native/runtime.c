@@ -182,16 +182,6 @@ static atomic_flag rif_ffi_lock = ATOMIC_FLAG_INIT;
 static void rif_parallel_runtime_init(void);
 static void rif_parallel_runtime_shutdown(void);
 static void rif_parallel_submit(void (*entry)(void *), void *argument);
-static void rif_actor_dispatch(void *argument);
-static rif_object *rif_actor_spawn(
-    const char *actor_type, rif_object *state, rif_actor_handler_entry handler
-);
-static void rif_actor_send(
-    rif_object *actor, const char *method, const rif_value *arguments, size_t count
-);
-static rif_value rif_actor_ask(
-    rif_object *actor, const char *method, const rif_value *arguments, size_t count
-);
 
 typedef struct {
     int sign;
@@ -286,6 +276,22 @@ struct rif_object {
         rif_actor_data *actor;
     } as;
 };
+
+static void rif_parallel_runtime_init(void);
+static void rif_parallel_runtime_shutdown(void);
+static void rif_parallel_submit(void (*entry)(void *), void *argument);
+static void rif_actor_dispatch(void *argument);
+static rif_value rif_box_bool(bool value);
+static rif_object *rif_object_new(rif_object_kind kind, const char *type_name);
+static rif_object *rif_actor_spawn(
+    const char *actor_type, rif_object *state, rif_actor_handler_entry handler
+);
+static void rif_actor_send(
+    rif_object *actor, const char *method, const rif_value *arguments, size_t count
+);
+static rif_value rif_actor_ask(
+    rif_object *actor, const char *method, const rif_value *arguments, size_t count
+);
 
 struct rif_task_data {
     rif_mutex_t mutex;

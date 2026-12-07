@@ -986,7 +986,7 @@ def _shrink_failure(
     attempts = 0
     granularity = 2
     current = schedule[:]
-    while len(current) >= 2 and attempts < budget:
+    while len(current) >= 1 and attempts < budget:
         chunk_size = max(1, (len(current) + granularity - 1) // granularity)
         reduced = False
         for start in range(0, len(current), chunk_size):
@@ -996,8 +996,6 @@ def _shrink_failure(
             if any(operation_id in protected for operation_id in removed):
                 continue
             candidate = current[:start] + current[start + chunk_size:]
-            if not candidate:
-                continue
             attempts += 1
             reproduced = _replay_selected(scenario, candidate)
             if reproduced is not None and (

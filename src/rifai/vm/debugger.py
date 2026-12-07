@@ -8,6 +8,7 @@ from rifai.bytecode.instructions import Instruction
 from rifai.bytecode.module import BytecodeModule
 from rifai.vm.machine import InstructionSnapshot, VirtualMachine
 from rifai.vm.runtime import ExecutionResult, format_value
+from rifai.vm.recording import RuntimeTraceSession
 from rifai.vm.inspection import InspectionError, resolve_inspection
 
 
@@ -69,6 +70,7 @@ class InteractiveDebugger:
         source_name: str = "<memory>",
         breakpoints: Iterable[int] = (),
         vm: VirtualMachine | None = None,
+        trace: RuntimeTraceSession | None = None,
         input_fn: Callable[[str], str] | None = None,
         output_fn: Callable[[str], None] | None = None,
         list_context: int = 2,
@@ -84,6 +86,9 @@ class InteractiveDebugger:
         if type(list_context) is not int or list_context < 0:
             raise ValueError("list_context must be a non-negative integer.")
         self.vm = vm or VirtualMachine()
+        if trace is not None and not isinstance(trace, RuntimeTraceSession):
+            raise TypeError("trace must be a RuntimeTraceSession instance or None.")
+        self.trace = trace
         self.input_fn = input if input_fn is None else input_fn
         self.output_fn = print if output_fn is None else output_fn
         self.list_context = list_context
@@ -393,6 +398,7 @@ class InteractiveDebugger:
                 self.module,
                 on_instruction=self._on_instruction,
                 debug_symbols=self.debug_symbols,
+                trace=self.trace,
             )
         except _AbortExecution:
             return DebuggerResult(execution=None, aborted=True)

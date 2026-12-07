@@ -18,6 +18,7 @@ from rifai.capabilities import CapabilityError, CapabilityPolicy
 from rifai.stdlib import BUILTIN_ARITIES, FILE_IO_FUNCTIONS
 from rifai.vm.heap import ManagedHeap
 from rifai.vm.observability import RuntimeProfiler
+from rifai.vm.recording import RuntimeTraceSession
 from rifai.vm.tasks import TaskExecutionError, TaskScheduler
 from rifai.vm.actors import ActorDebugSnapshot, ActorExecutionError, ActorRuntimeError, ActorSystem, ActorTransition
 from rifai.vm.runtime import (
@@ -394,10 +395,13 @@ class VirtualMachine:
         on_instruction: Callable[[InstructionSnapshot], None] | None = None,
         debug_symbols: Mapping[str, Mapping[int, tuple[str, str]]] | None = None,
         profiler: RuntimeProfiler | None = None,
+        trace: RuntimeTraceSession | None = None,
     ) -> ExecutionResult:
-        """Verify and execute a module, optionally observing or profiling each instruction."""
+        """Verify and execute a module with optional instruction and event observers."""
         if profiler is not None and not isinstance(profiler, RuntimeProfiler):
             raise TypeError("profiler must be a RuntimeProfiler instance or None.")
+        if trace is not None and not isinstance(trace, RuntimeTraceSession):
+            raise TypeError("trace must be a RuntimeTraceSession instance or None.")
         validation = BytecodeVerifier().verify(module)
         if not validation.is_valid:
             raise BytecodeValidationError(validation.diagnostics)
@@ -832,6 +836,12 @@ class VirtualMachine:
 
         def run_task(handle: TaskHandle) -> RuntimeValue | None:
             nonlocal executed, output_chars
+            if trace is not None:
+                trace.observe("task.schedule", {
+                    "task_id": handle.task_id,
+                    "function": handle.function_name,
+                    "arguments": [format_value(value) for value in handle.arguments],
+                })
             target = functions.get(handle.function_name)
             if target is None or not target.is_task:
                 raise RuntimeError(f"Task target '{handle.function_name}' is missing or is not a task function.")
@@ -917,6 +927,7 @@ class VirtualMachine:
                 initial_globals=child_globals,
                 on_instruction=capture_result,
                 debug_symbols={"<main>": {0: ("_rifai_task_result", target.return_type)}} if result_slot is not None else None,
+                trace=trace,
             )
             executed += result.instructions_executed
             for name, value in result.globals.items():
@@ -927,6 +938,12 @@ class VirtualMachine:
                 if output_chars > self.max_output_chars:
                     raise RuntimeError(f"Output limit ({self.max_output_chars} characters) exceeded by a child task.")
                 output.append(line)
+            if trace is not None:
+                trace.observe("task.complete", {
+                    "task_id": handle.task_id,
+                    "function": handle.function_name,
+                    "status": "success",
+                })
             if result_slot is not None:
                 if not captured:
                     raise RuntimeError("Task completed without capturing its declared result.")
@@ -939,6 +956,13 @@ class VirtualMachine:
 
         def run_actor_handler(actor_name: str, method_name: str, state: object, arguments: tuple[object, ...]):
             nonlocal executed, output_chars
+            if trace is not None and actor_system is not None:
+                trace.observe("actor.schedule", {
+                    "actor_id": actor_system.current_actor_id,
+                    "actor_type": actor_name,
+                    "method": method_name,
+                    "arguments": [format_value(value) for value in arguments],
+                })
             if actor_system is None:
                 raise ActorRuntimeError("Actor bytecode requires an active ActorSystem.")
             actor = actor_definitions.get(actor_name)
@@ -1047,6 +1071,7 @@ class VirtualMachine:
                 initial_globals=child_globals,
                 on_instruction=capture_actor_result,
                 debug_symbols={"<main>": {0: ("_rifai_actor_result", target.return_type)}} if result_slot is not None else None,
+                trace=trace,
             )
             executed += result.instructions_executed
             for line in result.output:
@@ -1526,6 +1551,8 @@ class VirtualMachine:
                     )
                 output.append(rendered)
                 output_chars += len(rendered)
+                if trace is not None:
+                    trace.observe("console.write", {"value": rendered})
                 if profiler is not None:
                     profiler.record_output(len(rendered))
             elif opcode is Opcode.JUMP:
@@ -1564,6 +1591,11 @@ class VirtualMachine:
                     )
                 except (TypeError, ValueError, RuntimeError) as exc:
                     raise fault(str(exc), instruction) from None
+                if trace is not None:
+                    trace.observe("actor.create", {
+                        "actor_id": reference.actor_id,
+                        "actor_type": actor.name,
+                    })
                 push(reference, instruction)
             elif opcode in (Opcode.ACTOR_SEND, Opcode.ACTOR_ASK):
                 if actor_system is None:
@@ -1578,6 +1610,14 @@ class VirtualMachine:
                 del stack[base:]
                 if not isinstance(reference, ActorRef) or reference.actor_type != actor_name:
                     raise fault(f"{opcode.value} requires an Actor<{actor_name}> reference.", instruction)
+                if trace is not None:
+                    trace.observe("actor.dispatch", {
+                        "operation": opcode.value,
+                        "actor_id": reference.actor_id,
+                        "actor_type": actor_name,
+                        "method": method_name,
+                        "arguments": [format_value(value) for value in arguments],
+                    })
                 try:
                     if opcode is Opcode.ACTOR_SEND:
                         actor_system.send(reference, (method_name, arguments))
@@ -1596,11 +1636,23 @@ class VirtualMachine:
                     raise fault(str(exc), instruction) from None
             elif opcode is Opcode.TASK_SCOPE_ENTER:
                 try:
-                    scheduler.begin_scope(len(frames) - 1)
+                    scope_id = scheduler.begin_scope(len(frames) - 1)
+                    if trace is not None:
+                        trace.observe("task.scope.enter", {
+                            "scope_id": scope_id,
+                            "frame": frame.name,
+                            "task_depth": self._task_depth,
+                        })
                 except (TypeError, ValueError, RuntimeError) as exc:
                     raise fault(str(exc), instruction) from None
             elif opcode is Opcode.TASK_SCOPE_EXIT:
                 try:
+                    if trace is not None:
+                        trace.observe("task.scope.exit", {
+                            "scope_id": scheduler.current_scope_id,
+                            "frame": frame.name,
+                            "task_depth": self._task_depth,
+                        })
                     scheduler.end_scope(run_task)
                 except (TaskExecutionError, RuntimeError, CapabilityError) as exc:
                     raise fault(str(exc), instruction) from None
@@ -1625,6 +1677,13 @@ class VirtualMachine:
                         raise fault(f"Argument {index} of task '{target.name}' expected '{expected}'.", instruction)
                 try:
                     handle = scheduler.spawn(target.name, arguments, target.return_type, target.effects)
+                    if trace is not None:
+                        trace.observe("task.spawn", {
+                            "task_id": handle.task_id,
+                            "scope_id": handle.owner_scope_id,
+                            "function": handle.function_name,
+                            "arguments": [format_value(value) for value in arguments],
+                        })
                 except (TypeError, ValueError, RuntimeError) as exc:
                     raise fault(str(exc), instruction) from None
                 push(handle, instruction)
@@ -1635,6 +1694,11 @@ class VirtualMachine:
                 if instruction.operand != handle.result_type:
                     raise fault("Task result type does not match TASK_AWAIT metadata.", instruction)
                 try:
+                    if trace is not None:
+                        trace.observe("task.await", {
+                            "task_id": handle.task_id,
+                            "scope_id": handle.owner_scope_id,
+                        })
                     value = scheduler.await_task(handle, run_task)
                 except (TaskExecutionError, RuntimeError, CapabilityError) as exc:
                     raise fault(str(exc), instruction) from None
@@ -1647,6 +1711,11 @@ class VirtualMachine:
                 if not isinstance(handle, TaskHandle):
                     raise fault("TASK_CANCEL requires a Task<T> handle.", instruction)
                 try:
+                    if trace is not None:
+                        trace.observe("task.cancel", {
+                            "task_id": handle.task_id,
+                            "scope_id": handle.owner_scope_id,
+                        })
                     scheduler.cancel(handle)
                 except (TypeError, ValueError, RuntimeError) as exc:
                     raise fault(str(exc), instruction) from None
@@ -1803,36 +1872,49 @@ class VirtualMachine:
                                 raise fault("substring indices are outside the string bounds.", instruction)
                             value = source[start:end]
                         elif name in FILE_IO_FUNCTIONS:
-                            target_path = resolve_file_path(
-                                "FileRead" if name in ("read_text", "file_exists") else "FileWrite",
-                                args[0],
-                                instruction,
+                            effect = (
+                                "FileRead" if name in ("read_text", "file_exists")
+                                else "FileWrite"
                             )
-                            if name == "file_exists":
-                                value = target_path.is_file()
-                            elif name == "read_text":
-                                try:
-                                    if target_path.stat().st_size > self.max_file_bytes:
-                                        raise fault(f"File exceeds the configured read limit ({self.max_file_bytes} bytes).", instruction)
-                                    with target_path.open("rb") as handle:
-                                        payload = handle.read(self.max_file_bytes + 1)
-                                    if len(payload) > self.max_file_bytes:
-                                        raise fault(f"File exceeds the configured read limit ({self.max_file_bytes} bytes).", instruction)
+                            target_path = resolve_file_path(effect, args[0], instruction)
+
+                            def perform_file_effect() -> dict[str, object]:
+                                if name == "file_exists":
+                                    return {"ok": True, "value": target_path.is_file()}
+                                if name == "read_text":
                                     try:
-                                        value = payload.decode("utf-8")
-                                    except UnicodeDecodeError:
-                                        raise fault("File is not valid UTF-8 text.", instruction) from None
-                                except UnicodeDecodeError:
-                                    raise fault("File is not valid UTF-8 text.", instruction) from None
-                                except OSError as exc:
-                                    raise fault(f"Could not read file: {exc.strerror or exc}.", instruction) from None
-                            else:
+                                        if target_path.stat().st_size > self.max_file_bytes:
+                                            return {
+                                                "ok": False,
+                                                "message": f"File exceeds the configured read limit ({self.max_file_bytes} bytes).",
+                                            }
+                                        with target_path.open("rb") as handle:
+                                            payload = handle.read(self.max_file_bytes + 1)
+                                        if len(payload) > self.max_file_bytes:
+                                            return {
+                                                "ok": False,
+                                                "message": f"File exceeds the configured read limit ({self.max_file_bytes} bytes).",
+                                            }
+                                        try:
+                                            text_value = payload.decode("utf-8")
+                                        except UnicodeDecodeError:
+                                            return {"ok": False, "message": "File is not valid UTF-8 text."}
+                                        return {"ok": True, "value": text_value}
+                                    except OSError as exc:
+                                        return {
+                                            "ok": False,
+                                            "message": f"Could not read file: {exc.strerror or exc}.",
+                                        }
+
                                 content = args[1]
                                 encoded = content.encode("utf-8")
                                 if len(encoded) > self.max_file_bytes:
-                                    raise fault(f"File exceeds the configured write limit ({self.max_file_bytes} bytes).", instruction)
+                                    return {
+                                        "ok": False,
+                                        "message": f"File exceeds the configured write limit ({self.max_file_bytes} bytes).",
+                                    }
                                 if not target_path.parent.is_dir():
-                                    raise fault("Parent directory for file write does not exist.", instruction)
+                                    return {"ok": False, "message": "Parent directory for file write does not exist."}
                                 temporary_path = None
                                 try:
                                     with tempfile.NamedTemporaryFile(
@@ -1846,14 +1928,44 @@ class VirtualMachine:
                                         handle.flush()
                                         os.fsync(handle.fileno())
                                     os.replace(temporary_path, target_path)
-                                    value = True
+                                    return {"ok": True, "value": True}
                                 except OSError as exc:
                                     if temporary_path is not None:
                                         try:
                                             temporary_path.unlink(missing_ok=True)
                                         except OSError:
                                             pass
-                                    raise fault(f"Could not write file: {exc.strerror or exc}.", instruction) from None
+                                    return {
+                                        "ok": False,
+                                        "message": f"Could not write file: {exc.strerror or exc}.",
+                                    }
+
+                            request: dict[str, object] = {"path": args[0]}
+                            if name == "write_text":
+                                request["content"] = args[1]
+                            sensitive_path = any(
+                                marker in str(args[0]).casefold()
+                                for marker in (".env", "credential", "secret", "token", "password", "private")
+                            )
+                            result = (
+                                trace.exchange(
+                                    f"effect.{name}",
+                                    request,
+                                    perform_file_effect,
+                                    sensitive=sensitive_path,
+                                )
+                                if trace is not None
+                                else perform_file_effect()
+                            )
+                            if not isinstance(result, dict) or type(result.get("ok")) is not bool:
+                                raise fault("Recorded file effect has an invalid result.", instruction)
+                            if not result["ok"]:
+                                message = result.get("message")
+                                raise fault(
+                                    message if isinstance(message, str) else "File effect failed.",
+                                    instruction,
+                                )
+                            value = result.get("value")
                         else:
                             raise fault(f"Unknown standard-library function '{name}'.", instruction)
                     except (ArithmeticError, TypeError, ValueError, OverflowError) as exc:

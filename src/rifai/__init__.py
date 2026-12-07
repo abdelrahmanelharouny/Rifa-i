@@ -128,8 +128,17 @@ from rifai.vm import (
     VirtualMachine,
     VMRuntimeError,
 )
+from rifai.vm.recording import (
+    RuntimeTraceSession,
+    TraceError,
+    TraceIntegrityError,
+    TraceCompatibilityError,
+    TraceRedactedDataError,
+    RecordedEffectError,
+    ReplayDivergenceError,
+)
 
-__version__ = "0.57.0"
+__version__ = "0.58.0"
 
 __all__ = [
     "BasicBlock",
@@ -242,6 +251,13 @@ __all__ = [
     "RuntimeProfiler",
     "RuntimeStackFrame",
     "RuntimeTraceEvent",
+    "RuntimeTraceSession",
+    "TraceError",
+    "TraceIntegrityError",
+    "TraceCompatibilityError",
+    "TraceRedactedDataError",
+    "RecordedEffectError",
+    "ReplayDivergenceError",
     "ManagedHeap",
     "NativeBackendError",
     "NativeBackendUnsupported",

@@ -234,6 +234,11 @@ class ActorSystem:
         self._messages_failed = 0
         self._maximum_observed_mailbox_depth = 0
 
+    @property
+    def current_actor_id(self) -> int | None:
+        """Return the actor whose message handler is currently executing."""
+        return self._running_actor_id
+
     def spawn(
         self,
         handler: Callable[[object, object], object],

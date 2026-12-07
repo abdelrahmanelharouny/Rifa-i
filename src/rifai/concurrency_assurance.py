@@ -629,13 +629,27 @@ class _Exploration:
             return
 
         completed = set(done)
-        enabled = [
-            item for item in self.scenario.operations
-            if item.operation_id not in completed
-            and set(item.after) <= completed
-            and _is_enabled(item, state)
-        ]
+        enabled: list[ScheduleOperation] = []
+        evaluation_errors = False
+        for item in self.scenario.operations:
+            if item.operation_id in completed or not set(item.after) <= completed:
+                continue
+            try:
+                ready = _is_enabled(item, state)
+            except ScheduleExplorationError as exc:
+                evaluation_errors = True
+                self.fail({
+                    "kind": "operation_error",
+                    "operation": item.operation_id,
+                    "message": str(exc),
+                    "state": _copy_state(state),
+                }, path + [item.operation_id])
+                continue
+            if ready:
+                enabled.append(item)
         if not enabled:
+            if evaluation_errors:
+                return
             self.deadlocks += 1
             blocked = [
                 item.operation_id for item in self.scenario.operations
@@ -712,7 +726,19 @@ def _replay_selected(
         operation = by_id.get(operation_id)
         if operation is None:
             return None
-        if not set(operation.after) <= done or not _is_enabled(operation, state):
+        if not set(operation.after) <= done:
+            return None
+        try:
+            ready = _is_enabled(operation, state)
+        except ScheduleExplorationError as exc:
+            return {
+                "kind": "operation_error",
+                "operation": operation.operation_id,
+                "message": str(exc),
+                "state": _copy_state(state),
+                "schedule": list(schedule[:len(done)]) + [operation_id],
+            }
+        if not ready:
             return None
         try:
             state = _apply(operation, state)

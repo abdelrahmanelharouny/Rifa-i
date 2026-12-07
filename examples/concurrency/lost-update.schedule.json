@@ -13,10 +13,7 @@
       "task": "task_a",
       "kind": "copy",
       "target": "a_local",
-      "source": "counter",
-      "after": [
-        "noise.set"
-      ]
+      "source": "counter"
     },
     {
       "id": "a.increment",

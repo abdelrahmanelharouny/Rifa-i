@@ -72,7 +72,25 @@
             "platform",
             "machine"
           ],
-          "additionalProperties": false
+          "additionalProperties": false,
+          "properties": {
+            "python_implementation": {
+              "type": "string",
+              "minLength": 1
+            },
+            "python_minor": {
+              "type": "string",
+              "minLength": 1
+            },
+            "platform": {
+              "type": "string",
+              "minLength": 1
+            },
+            "machine": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
         },
         "optimized": {
           "type": "boolean"

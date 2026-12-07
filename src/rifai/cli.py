@@ -1043,6 +1043,9 @@ def _run_debug_replay_command(
     if outcome.aborted:
         print("[debug] Replay debugging was aborted before completion.", file=sys.stderr)
         return 130
+    if outcome.execution is not None:
+        for line in outcome.execution.output:
+            print(line)
     try:
         session.finish("success", {})
     except TraceError as exc:

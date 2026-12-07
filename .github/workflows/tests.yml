@@ -15,7 +15,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: rifai-python-tests-${{ github.head_ref || github.ref }}
+  group: rifai-python-tests-${{ github.head_ref || github.ref_name }}
   cancel-in-progress: true
 
 jobs:

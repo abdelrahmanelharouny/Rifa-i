@@ -138,7 +138,7 @@ from rifai.vm.recording import (
     ReplayDivergenceError,
 )
 
-__version__ = "0.58.0"
+__version__ = "0.59.0"
 
 __all__ = [
     "BasicBlock",

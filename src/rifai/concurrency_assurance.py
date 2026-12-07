@@ -305,6 +305,8 @@ class ScheduleScenario:
     def from_document(cls, document: Any, *, source_path: str | None = None) -> "ScheduleScenario":
         if not isinstance(document, dict):
             raise ScheduleExplorationError("Scenario document must be a JSON object.")
+        if any(not isinstance(key, str) for key in document):
+            raise ScheduleExplorationError("Scenario document keys must be strings.")
         allowed = {"format", "name", "initial_state", "operations", "invariants", "options"}
         unknown = sorted(set(document) - allowed)
         if unknown:
@@ -334,6 +336,8 @@ class ScheduleScenario:
         for index, raw in enumerate(raw_operations, start=1):
             if not isinstance(raw, dict):
                 raise ScheduleExplorationError(f"Operation #{index} must be an object.")
+            if any(not isinstance(key, str) for key in raw):
+                raise ScheduleExplorationError(f"Operation #{index} keys must be strings.")
             extra = sorted(set(raw) - known_fields)
             if extra:
                 raise ScheduleExplorationError(f"Operation #{index} has unknown field(s): {', '.join(extra)}.")
@@ -346,7 +350,7 @@ class ScheduleScenario:
                 raise ScheduleExplorationError(f"Duplicate operation id {operation_id!r}.")
             if not isinstance(task, str) or not _NAME.fullmatch(task):
                 raise ScheduleExplorationError(f"Operation {operation_id!r} needs a valid task identifier.")
-            if kind not in {"set", "copy", "add", "append", "send", "receive"}:
+            if not isinstance(kind, str) or kind not in {"set", "copy", "add", "append", "send", "receive"}:
                 raise ScheduleExplorationError(f"Operation {operation_id!r} has unsupported kind {kind!r}.")
             target = raw.get("target")
             queue = raw.get("queue")
@@ -424,7 +428,11 @@ class ScheduleScenario:
         invariants: list[ScheduleInvariant] = []
         invariant_names: set[str] = set()
         for index, raw in enumerate(raw_invariants, start=1):
-            if not isinstance(raw, dict) or set(raw) - {"name", "expression", "terminal_only"}:
+            if (
+                not isinstance(raw, dict)
+                or any(not isinstance(key, str) for key in raw)
+                or set(raw) - {"name", "expression", "terminal_only"}
+            ):
                 raise ScheduleExplorationError(f"Invariant #{index} must contain only name, expression, and terminal_only.")
             inv_name = raw.get("name")
             if not isinstance(inv_name, str) or not re.fullmatch(r"[A-Za-z][A-Za-z0-9_-]{0,63}", inv_name):
@@ -442,6 +450,8 @@ class ScheduleScenario:
         options = document.get("options", {})
         if not isinstance(options, dict):
             raise ScheduleExplorationError("options must be a JSON object.")
+        if any(not isinstance(key, str) for key in options):
+            raise ScheduleExplorationError("Scenario option keys must be strings.")
         unknown_options = sorted(set(options) - {
             "max_depth", "max_states", "max_schedules", "partial_order_reduction",
             "require_consistent_results",
@@ -759,7 +769,6 @@ def _replay_selected(
     # A reduced trace must retain every causal predecessor of each retained op.
     if any(not set(item.after) <= selected_ids for item in operations):
         return None
-    allowed = {item.operation_id for item in operations}
     rewritten = tuple(
         ScheduleOperation(
             item.operation_id, item.task, item.kind, item.target, item.queue,
@@ -850,7 +859,6 @@ def _replay_terminal_state(
         return None
     if any(not set(item.after) <= selected_ids for item in operations):
         return None
-    allowed = {item.operation_id for item in operations}
     rewritten = tuple(
         ScheduleOperation(
             item.operation_id, item.task, item.kind, item.target, item.queue,

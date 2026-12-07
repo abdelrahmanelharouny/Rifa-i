@@ -410,7 +410,9 @@ def collect_findings(
         and "scheduler.roots" in task_vm
         and "is_task" in task_ir
         and "TASK_SPAWN" in task_ir_verifier
-        and "Python VM only" in task_native
+        and "def _validate_parallel_tasks" in task_native
+        and "allocation-free float/bool computation" in task_native
+        and "NativeBackendUnsupported" in task_native
         and "task_scope_stmt" in task_grammar
         and task_tests.is_file()
         and bool(task_guide)
@@ -422,7 +424,7 @@ def collect_findings(
             "quality.phase55_structured_concurrency",
             "PASS",
             "repository",
-            "Task<T> typing and ownership, deterministic FIFO scheduler, scope join/cancel/failure propagation, effect/capability inheritance, Bytecode v10 serialization/verification, VM GC roots, explicit Native boundary, and Phase 55 tests/docs are present.",
+            "Task<T> typing and ownership, deterministic FIFO VM scheduling, scope join/cancel/failure propagation, effect/capability inheritance, Bytecode v10 serialization/verification, VM GC roots, and Phase 55 regressions/docs are present; Phase 58 adds native allocation-free float/bool tasks while rejecting unsupported task graphs.",
         )
     else:
         add(

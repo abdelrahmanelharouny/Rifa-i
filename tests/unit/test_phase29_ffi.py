@@ -90,6 +90,33 @@ fn divide(value: int) -> int { return 10 % value; }
     status, output = _call(library, "too_big", [])
     assert status == 4  # RIFAI_E_RANGE
 
+    # The exported ABI serializes access to the process-global native Runtime
+    # State. Exercise the same entry point from independent host threads.
+    from concurrent.futures import ThreadPoolExecutor
+
+    concurrent_add = getattr(library, NativeFFICompiler._symbol("add"))
+    concurrent_add.argtypes = [
+        ctypes.POINTER(_Value),
+        ctypes.c_size_t,
+        ctypes.POINTER(_Value),
+    ]
+    concurrent_add.restype = ctypes.c_int32
+
+    def add_from_host_thread(value: int) -> int:
+        first, second = _Value(), _Value()
+        first.kind, first.as_.integer = 1, value
+        second.kind, second.as_.integer = 1, 100
+        array_type = _Value * 2
+        arguments = array_type(first, second)
+        output_value = _Value()
+        status_code = concurrent_add(arguments, 2, ctypes.byref(output_value))
+        assert status_code == 0
+        return output_value.as_.integer
+
+    with ThreadPoolExecutor(max_workers=8) as executor:
+        results = list(executor.map(add_from_host_thread, range(64)))
+    assert results == [value + 100 for value in range(64)]
+
     zero = _Value()
     zero.kind, zero.as_.integer = 1, 0
     status, output = _call(library, "divide", [zero])

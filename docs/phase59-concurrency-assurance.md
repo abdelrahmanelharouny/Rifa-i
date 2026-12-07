@@ -92,7 +92,8 @@ operation, and invariant limits.
 - Exploration stops at the configured depth, state, or schedule budget. The
   report exposes every bound and marks an incomplete run explicitly.
 - Terminal-state consistency can be required when a scenario declares that all
-  successful schedules must converge.
+  successful schedules must converge. A mismatch retains two witness traces and
+  a minimized pair that still reaches distinct terminal states.
 
 ## Failure shrinking and reports
 

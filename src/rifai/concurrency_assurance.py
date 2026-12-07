@@ -658,7 +658,6 @@ class _Exploration:
             return
 
         if len(done) == len(self.scenario.operations):
-            self.schedules += 1
             terminal_violation = _check_invariants(self.scenario, state, terminal=True)
             if terminal_violation is not None:
                 self.fail(terminal_violation, path)

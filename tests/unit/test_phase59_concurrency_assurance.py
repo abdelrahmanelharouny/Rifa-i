@@ -1,0 +1,148 @@
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from rifai.concurrency_assurance import (
+    ScheduleExplorationError,
+    ScheduleScenario,
+    explore_schedules,
+    load_scenario,
+    run_schedule_file,
+)
+
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def _race_scenario() -> ScheduleScenario:
+    return ScheduleScenario.from_document({
+        "format": "rifai.concurrent-scenario.v1",
+        "name": "two-task lost update",
+        "initial_state": {"counter": 0, "a_local": None, "b_local": None},
+        "operations": [
+            {"id": "a.read", "task": "task_a", "kind": "copy", "target": "a_local", "source": "counter"},
+            {"id": "a.increment", "task": "task_a", "kind": "add", "target": "a_local", "value": 1},
+            {"id": "a.write", "task": "task_a", "kind": "copy", "target": "counter", "source": "a_local"},
+            {"id": "b.read", "task": "task_b", "kind": "copy", "target": "b_local", "source": "counter"},
+            {"id": "b.increment", "task": "task_b", "kind": "add", "target": "b_local", "value": 1},
+            {"id": "b.write", "task": "task_b", "kind": "copy", "target": "counter", "source": "b_local"},
+        ],
+        "invariants": [
+            {"name": "task_a_computed_update", "expression": "a_local == 1", "terminal_only": True},
+            {"name": "task_b_computed_update", "expression": "b_local == 1", "terminal_only": True},
+            {"name": "both_updates_visible", "expression": "counter == 2", "terminal_only": True},
+        ],
+        "options": {
+            "max_depth": 16,
+            "max_states": 10000,
+            "max_schedules": 1000,
+            "partial_order_reduction": False,
+        },
+    })
+
+
+def test_message_pipeline_explores_schedules_without_losing_fifo_messages() -> None:
+    scenario = load_scenario(ROOT / "examples" / "concurrency" / "message-pipeline.schedule.json")
+    first = explore_schedules(scenario, seed=73)
+    second = explore_schedules(scenario, seed=73)
+
+    assert first.passed
+    assert first.report == second.report
+    assert first.report["summary"]["schedules_explored"] >= 1
+    assert first.report["summary"]["terminal_states"] == 1
+    assert first.report["summary"]["deadlocks"] == 0
+
+
+def test_lost_update_is_found_with_a_reproducible_minimized_schedule() -> None:
+    result = explore_schedules(_race_scenario(), seed=19, minimize=True, minimize_budget=128)
+
+    assert not result.passed
+    failure = result.report["first_failure"]
+    assert failure["kind"] == "invariant_violation"
+    assert failure["invariant"] == "both_updates_visible"
+    assert failure["schedule"]
+    assert failure["minimized_schedule"]
+    assert failure["minimized_reproduced"] is True
+    assert result.report["summary"]["schedules_explored"] > 1
+
+
+def test_partial_order_reduction_prunes_only_commuting_enabled_operations() -> None:
+    scenario = ScheduleScenario.from_document({
+        "format": "rifai.concurrent-scenario.v1",
+        "name": "independent writes",
+        "initial_state": {"left": 0, "right": 0},
+        "operations": [
+            {"id": "left.set", "task": "left_task", "kind": "set", "target": "left", "value": 1},
+            {"id": "right.set", "task": "right_task", "kind": "set", "target": "right", "value": 1},
+        ],
+        "invariants": [{"name": "values", "expression": "left == 1 and right == 1", "terminal_only": True}],
+    })
+    reduced = explore_schedules(scenario, seed=1, partial_order_reduction=True)
+    exhaustive = explore_schedules(scenario, seed=1, partial_order_reduction=False)
+
+    assert reduced.passed and exhaustive.passed
+    assert reduced.report["summary"]["pruned_branches"] == 1
+    assert reduced.report["summary"]["states_visited"] < exhaustive.report["summary"]["states_visited"]
+
+
+def test_blocked_operations_are_reported_as_deadlock_not_success() -> None:
+    scenario = ScheduleScenario.from_document({
+        "format": "rifai.concurrent-scenario.v1",
+        "name": "consumer without producer",
+        "initial_state": {"mailbox": [], "value": None},
+        "operations": [
+            {"id": "consumer.receive", "task": "consumer", "kind": "receive", "queue": "mailbox", "target": "value"}
+        ],
+    })
+    result = explore_schedules(scenario)
+    assert result.report["summary"]["status"] == "FAIL"
+    assert result.report["first_failure"]["kind"] == "deadlock"
+    assert result.report["first_failure"]["blocked_operations"] == ["consumer.receive"]
+
+
+def test_schedule_budget_is_reported_as_incomplete_not_pass() -> None:
+    result = explore_schedules(_race_scenario(), max_states=1)
+    assert result.report["summary"]["status"] == "INCOMPLETE"
+    assert result.report["summary"]["truncated"] is True
+    assert not result.passed
+
+
+def test_scenario_rejects_unsafe_expression_and_dependency_cycle() -> None:
+    base = {
+        "format": "rifai.concurrent-scenario.v1",
+        "name": "invalid scenario",
+        "initial_state": {"value": 0},
+        "operations": [{"id": "a", "task": "one", "kind": "set", "target": "value", "value": 1}],
+    }
+    malicious = {**base, "invariants": [{"name": "bad", "expression": "__import__('os').system('id')"}]}
+    with pytest.raises(ScheduleExplorationError, match="unsupported syntax"):
+        ScheduleScenario.from_document(malicious)
+
+    cyclic = {
+        **base,
+        "operations": [
+            {"id": "a", "task": "one", "kind": "set", "target": "value", "value": 1, "after": ["b"]},
+            {"id": "b", "task": "two", "kind": "set", "target": "value", "value": 2, "after": ["a"]},
+        ],
+    }
+    with pytest.raises(ScheduleExplorationError, match="cycle"):
+        ScheduleScenario.from_document(cyclic)
+
+
+def test_scenario_rejects_duplicate_json_keys(tmp_path: Path) -> None:
+    path = tmp_path / "duplicate.schedule.json"
+    path.write_text(
+        '{"format":"rifai.concurrent-scenario.v1","format":"other","name":"x","initial_state":{},"operations":[]}',
+        encoding="utf-8",
+    )
+    with pytest.raises(ScheduleExplorationError, match="Duplicate JSON key"):
+        load_scenario(path)
+
+
+def test_schedule_file_api_loads_versioned_scenario() -> None:
+    source = ROOT / "examples" / "concurrency" / "message-pipeline.schedule.json"
+    result = run_schedule_file(source, seed=5)
+    assert result.passed
+    assert result.report["format"] == "rifai.schedule-exploration.report.v1"

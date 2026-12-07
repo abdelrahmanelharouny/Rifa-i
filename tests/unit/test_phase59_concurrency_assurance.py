@@ -99,6 +99,26 @@ def test_lost_update_is_found_with_a_reproducible_minimized_schedule() -> None:
     assert result.report["summary"]["schedules_explored"] > 1
 
 
+def test_operation_errors_are_replayed_and_shrunk() -> None:
+    scenario = ScheduleScenario.from_document({
+        "format": "rifai.concurrent-scenario.v1",
+        "name": "invalid numeric state",
+        "initial_state": {"count": "not-a-number", "unrelated": 0},
+        "operations": [
+            {"id": "increase", "task": "worker", "kind": "add", "target": "count", "value": 1, "after": ["noise.set"]},
+            {"id": "noise.set", "task": "noise", "kind": "set", "target": "unrelated", "value": 99},
+        ],
+    })
+    result = explore_schedules(scenario, seed=8, minimize=True)
+
+    assert result.report["summary"]["status"] == "FAIL"
+    failure = result.report["first_failure"]
+    assert failure["kind"] == "operation_error"
+    assert failure["operation"] == "increase"
+    assert failure["minimized_schedule"] == ["increase"]
+    assert failure["minimized_reproduced"] is True
+
+
 def test_partial_order_reduction_prunes_only_commuting_enabled_operations() -> None:
     scenario = ScheduleScenario.from_document({
         "format": "rifai.concurrent-scenario.v1",

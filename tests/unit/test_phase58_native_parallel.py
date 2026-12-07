@@ -10,6 +10,7 @@ import subprocess
 import pytest
 
 from rifai import Compiler
+from rifai.bytecode.instructions import Opcode
 from rifai.native import NativeBackendError, NativeBackendUnsupported, NativeCompiler, NativeFFICompiler
 
 

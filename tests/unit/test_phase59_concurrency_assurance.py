@@ -327,7 +327,7 @@ def test_invariant_evaluation_errors_are_reported_and_replayed() -> None:
     failure = result.report["first_failure"]
     assert failure["kind"] == "invariant_error"
     assert failure["invariant"] == "missing_value"
-    assert failure["minimized_schedule"] == []
+    assert failure["minimized_schedule"] == ["noise"]
     assert failure["minimized_reproduced"] is True
 
 

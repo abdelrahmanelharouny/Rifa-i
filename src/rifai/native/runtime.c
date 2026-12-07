@@ -175,6 +175,7 @@ static bool rif_parallel_stopping = false;
 static atomic_size_t rif_parallel_active_workers = 0;
 static atomic_size_t rif_parallel_peak_workers = 0;
 static atomic_size_t rif_parallel_completed_tasks = 0;
+static atomic_size_t rif_parallel_completed_actor_jobs = 0;
 static atomic_flag rif_profile_lock = ATOMIC_FLAG_INIT;
 static atomic_flag rif_ffi_lock = ATOMIC_FLAG_INIT;
 
@@ -489,14 +490,16 @@ static void rif_profile_write(void) {
         "    \"dropped_profile_events\": %zu,\n"
         "    \"configured_workers\": %zu,\n"
         "    \"peak_parallel_workers\": %zu,\n"
-        "    \"parallel_tasks_completed\": %zu\n"
+        "    \"parallel_tasks_completed\": %zu,\n"
+        "    \"parallel_actor_jobs_completed\": %zu\n"
         "  },\n  \"functions\": [",
         rif_profile_event_count, rif_profile_instruction_count,
         rif_executed_steps, atomic_load_explicit(&rif_peak_call_depth, memory_order_relaxed), rif_profile_allocation_events,
         rif_allocated_bytes, rif_peak_allocated_bytes, rif_profile_gc_runs,
         rif_profile_dropped_events, RIF_NATIVE_WORKER_COUNT,
         atomic_load_explicit(&rif_parallel_peak_workers, memory_order_relaxed),
-        atomic_load_explicit(&rif_parallel_completed_tasks, memory_order_relaxed));
+        atomic_load_explicit(&rif_parallel_completed_tasks, memory_order_relaxed),
+        atomic_load_explicit(&rif_parallel_completed_actor_jobs, memory_order_relaxed));
     bool first = true;
     for (size_t index = 0; index < RIF_PROFILE_TABLE_SIZE; ++index) {
         rif_profile_entry *entry = &rif_profile_table[index];
@@ -1315,6 +1318,15 @@ static void rif_actor_dispatch(void *argument) {
     rif_object *object = (rif_object *)argument;
     if (object == NULL || object->kind != RIF_OBJECT_ACTOR || object->as.actor == NULL) return;
     rif_actor_data *actor = object->as.actor;
+    size_t active = atomic_fetch_add_explicit(
+        &rif_parallel_active_workers, 1, memory_order_relaxed
+    ) + 1;
+    size_t peak = atomic_load_explicit(&rif_parallel_peak_workers, memory_order_relaxed);
+    while (active > peak &&
+        !atomic_compare_exchange_weak_explicit(
+            &rif_parallel_peak_workers, &peak, active,
+            memory_order_relaxed, memory_order_relaxed
+        )) { }
     rif_parallel_worker_active = true;
     for (;;) {
         rif_mutex_lock(&actor->mutex);
@@ -1332,6 +1344,12 @@ static void rif_actor_dispatch(void *argument) {
         rif_value reply = rif_box_bool(false);
         bool has_reply = false;
         rif_parallel_worker_error[0] = '\0';
+        rif_call_depth = 0;
+        rif_active_stack_slots = 0;
+        rif_executed_steps = 0;
+        rif_current_source_line = 0;
+        rif_current_source_column = 0;
+        rif_root_top = NULL;
         rif_world_read_lock();
         int failed = setjmp(rif_parallel_worker_jump);
         if (failed == 0) {
@@ -1343,6 +1361,9 @@ static void rif_actor_dispatch(void *argument) {
         rif_world_read_unlock();
 
         if (failed != 0) {
+            rif_root_top = NULL;
+            rif_call_depth = 0;
+            rif_active_stack_slots = 0;
             rif_mutex_lock(&actor->mutex);
             actor->failed = true;
             (void)snprintf(actor->error, sizeof(actor->error), "%s", rif_parallel_worker_error);
@@ -1370,6 +1391,8 @@ static void rif_actor_dispatch(void *argument) {
         if (!message->expects_reply) rif_actor_message_destroy(message);
     }
     rif_parallel_worker_active = false;
+    atomic_fetch_sub_explicit(&rif_parallel_active_workers, 1, memory_order_relaxed);
+    atomic_fetch_add_explicit(&rif_parallel_completed_actor_jobs, 1, memory_order_relaxed);
 }
 
 static void rif_actor_enqueue(

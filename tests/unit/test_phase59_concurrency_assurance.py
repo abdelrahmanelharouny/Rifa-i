@@ -191,7 +191,7 @@ def test_scenario_rejects_unsafe_expression_and_dependency_cycle() -> None:
         "operations": [{"id": "a", "task": "one", "kind": "set", "target": "value", "value": 1}],
     }
     malicious = {**base, "invariants": [{"name": "bad", "expression": "__import__('os').system('id')"}]}
-    with pytest.raises(ScheduleExplorationError, match="unsupported syntax"):
+    with pytest.raises(ScheduleExplorationError, match="only permits len"):
         ScheduleScenario.from_document(malicious)
 
     cyclic = {

@@ -20,7 +20,7 @@ def _race_scenario() -> ScheduleScenario:
     return ScheduleScenario.from_document({
         "format": "rifai.concurrent-scenario.v1",
         "name": "two-task lost update",
-        "initial_state": {"counter": 0, "a_local": None, "b_local": None},
+        "initial_state": {"counter": 0, "a_local": None, "b_local": None, "unused": 0},
         "operations": [
             {"id": "a.read", "task": "task_a", "kind": "copy", "target": "a_local", "source": "counter"},
             {"id": "a.increment", "task": "task_a", "kind": "add", "target": "a_local", "value": 1},
@@ -28,6 +28,7 @@ def _race_scenario() -> ScheduleScenario:
             {"id": "b.read", "task": "task_b", "kind": "copy", "target": "b_local", "source": "counter"},
             {"id": "b.increment", "task": "task_b", "kind": "add", "target": "b_local", "value": 1},
             {"id": "b.write", "task": "task_b", "kind": "copy", "target": "counter", "source": "b_local"},
+            {"id": "noise.set", "task": "noise_task", "kind": "set", "target": "unused", "value": 99},
         ],
         "invariants": [
             {"name": "task_a_computed_update", "expression": "a_local == 1", "terminal_only": True},
@@ -65,6 +66,8 @@ def test_lost_update_is_found_with_a_reproducible_minimized_schedule() -> None:
     assert failure["schedule"]
     assert failure["minimized_schedule"]
     assert failure["minimized_reproduced"] is True
+    assert "noise.set" not in failure["minimized_schedule"]
+    assert len(failure["minimized_schedule"]) < len(failure["schedule"])
     assert result.report["summary"]["schedules_explored"] > 1
 
 

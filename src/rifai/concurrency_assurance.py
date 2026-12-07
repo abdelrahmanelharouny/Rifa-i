@@ -628,7 +628,6 @@ class _Exploration:
             failure.get("kind"),
             failure.get("invariant"),
             failure.get("operation"),
-            tuple(failure.get("blocked_operations", [])),
         )
         if key not in self.finding_keys:
             self.finding_keys.add(key)
@@ -1188,6 +1187,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--format", choices=("text", "json"), default="text")
     parser.add_argument("-o", "--output", type=Path)
     args = parser.parse_args(argv)
+    if (
+        args.output is not None
+        and args.output.expanduser().resolve() == args.scenario.expanduser().resolve()
+    ):
+        print("Schedule exploration error: report output must not overwrite the scenario file.")
+        return 2
     try:
         result = run_schedule_file(
             args.scenario, seed=args.seed, max_schedules=args.max_schedules,

@@ -38,7 +38,7 @@ fn scale(value: float) -> float {{
 task fn calculate(seed: float) -> bool {{
     let index: float = 0.0;
     let total: float = seed;
-    while (index < {float(iterations)}.0) {{
+    while (index < {float(iterations):.1f}) {{
         total = total + index;
         index = index + 1.0;
     }}

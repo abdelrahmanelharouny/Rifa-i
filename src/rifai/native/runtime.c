@@ -1369,7 +1369,7 @@ static void rif_actor_dispatch(void *argument) {
             (void)snprintf(actor->error, sizeof(actor->error), "%s", rif_parallel_worker_error);
             rif_mutex_unlock(&actor->mutex);
             rif_actor_finish_message(message, rif_box_bool(false), false, rif_parallel_worker_error);
-            rif_actor_message_destroy(message);
+            if (!message->expects_reply) rif_actor_message_destroy(message);
 
             /* Fail every queued request consistently after actor failure. */
             rif_mutex_lock(&actor->mutex);
@@ -1381,7 +1381,7 @@ static void rif_actor_dispatch(void *argument) {
             while (pending != NULL) {
                 rif_actor_message *next = pending->next;
                 rif_actor_finish_message(pending, rif_box_bool(false), false, actor->error);
-                rif_actor_message_destroy(pending);
+                if (!pending->expects_reply) rif_actor_message_destroy(pending);
                 pending = next;
             }
             break;

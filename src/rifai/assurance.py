@@ -30,15 +30,17 @@ from typing import Any
 from rifai import __version__
 from rifai.bytecode.verifier import BytecodeVerifier
 from rifai.compiler import Compiler
+from rifai.capabilities import CapabilityPolicy
 from rifai.native import NativeBackendError, NativeCompiler
 from rifai.testing import discover_tests, run_language_test
 from rifai.vm.machine import VirtualMachine
+from rifai.vm.recording import RuntimeTraceSession, TraceError
 from rifai.vm.runtime import BytecodeValidationError, VMRuntimeError
 
 
 MANIFEST_NAME = "rifai-assurance.toml"
 REPORT_FORMAT = "rifai.assurance.report.v1"
-SUPPORTED_CHECKS = frozenset({"language-tests", "source", "twinspec", "schedule"})
+SUPPORTED_CHECKS = frozenset({"language-tests", "source", "twinspec", "schedule", "record-replay"})
 SUPPORTED_TARGETS = frozenset({"vm", "native"})
 _EXCLUDED_DIRS = frozenset({
     ".git", ".venv", "venv", "env", "__pycache__", ".pytest_cache",
@@ -153,6 +155,8 @@ def _validate_check_path(root: Path, check: AssuranceCheck) -> Path:
         raise AssuranceError(f"twinspec check {check.name!r} needs an existing *.twinspec.toml file.")
     if check.kind == "schedule" and (not path.is_file() or not path.name.endswith(".schedule.json")):
         raise AssuranceError(f"schedule check {check.name!r} needs an existing *.schedule.json file.")
+    if check.kind == "record-replay" and (not path.is_file() or path.suffix.lower() != ".rif"):
+        raise AssuranceError(f"record-replay check {check.name!r} needs an existing .rif source file.")
     return path
 
 
@@ -225,7 +229,7 @@ def _load_manifest(root: Path, path: Path) -> AssuranceConfig:
             raise AssuranceError(f"Check {check_name!r} needs a non-empty path.")
         check_targets = None
         if "targets" in raw:
-            if kind in {"language-tests", "schedule"}:
+            if kind in {"language-tests", "schedule", "record-replay"}:
                 raise AssuranceError(f"Check {check_name!r}: targets are not valid for {kind}.")
             if not isinstance(raw["targets"], list) or any(not isinstance(item, str) for item in raw["targets"]):
                 raise AssuranceError(f"Check {check_name!r}: targets must be an array of strings.")
@@ -923,6 +927,179 @@ def _run_schedule_check(
     )
 
 
+def _run_record_replay_check(
+    root: Path,
+    spec: AssuranceCheck,
+    path: Path,
+) -> AssuranceCheckResult:
+    """Execute a Rifa'i fixture, persist its VM trace, and replay it strictly."""
+    started = time.perf_counter()
+    trace_path = root / ".rifai" / "assurance" / "traces" / f"{_slug(spec.name)}.rtrace"
+    policy = CapabilityPolicy.default()
+
+    def failed(code: str, message: str, **details: Any) -> AssuranceCheckResult:
+        finding = _failure(code, message, spec.path, **details)
+        return AssuranceCheckResult(
+            spec.name, spec.kind, "FAIL", spec.path,
+            max(0, round((time.perf_counter() - started) * 1000)),
+            message, {}, (finding,),
+        )
+
+    try:
+        raw_source = path.read_bytes()
+        source = raw_source.decode("utf-8")
+        source_hash = hashlib.sha256(raw_source).hexdigest()
+        compilation = Compiler(optimize=True).compile(source, source_name=str(path))
+        if not compilation.is_success or compilation.module is None:
+            return failed(
+                "record_replay.compile_failed",
+                "The Record & Replay acceptance fixture did not compile.",
+                diagnostics=[item.format(str(path)) for item in compilation.diagnostics],
+            )
+        module = compilation.module
+        verification = BytecodeVerifier().verify(module)
+        if not verification.is_valid:
+            return failed(
+                "record_replay.bytecode_invalid",
+                "The Record & Replay fixture emitted bytecode that failed verification.",
+                diagnostics=[item.format(str(path)) for item in verification.diagnostics],
+            )
+
+        lock_path = next(
+            (
+                parent / "rifai.lock"
+                for parent in path.resolve().parents
+                if (parent / "rifai.lock").is_file()
+            ),
+            None,
+        )
+        package_lock_hash = (
+            hashlib.sha256(lock_path.read_bytes()).hexdigest()
+            if lock_path is not None else None
+        )
+        identity: dict[str, Any] = {
+            "source_hash": source_hash,
+            "package_lock_hash": package_lock_hash,
+            "compiler_version": __version__,
+            "runtime_version": __version__,
+            "bytecode_version": module.format_version,
+            "environment": RuntimeTraceSession.environment_fingerprint(),
+            "optimized": True,
+            "capability_grants": sorted(policy.grants),
+            "file_read_root_hash": None,
+            "file_write_root_hash": None,
+        }
+        program = {
+            "filename": path.name,
+            "kind": "source",
+            "optimized": True,
+            "backend": "python-vm",
+        }
+        recording = RuntimeTraceSession.record(identity, program, redact_sensitive=True)
+        recorded_status, recorded_diagnostic, recorded_output = _execute_trace_fixture(
+            module, policy, recording
+        )
+        recording.finish(recorded_status, recorded_diagnostic)
+        recording.write(trace_path)
+        document = RuntimeTraceSession.read_document(trace_path)
+
+        replay_compilation = Compiler(optimize=True).compile(source, source_name=str(path))
+        if not replay_compilation.is_success or replay_compilation.module is None:
+            return failed(
+                "record_replay.recompile_failed",
+                "The Record & Replay fixture could not be recompiled for replay.",
+            )
+        replay_module = replay_compilation.module
+        replay_verification = BytecodeVerifier().verify(replay_module)
+        if not replay_verification.is_valid:
+            return failed(
+                "record_replay.replay_bytecode_invalid",
+                "The recompiled replay bytecode failed verification.",
+            )
+        replay_identity = {**identity, "bytecode_version": replay_module.format_version}
+        replay = RuntimeTraceSession.replay(document, replay_identity)
+        replay_status, replay_diagnostic, replay_output = _execute_trace_fixture(
+            replay_module, policy, replay
+        )
+        replay.finish(replay_status, replay_diagnostic)
+
+        if (
+            replay.divergence is not None
+            or recorded_status != replay_status
+            or recorded_diagnostic != replay_diagnostic
+            or recorded_output != replay_output
+        ):
+            return failed(
+                "record_replay.divergence",
+                "Recorded and replayed VM executions did not produce identical output and termination.",
+                recorded_status=recorded_status,
+                replay_status=replay_status,
+                recorded_output=recorded_output,
+                replay_output=replay_output,
+            )
+        if recorded_status != "success":
+            return failed(
+                "record_replay.fixture_failed",
+                "The acceptance fixture must terminate successfully after replay confirmation.",
+                runtime_diagnostic=recorded_diagnostic,
+            )
+
+        verified_document = RuntimeTraceSession.read_document(trace_path)
+        events = verified_document.get("events", [])
+        event_kinds = sorted({
+            item.get("kind")
+            for item in events
+            if isinstance(item, dict) and isinstance(item.get("kind"), str)
+        })
+        trace_bytes = trace_path.read_bytes()
+        evidence = {
+            "backend": "python-vm",
+            "trace_version": verified_document["trace_version"],
+            "trace_path": _relative(root, trace_path),
+            "trace_sha256": hashlib.sha256(trace_bytes).hexdigest(),
+            "trace_checksum": verified_document["checksum"],
+            "event_count": len(events),
+            "event_kinds": event_kinds,
+            "source_sha256": source_hash,
+            "output_sha256": hashlib.sha256(
+                json.dumps(recorded_output, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+            ).hexdigest(),
+            "execution_status": recorded_status,
+            "replay_confirmed": True,
+            "sensitive_data_redaction": True,
+        }
+        return AssuranceCheckResult(
+            spec.name, spec.kind, "PASS", spec.path,
+            max(0, round((time.perf_counter() - started) * 1000)),
+            (
+                f"VM execution replayed identically; {len(events)} logical event(s) "
+                "verified with trace integrity and compatibility checks."
+            ),
+            evidence, (),
+        )
+    except (OSError, UnicodeDecodeError, ValueError, TraceError, BytecodeValidationError) as exc:
+        return failed(
+            "record_replay.unavailable_or_invalid",
+            f"Record & Replay assurance could not complete: {exc}",
+        )
+
+
+def _execute_trace_fixture(
+    module: Any,
+    policy: CapabilityPolicy,
+    trace: RuntimeTraceSession,
+) -> tuple[str, dict[str, Any], list[str]]:
+    """Run a verified VM fixture with a stable trace outcome representation."""
+    try:
+        result = VirtualMachine(capabilities=policy).execute(module, trace=trace)
+        return "success", {}, list(result.output)
+    except VMRuntimeError as exc:
+        return "error", {
+            "phase": exc.diagnostic.phase.value,
+            "message": exc.diagnostic.message,
+        }, []
+
+
 def _check_result(
     root: Path,
     config: AssuranceConfig,
@@ -957,6 +1134,8 @@ def _check_result(
             run_timeout=run_timeout,
             max_steps=max_steps,
         )
+    if spec.kind == "record-replay":
+        return _run_record_replay_check(root, spec, path)
     if spec.kind == "schedule":
         return _run_schedule_check(
             root, spec, path,
@@ -1650,7 +1829,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     """Standalone entrypoint for the Rifa'i Assurance Engine."""
     parser = argparse.ArgumentParser(
         prog="rifai-assure",
-        description="Run unified compiler, language-test, and TwinSpec assurance checks.",
+        description="Run unified compiler, test, schedule, and record/replay assurance checks.",
     )
     parser.add_argument("path", nargs="?", type=Path, default=Path("."))
     parser.add_argument("--manifest", type=Path, help=f"Use a project-local {MANIFEST_NAME}.")

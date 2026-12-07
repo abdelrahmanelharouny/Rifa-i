@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -40,6 +41,127 @@ class Finding:
     status: str
     scope: str
     detail: str
+
+
+def validate_assurance_report(
+    root: Path,
+    report_path: Path,
+    *,
+    env: Mapping[str, str] | None = None,
+) -> Finding:
+    """Validate the current commit's unified report and its replay/schedule evidence."""
+    root = Path(root).resolve()
+    env = os.environ if env is None else env
+    try:
+        candidate = Path(report_path)
+        candidate = (candidate if candidate.is_absolute() else root / candidate).resolve()
+        candidate.relative_to(root)
+        report = json.loads(candidate.read_text(encoding="utf-8"))
+        from rifai.assurance import validate_report_document
+        from rifai.vm.recording import RuntimeTraceSession
+
+        contract_errors = validate_report_document(report)
+        if contract_errors:
+            raise ValueError("Assurance report contract failed: " + "; ".join(contract_errors[:5]))
+        summary = report.get("summary")
+        if not isinstance(summary, dict) or summary.get("status") != "PASS":
+            raise ValueError("Unified Assurance report status is not PASS.")
+        checks = report.get("checks")
+        if not isinstance(checks, list) or not checks or any(
+            not isinstance(item, dict) or item.get("status") != "PASS"
+            for item in checks
+        ):
+            raise ValueError("Every enabled Assurance check must be PASS; blocked, failed, or skipped checks are not release evidence.")
+
+        kinds = {item.get("kind") for item in checks if isinstance(item, dict)}
+        if not {"record-replay", "schedule"}.issubset(kinds):
+            raise ValueError("The report must include both record-replay and bounded schedule checks.")
+
+        manifest_path = root / "rifai-assurance.toml"
+        expected_manifest_hash = hashlib.sha256(manifest_path.read_bytes()).hexdigest()
+        metadata = report.get("metadata")
+        if not isinstance(metadata, dict) or metadata.get("manifest_sha256") != expected_manifest_hash:
+            raise ValueError("The report was not generated from the current rifai-assurance.toml.")
+
+        git_metadata = metadata.get("git", {})
+        expected_commit = env.get("GITHUB_SHA", "").strip()
+        if expected_commit and (
+            not isinstance(git_metadata, dict) or git_metadata.get("commit") != expected_commit
+        ):
+            raise ValueError("The Assurance report commit does not match this release workflow commit.")
+
+        def checked_artifact(relative_name: object) -> Path:
+            if not isinstance(relative_name, str) or not relative_name:
+                raise ValueError("An Assurance artifact path is missing.")
+            relative = Path(relative_name)
+            if relative.is_absolute() or ".." in relative.parts or "\\" in relative_name:
+                raise ValueError("Assurance artifact paths must be safe project-relative paths.")
+            artifact = (root / relative).resolve()
+            artifact.relative_to(root)
+            if not artifact.is_file():
+                raise ValueError(f"Assurance artifact is missing: {relative_name}")
+            return artifact
+
+        replay_check = next(item for item in checks if item.get("kind") == "record-replay")
+        evidence = replay_check.get("evidence")
+        if not isinstance(evidence, dict):
+            raise ValueError("The record-replay check has no evidence object.")
+        if (
+            evidence.get("replay_confirmed") is not True
+            or evidence.get("execution_status") != "success"
+            or evidence.get("backend") != "python-vm"
+        ):
+            raise ValueError("The record-replay check did not confirm a successful VM replay.")
+
+        trace_path = checked_artifact(evidence.get("trace_path"))
+        trace_sha256 = hashlib.sha256(trace_path.read_bytes()).hexdigest()
+        if trace_sha256 != evidence.get("trace_sha256"):
+            raise ValueError("The replay trace SHA-256 does not match the Assurance report.")
+        trace = RuntimeTraceSession.read_document(trace_path)
+        if trace.get("checksum") != evidence.get("trace_checksum"):
+            raise ValueError("The replay trace root checksum does not match the Assurance report.")
+        if not isinstance(trace.get("outcome"), dict) or trace["outcome"].get("status") != "success":
+            raise ValueError("The recorded program did not terminate successfully.")
+        trace_kinds = {
+            item.get("kind") for item in trace.get("events", []) if isinstance(item, dict)
+        }
+        if not {"task.schedule", "actor.schedule"}.issubset(trace_kinds):
+            raise ValueError("The replay trace does not include both task and actor scheduling evidence.")
+
+        schedule_check = next(item for item in checks if item.get("kind") == "schedule")
+        schedule_evidence = schedule_check.get("evidence")
+        if not isinstance(schedule_evidence, dict):
+            raise ValueError("The schedule check has no evidence object.")
+        scenario_path = checked_artifact(schedule_check.get("path"))
+        scenario_hash = hashlib.sha256(scenario_path.read_bytes()).hexdigest()
+        if scenario_hash != schedule_evidence.get("scenario_sha256"):
+            raise ValueError("The schedule scenario changed after Assurance ran.")
+        schedule_report_path = checked_artifact(schedule_evidence.get("report_path"))
+        schedule_report = json.loads(schedule_report_path.read_text(encoding="utf-8"))
+        if (
+            schedule_report.get("format") != "rifai.schedule-exploration.report.v1"
+            or not isinstance(schedule_report.get("summary"), dict)
+            or schedule_report["summary"].get("status") != "PASS"
+        ):
+            raise ValueError("The schedule exploration artifact is not a complete PASS report.")
+
+        return Finding(
+            "release.assurance_report",
+            "PASS",
+            "repository",
+            (
+                "The current manifest and commit have a valid PASS Assurance report; "
+                "the VM record/replay trace and schedule-exploration artifact are "
+                "present, hash-matched, and independently revalidated."
+            ),
+        )
+    except Exception as exc:
+        return Finding(
+            "release.assurance_report",
+            "FAIL",
+            "repository",
+            f"Unified Assurance release evidence is invalid or incomplete: {exc}",
+        )
 
 
 def _read(root: Path, relative: str) -> str | None:
@@ -102,6 +224,7 @@ def collect_findings(
     *,
     release_tag: str | None = None,
     env: Mapping[str, str] | None = None,
+    assurance_report: Path | None = None,
 ) -> list[Finding]:
     root = Path(root).resolve()
     env = os.environ if env is None else env
@@ -271,10 +394,11 @@ def collect_findings(
         "tests/unit/test_phase55_structured_concurrency.py",
         "tests/unit/test_phase57_record_replay.py",
         "tests/unit/test_phase59_concurrency_assurance.py",
+        "tests/unit/test_phase60_unified_assurance.py",
     ]
     missing_tests = [item for item in required_tests if not (root / item).is_file()]
     if not missing_tests:
-        add("quality.regression_suites", "PASS", "repository", "TwinSpec, security, observability, performance, production-acceptance, Phase 51 collections, Phase 52/53 Assurance/consolidation, Phase 54 effects/capabilities, Phase 55 structured concurrency, Phase 56 actors, Phase 57 deterministic record/replay, and Phase 59 concurrent schedule assurance regressions are present.")
+        add("quality.regression_suites", "PASS", "repository", "TwinSpec, security, observability, performance, production-acceptance, Phase 51 collections, Phase 52/53 Assurance/consolidation, Phase 54 effects/capabilities, Phase 55 structured concurrency, Phase 56 actors, Phase 57 deterministic record/replay, Phase 59 concurrent schedule assurance, and Phase 60 unified Assurance/replay/release-acceptance regressions are present.")
     else:
         add("quality.regression_suites", "FAIL", "repository", f"Missing regression suites: {missing_tests}")
 
@@ -602,6 +726,41 @@ def collect_findings(
             "One or more Phase 59 schedule-exploration, sound POR, failure shrinking, CLI, Assurance manifest, schema, test, or documentation integrations are missing.",
         )
 
+    phase60_docs = _read(root, "docs/phase60-unified-assurance.md") or ""
+    phase60_tests = root / "tests/unit/test_phase60_unified_assurance.py"
+    phase60_example = root / "examples/assurance/phase60_trace_acceptance.rif"
+    phase60_release = _read(root, ".github/workflows/release.yml") or ""
+    phase60_assurance = _read(root, "src/rifai/assurance.py") or ""
+    phase60_supported = (
+        '"record-replay"' in phase60_assurance.split("SUPPORTED_CHECKS", 1)[1].split("\\n", 1)[0]
+        if "SUPPORTED_CHECKS" in phase60_assurance else False
+    )
+    phase60_ok = (
+        phase60_supported
+        and "def _run_record_replay_check(" in phase60_assurance
+        and "RuntimeTraceSession.replay(" in phase60_assurance
+        and 'kind = "record-replay"' in (_read(root, "rifai-assurance.toml") or "")
+        and phase60_tests.is_file()
+        and phase60_example.is_file()
+        and bool(phase60_docs)
+        and "--assurance-report" in phase60_release
+        and "rifai assure ." in phase60_release
+    )
+    if phase60_ok:
+        add(
+            "quality.phase60_unified_assurance",
+            "PASS",
+            "repository",
+            "Project Assurance includes VM trace recording and strict replay, ties trace and bounded schedule artifacts to the versioned report, and gates release preflight on the exact report, manifest, artifacts, and commit.",
+        )
+    else:
+        add(
+            "quality.phase60_unified_assurance",
+            "FAIL",
+            "repository",
+            "Unified record/replay check, schedule/report linkage, regression tests, phase documentation, or release-candidate report gate is missing.",
+        )
+
     release_docs = _read(root, "docs/release-process.md") or ""
     freeze_ok = (
         "1.0 candidate feature freeze" in release_docs
@@ -625,6 +784,9 @@ def collect_findings(
                 "owner",
                 f"Set repository Actions variable {variable}=true only after independently completing this verification: {description}",
             )
+
+    if assurance_report is not None:
+        findings.append(validate_assurance_report(root, assurance_report, env=env))
 
     return findings
 
@@ -656,10 +818,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--root", type=Path, default=Path(__file__).resolve().parents[1], help="Repository root (defaults to the checkout containing this script).")
     parser.add_argument("--release-tag", help="Release tag to validate, for example v1.0.0.")
     parser.add_argument("--format", choices=("text", "json"), default="text", help="Report format.")
+    parser.add_argument("--assurance-report", type=Path, help="Validate a generated unified Assurance report and its trace/schedule artifacts for release acceptance.")
     parser.add_argument("--strict", action="store_true", help="Exit non-zero unless every repository and owner-controlled gate is PASS.")
     args = parser.parse_args(argv)
 
-    findings = collect_findings(args.root, release_tag=args.release_tag)
+    findings = collect_findings(args.root, release_tag=args.release_tag, assurance_report=args.assurance_report)
+    if args.strict and args.assurance_report is None:
+        findings.append(Finding("release.assurance_report", "PENDING", "repository", "Strict release acceptance requires --assurance-report from the exact release candidate commit."))
     if args.format == "json":
         payload = {
             "project": "Rifa'i",

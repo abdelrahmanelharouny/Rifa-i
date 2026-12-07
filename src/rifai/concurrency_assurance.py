@@ -1001,26 +1001,41 @@ def explore_schedules(
     run.visit(_copy_state(scenario.initial_state), frozenset(), [], 0)
 
     first_failure = run.first_failure
-    minimized_schedule: list[str] | None = None
-    minimized_blocked_operations: list[str] = []
-    shrink_attempts = 0
-    if first_failure is not None and minimize:
-        (
-            minimized_schedule,
-            minimized_blocked_operations,
-            shrink_attempts,
-        ) = _shrink_failure(scenario, first_failure, budget=shrink_budget)
-
     if scenario.require_consistent_results and len(run.terminal_states) > 1:
+        witnesses = [
+            {"terminal_state_hash": state_hash, "schedule": schedule}
+            for state_hash, schedule in run.terminal_witnesses.items()
+        ]
         finding = {
             "kind": "inconsistent_terminal_state",
             "message": "Successful schedules produced different terminal states.",
             "terminal_state_hashes": sorted(run.terminal_states),
+            "witnesses": witnesses,
         }
         run.findings.append(finding)
         if first_failure is None:
             first_failure = finding
-            minimized_schedule = None
+
+    minimized_schedule: list[str] | None = None
+    minimized_blocked_operations: list[str] = []
+    minimized_schedules: list[list[str]] | None = None
+    shrink_attempts = 0
+    if first_failure is not None and minimize:
+        if first_failure.get("kind") == "inconsistent_terminal_state":
+            witness_schedules = [
+                item["schedule"] for item in first_failure.get("witnesses", [])
+                if isinstance(item, dict) and isinstance(item.get("schedule"), list)
+            ]
+            if len(witness_schedules) == 2:
+                minimized_schedules, shrink_attempts = _shrink_consistency_pair(
+                    scenario, witness_schedules, budget=shrink_budget
+                )
+        else:
+            (
+                minimized_schedule,
+                minimized_blocked_operations,
+                shrink_attempts,
+            ) = _shrink_failure(scenario, first_failure, budget=shrink_budget)
 
     summary = {
         "status": "FAIL" if run.findings else "INCOMPLETE" if run.truncated else "PASS",
@@ -1053,19 +1068,30 @@ def explore_schedules(
             **dict(first_failure),
             "minimized_schedule": minimized_schedule,
             "minimized_blocked_operations": minimized_blocked_operations,
+            "minimized_schedules": minimized_schedules,
             "shrink_attempts": shrink_attempts,
             "minimized_reproduced": (
-                minimized_schedule is not None
-                and (
-                    lambda reproduced: reproduced is not None
-                    and reproduced.get("kind") == first_failure.get("kind")
-                    and reproduced.get("invariant") == first_failure.get("invariant")
-                    and reproduced.get("operation") == first_failure.get("operation")
-                )(
-                    _replay_selected(
-                        scenario,
-                        minimized_schedule,
-                        blocked=minimized_blocked_operations,
+                (
+                    minimized_schedules is not None
+                    and len(minimized_schedules) == 2
+                    and (first_state := _replay_terminal_state(scenario, minimized_schedules[0])) is not None
+                    and (second_state := _replay_terminal_state(scenario, minimized_schedules[1])) is not None
+                    and _digest(first_state) != _digest(second_state)
+                )
+                if first_failure.get("kind") == "inconsistent_terminal_state"
+                else (
+                    minimized_schedule is not None
+                    and (
+                        lambda reproduced: reproduced is not None
+                        and reproduced.get("kind") == first_failure.get("kind")
+                        and reproduced.get("invariant") == first_failure.get("invariant")
+                        and reproduced.get("operation") == first_failure.get("operation")
+                    )(
+                        _replay_selected(
+                            scenario,
+                            minimized_schedule,
+                            blocked=minimized_blocked_operations,
+                        )
                     )
                 )
             ),

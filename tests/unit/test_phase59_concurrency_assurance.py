@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
@@ -192,7 +193,7 @@ def test_assurance_manifest_executes_schedule_checks_and_writes_evidence(tmp_pat
     )
 
     assert exit_code == 0
-    report = __import__("json").loads(report_path.read_text(encoding="utf-8"))
+    report = json.loads(report_path.read_text(encoding="utf-8"))
     assert report["summary"]["status"] == "PASS"
     assert report["checks"][0]["kind"] == "schedule"
     evidence_path = tmp_path / report["checks"][0]["evidence"]["report_path"]
@@ -207,7 +208,7 @@ def test_schedule_explore_is_available_through_the_main_cli(capsys: pytest.Captu
 
     captured = capsys.readouterr()
     assert exit_code == 0
-    assert __import__("json").loads(captured.out)["summary"]["status"] == "PASS"
+    assert json.loads(captured.out)["summary"]["status"] == "PASS"
 
 
 def test_schedule_file_api_loads_versioned_scenario() -> None:

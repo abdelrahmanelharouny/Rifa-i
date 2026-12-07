@@ -99,6 +99,34 @@ def test_lost_update_is_found_with_a_reproducible_minimized_schedule() -> None:
     assert result.report["summary"]["schedules_explored"] > 1
 
 
+def test_inconsistent_terminal_results_include_a_minimized_schedule_pair() -> None:
+    scenario = ScheduleScenario.from_document({
+        "format": "rifai.concurrent-scenario.v1",
+        "name": "order-dependent final value",
+        "initial_state": {"value": 0, "unrelated": 0},
+        "operations": [
+            {"id": "write.one", "task": "task_one", "kind": "set", "target": "value", "value": 1},
+            {"id": "write.two", "task": "task_two", "kind": "set", "target": "value", "value": 2},
+            {"id": "noise.set", "task": "noise", "kind": "set", "target": "unrelated", "value": 99},
+        ],
+        "options": {
+            "partial_order_reduction": False,
+            "require_consistent_results": True,
+            "max_schedules": 64,
+        },
+    })
+    result = explore_schedules(scenario, seed=14, minimize=True, minimize_budget=128)
+
+    assert result.report["summary"]["status"] == "FAIL"
+    failure = result.report["first_failure"]
+    assert failure["kind"] == "inconsistent_terminal_state"
+    assert len(failure["witnesses"]) == 2
+    assert failure["minimized_schedules"] is not None
+    assert len(failure["minimized_schedules"]) == 2
+    assert all("noise.set" not in schedule for schedule in failure["minimized_schedules"])
+    assert failure["minimized_reproduced"] is True
+
+
 def test_operation_errors_are_replayed_and_shrunk() -> None:
     scenario = ScheduleScenario.from_document({
         "format": "rifai.concurrent-scenario.v1",

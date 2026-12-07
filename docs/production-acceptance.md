@@ -82,6 +82,7 @@ the exact commit tested.
 - [ ] Run the language test suite and representative examples.
 - [ ] Compile and run a program in the common supported language subset through both the Python VM and Native C11 backend; compare expected output.
 - [ ] Run the Phase 55 task and Phase 56 actor regression suites through the Python VM, and verify that Native compilation rejects task-bearing or actor-bearing IR explicitly rather than generating sequential code or falling back to interpretation.
+- [ ] Record a representative VM program with `rifai record`, replay it with `rifai replay`, and debug it with `rifai debug --replay`; verify file effects are not repeated, first-divergence detection works on a tampered trace, and redacted traces fail closed.
 - [ ] Run `rifai profile .\\examples\\hello.rif --backend native --output native-profile.json`; validate the `rifai.native.profile.v1` document and inspect function/source-line/resource counters.
 - [ ] Run `python scripts/fuzz_toolchain.py --cases 1000 --seed 5301`; retain the summary and review any crash/timeout artifacts.
 - [ ] Run `python benchmarks/phase53_collections.py --sizes 64,256,512 --repeat 3 -o collections-benchmarks.json`; verify raw samples and environment metadata without applying machine-specific thresholds.

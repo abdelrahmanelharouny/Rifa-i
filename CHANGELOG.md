@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.58.0 — Phase 57: Deterministic Record & Replay
+
+- Added versioned `rifai-event-trace` v1 JSON traces with canonical encoding, ordered logical events, SHA-256 per-event checksum chaining, root integrity checks, strict sequence validation, duplicate-key rejection, and bounded trace/event sizes.
+- Added replay compatibility fingerprints for source hash, nearest `rifai.lock` hash, compiler/runtime and bytecode versions, Python/OS/architecture, optimization mode, and capability grants/roots.
+- Added default sensitive-key/token-pattern redaction; redacted events are non-replayable and fail closed rather than substituting missing values.
+- Added Python VM event capture for console output, supported file effects, task scopes/spawn/await/cancel/scheduling/completion, actor creation/message dispatch/scheduling, and a host-embedding API for input/random/clock/network/custom effects.
+- Added replay that reuses recorded file-effect outcomes without repeating filesystem writes/reads, detects first divergent event, and checks terminal status/diagnostics; file-root compatibility uses privacy-preserving hashes.
+- Added lossless `--compact` trace serialization that reduces JSON whitespace without deleting or reordering events.
+- Added `rifai record`, `rifai replay`, and `rifai debug --replay`, formal Trace v1 JSON Schema, Phase 57 regression tests, and runtime documentation.
+- Event-level capture omits deterministic pure bytecode operations. It does not capture unwrapped host/OS calls, provide CPU reverse execution, implement network/input/random/clock language intrinsics, or remove semantically meaningful events from existing traces.
+- Preserved source syntax, Bytecode v11, Native ABI v1, and package protocol v1. Native C11 record/replay remains outside this phase.
+
 ## 0.57.0 — Phase 56: Actor Model & Safe Data Isolation
 
 - Added a deterministic cooperative ActorSystem host API with opaque actor references, FIFO mailboxes, round-robin scheduling, request/reply futures, and explicit lifecycle handling.

@@ -1,0 +1,216 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/abdelrahmanelharouny/Rifa-i/main/docs/schemas/runtime-trace.v1.schema.json",
+  "title": "Rifa'i Runtime Event Trace v1",
+  "description": "Versioned event-level trace used by the Rifa'i Python VM recorder and replayer.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "format",
+    "trace_version",
+    "identity",
+    "program",
+    "events",
+    "outcome",
+    "checksum"
+  ],
+  "properties": {
+    "format": {
+      "const": "rifai-event-trace"
+    },
+    "trace_version": {
+      "const": 1
+    },
+    "identity": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "source_hash",
+        "package_lock_hash",
+        "compiler_version",
+        "runtime_version",
+        "bytecode_version",
+        "environment",
+        "optimized",
+        "capability_grants",
+        "file_read_root_hash",
+        "file_write_root_hash"
+      ],
+      "properties": {
+        "source_hash": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "package_lock_hash": {
+          "oneOf": [
+            {
+              "type": "string",
+              "pattern": "^[a-f0-9]{64}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "compiler_version": {
+          "type": "string",
+          "minLength": 1
+        },
+        "runtime_version": {
+          "type": "string",
+          "minLength": 1
+        },
+        "bytecode_version": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "environment": {
+          "type": "object",
+          "required": [
+            "python_implementation",
+            "python_minor",
+            "platform",
+            "machine"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "python_implementation": {
+              "type": "string",
+              "minLength": 1
+            },
+            "python_minor": {
+              "type": "string",
+              "minLength": 1
+            },
+            "platform": {
+              "type": "string",
+              "minLength": 1
+            },
+            "machine": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        },
+        "optimized": {
+          "type": "boolean"
+        },
+        "capability_grants": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "file_read_root_hash": {
+          "oneOf": [
+            {
+              "type": "string",
+              "pattern": "^[a-f0-9]{64}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "file_write_root_hash": {
+          "oneOf": [
+            {
+              "type": "string",
+              "pattern": "^[a-f0-9]{64}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "program": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "filename",
+        "kind",
+        "optimized",
+        "backend"
+      ],
+      "properties": {
+        "filename": {
+          "type": "string",
+          "minLength": 1
+        },
+        "kind": {
+          "enum": [
+            "source",
+            "bytecode"
+          ]
+        },
+        "optimized": {
+          "type": "boolean"
+        },
+        "backend": {
+          "const": "python-vm"
+        }
+      }
+    },
+    "events": {
+      "type": "array",
+      "maxItems": 1000000,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "sequence",
+          "kind",
+          "payload",
+          "previous_checksum",
+          "checksum"
+        ],
+        "properties": {
+          "sequence": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "kind": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "payload": {},
+          "previous_checksum": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "checksum": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          }
+        }
+      }
+    },
+    "outcome": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "status",
+        "diagnostic"
+      ],
+      "properties": {
+        "status": {
+          "enum": [
+            "success",
+            "error",
+            "aborted"
+          ]
+        },
+        "diagnostic": {}
+      }
+    },
+    "checksum": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    }
+  }
+}

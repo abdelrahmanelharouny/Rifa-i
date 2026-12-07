@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 
 import pytest
+from jsonschema import Draft202012Validator
 
 from rifai.assurance import run_assurance
 from rifai.cli import main as rifai_main
@@ -163,6 +164,23 @@ def test_schedule_budget_is_reported_as_incomplete_not_pass() -> None:
     assert result.report["summary"]["status"] == "INCOMPLETE"
     assert result.report["summary"]["truncated"] is True
     assert not result.passed
+
+
+def test_committed_scenarios_validate_against_the_versioned_json_schema() -> None:
+    schema = json.loads(
+        (ROOT / "docs" / "schemas" / "concurrent-scenario.v1.schema.json").read_text(encoding="utf-8")
+    )
+    Draft202012Validator.check_schema(schema)
+    validator = Draft202012Validator(schema)
+    for name in (
+        "message-pipeline.schedule.json",
+        "lost-update.schedule.json",
+        "blocked-consumer.schedule.json",
+    ):
+        document = json.loads(
+            (ROOT / "examples" / "concurrency" / name).read_text(encoding="utf-8")
+        )
+        validator.validate(document)
 
 
 def test_scenario_rejects_unsafe_expression_and_dependency_cycle() -> None:

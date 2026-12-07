@@ -235,7 +235,10 @@ class NativeFFICompiler:
 
     @staticmethod
     def _prepare_source(source: str) -> str:
-        source = "#include <setjmp.h>\n" + source
+        # runtime.c defines its POSIX feature-test macros before all system
+        # headers. Prepending an include here would make pthread_rwlock_t
+        # unavailable on strict C11 toolchains, so rely on runtime.c's own
+        # ordered <setjmp.h> include instead.
         marker = "static void rif_fail(const char *message) {"
         start = source.find(marker)
         if start < 0:

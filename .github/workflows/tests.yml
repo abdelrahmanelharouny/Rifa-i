@@ -540,8 +540,8 @@ jobs:
           assert report["metadata"]["effective_parameters"]["native_compiler_identity"] is not None
           assert report["format"] == "rifai.assurance.report.v1"
           assert report["summary"]["status"] == "PASS", report["summary"]
-          assert report["summary"]["total"] == 6, report["summary"]
-          assert report["summary"]["pass"] == 6, report["summary"]
+          assert report["summary"]["total"] == 7, report["summary"]
+          assert report["summary"]["pass"] == 7, report["summary"]
           assert report["metadata"]["generated_at"].endswith("Z")
           assert len(report["metadata"]["configuration_sha256"]) == 64
           assert len(report["metadata"]["manifest_sha256"]) == 64
@@ -549,7 +549,12 @@ jobs:
           assert report["metadata"]["ci"]["run_id"] == "${{ github.run_id }}"
           assert "# Rifa'i Assurance Report — PASS" in markdown
           assert "source_sha256" in markdown
-          assert {item["kind"] for item in report["checks"]} == {"language-tests", "twinspec", "source", "schedule"}
+          assert {item["kind"] for item in report["checks"]} == {"language-tests", "twinspec", "source", "schedule", "record-replay"}
+          replay = next(item for item in report["checks"] if item["kind"] == "record-replay")
+          assert replay["status"] == "PASS"
+          assert replay["evidence"]["replay_confirmed"] is True
+          assert replay["evidence"]["execution_status"] == "success"
+          assert (Path(".") / replay["evidence"]["trace_path"]).is_file()
           schedule = next(item for item in report["checks"] if item["kind"] == "schedule")
           assert schedule["status"] == "PASS"
           assert schedule["evidence"]["summary"]["status"] == "PASS"

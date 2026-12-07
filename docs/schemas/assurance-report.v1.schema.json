@@ -364,7 +364,8 @@
               "language-tests",
               "source",
               "twinspec",
-              "schedule"
+              "schedule",
+              "record-replay"
             ]
           },
           "status": {

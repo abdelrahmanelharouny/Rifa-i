@@ -79,7 +79,7 @@ Each `[[checks]]` table accepts:
 | Key | Meaning |
 |---|---|
 | `name` | Unique, non-empty check name |
-| `kind` | `language-tests`, `source`, or `twinspec` |
+| `kind` | `language-tests`, `source`, `twinspec`, `schedule`, or `record-replay` |
 | `path` | Project-relative test directory or input file |
 | `targets` | Optional per-check override for `source` and `twinspec` |
 | `seed` | Optional per-check TwinSpec seed |
@@ -106,6 +106,24 @@ compared when both targets are selected. The report contains source SHA-256,
 bytecode version, function/instruction counts, backend identity, and output
 hashes. File I/O is disabled for these assurance executions.
 
+#### `schedule`
+
+Runs a bounded declarative concurrent schedule scenario (`*.schedule.json`)
+using the Phase 59 explorer. Reports include explored states, schedules,
+invariants, deadlocks, bounds, and minimized failure witnesses. An INCOMPLETE
+exploration is BLOCKED and never promoted to PASS.
+
+#### `record-replay`
+
+Runs a declared `.rif` acceptance fixture on the Python VM, writes a redacted
+versioned event trace under `.rifai/assurance/traces/`, recompiles the fixture,
+and replays it against the recorded identity. A pass requires trace integrity
+and compatibility checks, complete event consumption, identical output and
+termination diagnostics, and a successful fixture outcome. Evidence includes
+the trace path, SHA-256, root checksum, event kinds, and replay confirmation.
+This check targets the reference Python VM; Native execution is checked
+separately by source/TwinSpec checks and is not represented as replayed.
+
 #### `twinspec`
 
 Runs the existing TwinSpec suite with the selected seed, targets, case
@@ -130,7 +148,7 @@ directory is ignored by Git by default.
 | `--format text\|json\|markdown` | Report format |
 | `-o, --output PATH` | Write the report atomically to a file |
 
-The standalone `rifai-assure` entrypoint exposes the same options.
+The standalone `rifai-assure` entrypoint exposes the same options. The release workflow requires a complete PASS report containing both schedule exploration and a verified record/replay trace.
 
 ## Report contract
 

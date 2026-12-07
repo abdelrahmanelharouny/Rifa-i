@@ -21,6 +21,17 @@ jobs:
           python-version: "3.11"
           cache: pip
 
+      - name: Install project and verification dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[dev]"
+
+      - name: Generate unified release-candidate Assurance evidence
+        run: |
+          mkdir -p .rifai/assurance
+          rifai assure . --targets vm,native --format json --output .rifai/assurance/release-candidate.json
+          python scripts/validate_assurance_report.py .rifai/assurance/release-candidate.json
+
       - name: Enforce strict production acceptance
         env:
           RELEASE_TAG: ${{ github.event.release.tag_name }}
@@ -29,7 +40,7 @@ jobs:
           RIFAI_VSCODE_MARKETPLACE_VERIFIED: ${{ vars.RIFAI_VSCODE_MARKETPLACE_VERIFIED }}
           RIFAI_MAIN_PROTECTION_ENABLED: ${{ vars.RIFAI_MAIN_PROTECTION_ENABLED }}
           RIFAI_LOCAL_ACCEPTANCE_COMPLETE: ${{ vars.RIFAI_LOCAL_ACCEPTANCE_COMPLETE }}
-        run: python scripts/production_acceptance.py --strict --release-tag "$RELEASE_TAG"
+        run: python scripts/production_acceptance.py --strict --release-tag "$RELEASE_TAG" --assurance-report .rifai/assurance/release-candidate.json
 
       - name: Build and validate Python distributions
         run: |
@@ -76,6 +87,14 @@ jobs:
           npm install --omit=dev
           vsce package
         working-directory: editors/vscode
+
+      - name: Upload release Assurance evidence
+        uses: actions/upload-artifact@v4
+        with:
+          name: rifai-release-assurance-evidence
+          path: .rifai/assurance/
+          if-no-files-found: error
+          retention-days: 90
 
       - name: Upload Python distributions
         uses: actions/upload-artifact@v4

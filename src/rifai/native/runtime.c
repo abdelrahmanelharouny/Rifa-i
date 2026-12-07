@@ -107,11 +107,22 @@
 #ifndef RIF_NATIVE_MAX_TASKS
 #define RIF_NATIVE_MAX_TASKS ((size_t)100000)
 #endif
+#ifndef RIF_NATIVE_MAX_ACTORS
+#define RIF_NATIVE_MAX_ACTORS ((size_t)4096)
+#endif
+#ifndef RIF_NATIVE_MAX_ACTOR_MAILBOX
+#define RIF_NATIVE_MAX_ACTOR_MAILBOX ((size_t)65536)
+#endif
 
 #if defined(_WIN32)
 typedef HANDLE rif_thread_t;
 typedef CRITICAL_SECTION rif_mutex_t;
 typedef CONDITION_VARIABLE rif_condition_t;
+typedef SRWLOCK rif_rwlock_t;
+static rif_rwlock_t rif_heap_world_lock = SRWLOCK_INIT;
+static void rif_world_read_lock(void) { AcquireSRWLockShared(&rif_heap_world_lock); }
+static void rif_world_write_lock(void) { AcquireSRWLockExclusive(&rif_heap_world_lock); }
+static void rif_world_unlock(void) { ReleaseSRWLockExclusive(&rif_heap_world_lock); }
 static void rif_mutex_init(rif_mutex_t *mutex) { InitializeCriticalSection(mutex); }
 static void rif_mutex_destroy(rif_mutex_t *mutex) { DeleteCriticalSection(mutex); }
 static void rif_mutex_lock(rif_mutex_t *mutex) { EnterCriticalSection(mutex); }
@@ -127,6 +138,11 @@ static void rif_condition_destroy(rif_condition_t *condition) { (void)condition;
 typedef pthread_t rif_thread_t;
 typedef pthread_mutex_t rif_mutex_t;
 typedef pthread_cond_t rif_condition_t;
+typedef pthread_rwlock_t rif_rwlock_t;
+static rif_rwlock_t rif_heap_world_lock = PTHREAD_RWLOCK_INITIALIZER;
+static void rif_world_read_lock(void) { (void)pthread_rwlock_rdlock(&rif_heap_world_lock); }
+static void rif_world_write_lock(void) { (void)pthread_rwlock_wrlock(&rif_heap_world_lock); }
+static void rif_world_unlock(void) { (void)pthread_rwlock_unlock(&rif_heap_world_lock); }
 static void rif_mutex_init(rif_mutex_t *mutex) { (void)pthread_mutex_init(mutex, NULL); }
 static void rif_mutex_destroy(rif_mutex_t *mutex) { (void)pthread_mutex_destroy(mutex); }
 static void rif_mutex_lock(rif_mutex_t *mutex) { (void)pthread_mutex_lock(mutex); }
@@ -163,6 +179,16 @@ static atomic_flag rif_ffi_lock = ATOMIC_FLAG_INIT;
 static void rif_parallel_runtime_init(void);
 static void rif_parallel_runtime_shutdown(void);
 static void rif_parallel_submit(void (*entry)(void *), void *argument);
+static void rif_actor_dispatch(void *argument);
+static rif_object *rif_actor_spawn(
+    const char *actor_type, rif_object *state, rif_actor_handler_entry handler
+);
+static void rif_actor_send(
+    rif_object *actor, const char *method, const rif_value *arguments, size_t count
+);
+static rif_value rif_actor_ask(
+    rif_object *actor, const char *method, const rif_value *arguments, size_t count
+);
 
 typedef struct {
     int sign;
@@ -203,7 +229,8 @@ typedef enum {
     RIF_OBJECT_STRUCT,
     RIF_OBJECT_ENUM,
     RIF_OBJECT_CLOSURE,
-    RIF_OBJECT_TASK
+    RIF_OBJECT_TASK,
+    RIF_OBJECT_ACTOR
 } rif_object_kind;
 
 typedef struct {
@@ -237,7 +264,12 @@ typedef struct {
 
 typedef struct rif_task_data rif_task_data;
 typedef struct rif_task_scope rif_task_scope;
+typedef struct rif_actor_data rif_actor_data;
+typedef struct rif_actor_message rif_actor_message;
 typedef void (*rif_task_entry)(rif_object *);
+typedef void (*rif_actor_handler_entry)(
+    rif_object *, const char *, const rif_value *, size_t, rif_value *, bool *
+);
 
 struct rif_object {
     rif_object_kind kind;
@@ -248,6 +280,7 @@ struct rif_object {
         rif_enum_data enumeration;
         rif_closure_data closure;
         rif_task_data *task;
+        rif_actor_data *actor;
     } as;
 };
 
@@ -269,6 +302,31 @@ struct rif_task_scope {
     rif_object **tasks;
     size_t count;
     size_t capacity;
+};
+
+struct rif_actor_message {
+    char *method;
+    rif_value *arguments;
+    size_t argument_count;
+    bool expects_reply;
+    bool done;
+    rif_value reply;
+    char error[256];
+    rif_mutex_t mutex;
+    rif_condition_t condition;
+    rif_actor_message *next;
+};
+
+struct rif_actor_data {
+    rif_object *state;
+    rif_actor_handler_entry handler;
+    rif_mutex_t mutex;
+    rif_actor_message *head;
+    rif_actor_message *tail;
+    bool busy;
+    bool failed;
+    char error[256];
+    rif_object *next_root;
 };
 
 typedef struct {
@@ -319,6 +377,8 @@ static size_t rif_output_chars = 0;
 static size_t rif_allocations_since_gc = 0;
 static size_t rif_allocated_bytes = 0;
 static rif_allocation *rif_allocations = NULL;
+static rif_object *rif_actor_registry_head = NULL;
+static size_t rif_actor_registry_count = 0;
 static size_t rif_allocation_count = 0;
 static size_t rif_allocation_capacity = 0;
 static rif_integer_constant *rif_integer_constants = NULL;
@@ -552,8 +612,10 @@ static void rif_mark_value(rif_value value) {
 
 static void rif_gc_collect(void) {
 #if RIF_NATIVE_GC_ENABLED
+    rif_world_write_lock();
     if (rif_allocation_count == 0) {
         rif_allocations_since_gc = 0;
+        rif_world_unlock();
         return;
     }
     qsort(
@@ -612,6 +674,9 @@ static void rif_gc_collect(void) {
             rif_gc_mark_object(scope->tasks[index]);
         }
     }
+    for (rif_object *actor = rif_actor_registry_head; actor != NULL; actor = actor->as.actor->next_root) {
+        rif_gc_mark_object(actor);
+    }
 
     while (rif_gc_queue_head != SIZE_MAX) {
         size_t object_index = rif_gc_queue_head;
@@ -646,11 +711,12 @@ static void rif_gc_collect(void) {
             }
         } else if (object->kind == RIF_OBJECT_TASK && object->as.task != NULL) {
             (void)rif_mark_pointer((void *)object->type_name);
-            (void)rif_mark_pointer(object->as.task);
             (void)rif_mark_pointer(object->as.task->arguments);
             for (size_t index = 0; index < object->as.task->argument_count; ++index) {
                 rif_mark_value(object->as.task->arguments[index]);
             }
+        } else if (object->kind == RIF_OBJECT_ACTOR && object->as.actor != NULL) {
+            rif_gc_mark_object(object->as.actor->state);
         }
     }
 
@@ -668,6 +734,9 @@ static void rif_gc_collect(void) {
                     rif_condition_destroy(&object->as.task->condition);
                     rif_mutex_destroy(&object->as.task->mutex);
                     free(object->as.task);
+                } else if (object->kind == RIF_OBJECT_ACTOR && object->as.actor != NULL) {
+                    rif_mutex_destroy(&object->as.actor->mutex);
+                    free(object->as.actor);
                 }
             }
             free(item.memory);
@@ -677,6 +746,7 @@ static void rif_gc_collect(void) {
     rif_allocated_bytes = live_bytes;
     rif_allocations_since_gc = 0;
     ++rif_profile_gc_runs;
+    rif_world_unlock();
 #endif
 }
 
@@ -769,6 +839,9 @@ static void rif_cleanup(void) {
                 rif_condition_destroy(&object->as.task->condition);
                 rif_mutex_destroy(&object->as.task->mutex);
                 free(object->as.task);
+            } else if (object->kind == RIF_OBJECT_ACTOR && object->as.actor != NULL) {
+                rif_mutex_destroy(&object->as.actor->mutex);
+                free(object->as.actor);
             }
         }
         free(rif_allocations[index].memory);
@@ -1139,6 +1212,229 @@ static void rif_task_scope_exit(void) {
         (void)snprintf(message, sizeof(message), "Native task scope failed: %s", first_error);
         rif_fail(message);
     }
+}
+
+
+static rif_object *rif_actor_spawn(
+    const char *actor_type,
+    rif_object *state,
+    rif_actor_handler_entry handler
+) {
+    if (actor_type == NULL || state == NULL || handler == NULL ||
+        state->kind != RIF_OBJECT_STRUCT) {
+        rif_fail("invalid native actor construction metadata");
+    }
+    if (rif_actor_registry_count >= RIF_NATIVE_MAX_ACTORS) {
+        rif_fail_limit("native actor count", RIF_NATIVE_MAX_ACTORS);
+    }
+    rif_parallel_runtime_init();
+    size_t type_length = strlen(actor_type);
+    char *stable_type = (char *)rif_alloc(type_length + 1);
+    memcpy(stable_type, actor_type, type_length + 1);
+    rif_object *object = rif_object_new(RIF_OBJECT_ACTOR, stable_type);
+    rif_actor_data *actor = (rif_actor_data *)calloc(1, sizeof(rif_actor_data));
+    if (actor == NULL) rif_fail("could not allocate native actor state");
+    actor->state = state;
+    actor->handler = handler;
+    rif_mutex_init(&actor->mutex);
+    object->as.actor = actor;
+    actor->next_root = rif_actor_registry_head;
+    rif_actor_registry_head = object;
+    ++rif_actor_registry_count;
+    return object;
+}
+
+static rif_actor_message *rif_actor_message_new(
+    const char *method,
+    const rif_value *arguments,
+    size_t count,
+    bool expects_reply
+) {
+    if (method == NULL || *method == '\0' || count > 256 ||
+        (count != 0 && arguments == NULL)) {
+        rif_fail("invalid native actor message");
+    }
+    rif_actor_message *message = (rif_actor_message *)calloc(1, sizeof(rif_actor_message));
+    if (message == NULL) rif_fail("could not allocate native actor message");
+    size_t method_length = strlen(method);
+    message->method = (char *)malloc(method_length + 1);
+    if (message->method == NULL) {
+        free(message);
+        rif_fail("could not allocate native actor message name");
+    }
+    memcpy(message->method, method, method_length + 1);
+    message->argument_count = count;
+    message->expects_reply = expects_reply;
+    if (count != 0) {
+        message->arguments = (rif_value *)malloc(count * sizeof(rif_value));
+        if (message->arguments == NULL) {
+            free(message->method);
+            free(message);
+            rif_fail("could not allocate native actor message arguments");
+        }
+        memcpy(message->arguments, arguments, count * sizeof(rif_value));
+    }
+    rif_mutex_init(&message->mutex);
+    rif_condition_init(&message->condition);
+    return message;
+}
+
+static void rif_actor_message_destroy(rif_actor_message *message) {
+    if (message == NULL) return;
+    rif_condition_destroy(&message->condition);
+    rif_mutex_destroy(&message->mutex);
+    free(message->arguments);
+    free(message->method);
+    free(message);
+}
+
+static void rif_actor_finish_message(
+    rif_actor_message *message,
+    rif_value reply,
+    bool has_reply,
+    const char *error
+) {
+    rif_mutex_lock(&message->mutex);
+    if (error != NULL) {
+        (void)snprintf(message->error, sizeof(message->error), "%s", error);
+    } else if (has_reply) {
+        message->reply = reply;
+    }
+    message->done = true;
+    rif_condition_broadcast(&message->condition);
+    rif_mutex_unlock(&message->mutex);
+}
+
+static void rif_actor_dispatch(void *argument) {
+    rif_object *object = (rif_object *)argument;
+    if (object == NULL || object->kind != RIF_OBJECT_ACTOR || object->as.actor == NULL) return;
+    rif_actor_data *actor = object->as.actor;
+    rif_parallel_worker_active = true;
+    for (;;) {
+        rif_mutex_lock(&actor->mutex);
+        rif_actor_message *message = actor->head;
+        if (message == NULL) {
+            actor->busy = false;
+            rif_mutex_unlock(&actor->mutex);
+            break;
+        }
+        actor->head = message->next;
+        if (actor->head == NULL) actor->tail = NULL;
+        rif_mutex_unlock(&actor->mutex);
+
+        rif_value reply = rif_box_bool(false);
+        bool has_reply = false;
+        rif_parallel_worker_error[0] = '\0';
+        rif_world_read_lock();
+        int failed = setjmp(rif_parallel_worker_jump);
+        if (failed == 0) {
+            actor->handler(
+                object, message->method, message->arguments,
+                message->argument_count, &reply, &has_reply
+            );
+        }
+        rif_world_unlock();
+
+        if (failed != 0) {
+            rif_mutex_lock(&actor->mutex);
+            actor->failed = true;
+            (void)snprintf(actor->error, sizeof(actor->error), "%s", rif_parallel_worker_error);
+            rif_mutex_unlock(&actor->mutex);
+            rif_actor_finish_message(message, rif_box_bool(false), false, rif_parallel_worker_error);
+            rif_actor_message_destroy(message);
+
+            /* Fail every queued request consistently after actor failure. */
+            rif_mutex_lock(&actor->mutex);
+            rif_actor_message *pending = actor->head;
+            actor->head = actor->tail = NULL;
+            actor->busy = false;
+            rif_mutex_unlock(&actor->mutex);
+            while (pending != NULL) {
+                rif_actor_message *next = pending->next;
+                rif_actor_finish_message(pending, rif_box_bool(false), false, actor->error);
+                rif_actor_message_destroy(pending);
+                pending = next;
+            }
+            break;
+        }
+
+        rif_actor_finish_message(message, reply, has_reply, NULL);
+        if (!message->expects_reply) rif_actor_message_destroy(message);
+    }
+    rif_parallel_worker_active = false;
+}
+
+static void rif_actor_enqueue(
+    rif_object *object,
+    rif_actor_message *message
+) {
+    if (object == NULL || object->kind != RIF_OBJECT_ACTOR || object->as.actor == NULL) {
+        rif_fail("actor operation requires a valid Actor<T> reference");
+    }
+    rif_actor_data *actor = object->as.actor;
+    bool schedule = false;
+    rif_mutex_lock(&actor->mutex);
+    if (actor->failed) {
+        char detail[256];
+        (void)snprintf(detail, sizeof(detail), "%s", actor->error);
+        rif_mutex_unlock(&actor->mutex);
+        rif_actor_message_destroy(message);
+        char diagnostic[320];
+        (void)snprintf(diagnostic, sizeof(diagnostic), "Native actor has failed: %s", detail);
+        rif_fail(diagnostic);
+    }
+    size_t queued = 0;
+    for (rif_actor_message *item = actor->head; item != NULL; item = item->next) ++queued;
+    if (queued >= RIF_NATIVE_MAX_ACTOR_MAILBOX) {
+        rif_mutex_unlock(&actor->mutex);
+        rif_actor_message_destroy(message);
+        rif_fail_limit("native actor mailbox", RIF_NATIVE_MAX_ACTOR_MAILBOX);
+    }
+    if (actor->tail == NULL) actor->head = message;
+    else actor->tail->next = message;
+    actor->tail = message;
+    if (!actor->busy) {
+        actor->busy = true;
+        schedule = true;
+    }
+    rif_mutex_unlock(&actor->mutex);
+    if (schedule) rif_parallel_submit(rif_actor_dispatch, object);
+}
+
+static void rif_actor_send(
+    rif_object *object,
+    const char *method,
+    const rif_value *arguments,
+    size_t count
+) {
+    rif_actor_message *message = rif_actor_message_new(method, arguments, count, false);
+    rif_actor_enqueue(object, message);
+}
+
+static rif_value rif_actor_ask(
+    rif_object *object,
+    const char *method,
+    const rif_value *arguments,
+    size_t count
+) {
+    if (rif_parallel_worker_active) {
+        rif_fail("native actor handler cannot synchronously ask another actor; use send instead");
+    }
+    rif_actor_message *message = rif_actor_message_new(method, arguments, count, true);
+    rif_actor_enqueue(object, message);
+    rif_mutex_lock(&message->mutex);
+    while (!message->done) rif_condition_wait(&message->condition, &message->mutex);
+    char error[256];
+    (void)snprintf(error, sizeof(error), "%s", message->error);
+    rif_value reply = message->reply;
+    rif_mutex_unlock(&message->mutex);
+    rif_actor_message_destroy(message);
+    if (error[0] != '\0') {
+        char diagnostic[320];
+        (void)snprintf(diagnostic, sizeof(diagnostic), "Native actor message failed: %s", error);
+        rif_fail(diagnostic);
+    }
+    return reply;
 }
 
 static size_t rif_i_bit_length(const rif_bigint *value) {
@@ -2199,6 +2495,10 @@ static void rif_format_value(rif_string_builder *builder, rif_value value, size_
                 rif_sb_append(builder, ">");
             } else if (object->kind == RIF_OBJECT_TASK) {
                 rif_sb_append(builder, "<task>");
+            } else if (object->kind == RIF_OBJECT_ACTOR) {
+                rif_sb_append(builder, "<actor ");
+                rif_sb_append(builder, object->type_name);
+                rif_sb_append(builder, ">");
             } else {
                 rif_sb_append(builder, object->type_name);
                 rif_sb_append(builder, ".");

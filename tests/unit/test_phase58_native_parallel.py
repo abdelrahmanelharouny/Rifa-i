@@ -1,0 +1,229 @@
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+
+import pytest
+
+from rifai import Compiler
+from rifai.native import NativeBackendError, NativeBackendUnsupported, NativeCompiler, NativeFFICompiler
+
+
+def _has_native_compiler() -> bool:
+    configured = os.environ.get("CC")
+    return bool(configured and shutil.which(configured.split()[0])) or any(
+        shutil.which(name) for name in ("clang", "gcc", "cc")
+    )
+
+
+def _compile(source: str):
+    result = Compiler(optimize=False).compile(
+        source,
+        source_name="phase58-native-parallel.rif",
+    )
+    assert result.is_success, result.diagnostics
+    assert result.ir_module is not None
+    return result
+
+
+def _parallel_program(iterations: int = 400_000) -> str:
+    return f"""
+fn scale(value: float) -> float {{
+    return value * 2.0;
+}}
+
+task fn calculate(seed: float) -> bool {{
+    let index: float = 0.0;
+    let total: float = seed;
+    while (index < {float(iterations)}.0) {{
+        total = total + index;
+        index = index + 1.0;
+    }}
+    return scale(total) > seed;
+}}
+
+scope {{
+    let first: Task<bool> = spawn calculate(1.0);
+    let second: Task<bool> = spawn calculate(2.0);
+    let third: Task<bool> = spawn calculate(3.0);
+    let fourth: Task<bool> = spawn calculate(4.0);
+    print(await first);
+    print(await second);
+    print(await third);
+    print(await fourth);
+}}
+"""
+
+
+def _build_and_run(source: str, tmp_path: Path, **native_options):
+    compiled = _compile(source)
+    executable = tmp_path / ("phase58-native.exe" if os.name == "nt" else "phase58-native")
+    native = NativeCompiler(**native_options).compile(
+        compiled.ir_module,
+        executable,
+        optimization=0,
+    )
+    profile = tmp_path / "native-profile.json"
+    environment = os.environ.copy()
+    environment["RIFAI_NATIVE_PROFILE"] = str(profile)
+    completed = subprocess.run(
+        [str(native.executable_path)],
+        check=False,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        env=environment,
+        timeout=90,
+    )
+    return native, completed, profile
+
+
+@pytest.mark.skipif(not _has_native_compiler(), reason="Clang/GCC C compiler is not installed")
+def test_native_tasks_execute_on_multiple_workers_and_keep_gc_roots(tmp_path: Path):
+    _native, completed, profile_path = _build_and_run(
+        _parallel_program(),
+        tmp_path,
+        worker_count=4,
+        max_steps=10_000_000,
+        gc_threshold=1,
+        profile_runtime=True,
+    )
+
+    assert completed.returncode == 0, completed.stderr
+    assert completed.stdout.splitlines() == ["true", "true", "true", "true"]
+
+    profile = json.loads(profile_path.read_text(encoding="utf-8"))
+    summary = profile["summary"]
+    assert summary["configured_workers"] == 4
+    assert summary["parallel_tasks_completed"] == 4
+    assert summary["peak_parallel_workers"] >= 2
+
+
+@pytest.mark.skipif(not _has_native_compiler(), reason="Clang/GCC C compiler is not installed")
+def test_native_task_scope_joins_unawaited_children_and_cancel_is_non_interrupting(tmp_path: Path):
+    source = """
+task fn child() -> bool {
+    let index: float = 0.0;
+    let total: float = 0.0;
+    while (index < 200000.0) {
+        total = total + index;
+        index = index + 1.0;
+    }
+    return total > 0.0;
+}
+scope {
+    let first: Task<bool> = spawn child();
+    let second: Task<bool> = spawn child();
+    cancel second;
+}
+print("joined");
+"""
+    _native, completed, _profile = _build_and_run(
+        source, tmp_path, worker_count=3, max_steps=5_000_000
+    )
+    assert completed.returncode == 0, completed.stderr
+    assert completed.stdout.splitlines() == ["joined"]
+
+
+@pytest.mark.skipif(not _has_native_compiler(), reason="Clang/GCC C compiler is not installed")
+def test_native_task_failures_propagate_through_await(tmp_path: Path):
+    source = """
+task fn fail() -> float {
+    return 1.0 / 0.0;
+}
+scope {
+    let handle: Task<float> = spawn fail();
+    print(await handle);
+}
+"""
+    _native, completed, _profile = _build_and_run(
+        source, tmp_path, worker_count=2
+    )
+    assert completed.returncode == 70
+    assert "Native task failed" in completed.stderr
+
+
+def test_native_parallel_task_analysis_rejects_unsafe_operations_and_types():
+    invalid_sources = (
+        """
+task fn text() -> string { return "not sendable"; }
+scope { let handle: Task<string> = spawn text(); }
+""",
+        """
+task fn noisy() -> void { print("not parallel safe"); }
+scope { let handle: Task<void> = spawn noisy(); }
+""",
+        """
+task fn host_call(value: float) -> float { return sqrt(value); }
+scope { let handle: Task<float> = spawn host_call(4.0); }
+""",
+        """
+let shared: float = 0.0;
+task fn mutate() -> void { shared = shared + 1.0; }
+scope { let handle: Task<void> = spawn mutate(); }
+""",
+    )
+    for source in invalid_sources:
+        compiled = _compile(source)
+        with pytest.raises(NativeBackendUnsupported):
+            NativeCompiler().emit_c(compiled.ir_module)
+
+
+def test_native_ffi_rejects_task_bearing_modules():
+    compiled = _compile(
+        """
+task fn child(value: float) -> float { return value * 2.0; }
+scope {
+    let handle: Task<float> = spawn child(21.0);
+    print(await handle);
+}
+"""
+    )
+    with pytest.raises(NativeBackendUnsupported, match="serialized"):
+        NativeFFICompiler().header_text(compiled.ir_module)
+
+
+@pytest.mark.skipif(not _has_native_compiler(), reason="Clang/GCC C compiler is not installed")
+def test_native_parallel_tasks_pass_address_and_undefined_sanitizers(tmp_path: Path):
+    try:
+        _native, completed, _profile = _build_and_run(
+            _parallel_program(iterations=120_000),
+            tmp_path,
+            worker_count=4,
+            max_steps=5_000_000,
+            sanitizers=("address", "undefined"),
+        )
+    except NativeBackendError as exc:
+        pytest.skip(f"Address/UndefinedBehaviorSanitizer is not supported by this toolchain: {exc}")
+
+    assert completed.returncode == 0, completed.stderr
+    assert completed.stdout.splitlines() == ["true", "true", "true", "true"]
+    assert "ERROR: AddressSanitizer" not in completed.stderr
+    assert "runtime error:" not in completed.stderr
+
+
+@pytest.mark.skipif(
+    os.environ.get("RIFAI_RUN_TSAN") != "1",
+    reason="ThreadSanitizer is enabled in the dedicated native-sanitizer CI job",
+)
+def test_native_parallel_tasks_pass_thread_sanitizer(tmp_path: Path):
+    try:
+        _native, completed, _profile = _build_and_run(
+            _parallel_program(iterations=100_000),
+            tmp_path,
+            worker_count=4,
+            max_steps=5_000_000,
+            sanitizers=("thread",),
+        )
+    except NativeBackendError as exc:
+        pytest.skip(f"ThreadSanitizer is not supported by this compiler: {exc}")
+
+    if "ThreadSanitizer: unexpected memory mapping" in completed.stderr:
+        pytest.skip("This runner does not support the ThreadSanitizer shadow-memory layout.")
+    assert completed.returncode == 0, completed.stderr
+    assert completed.stdout.splitlines() == ["true", "true", "true", "true"]
+    assert "WARNING: ThreadSanitizer" not in completed.stderr

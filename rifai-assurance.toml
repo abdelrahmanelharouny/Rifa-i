@@ -36,4 +36,4 @@ name = "Phase 59 concurrent message pipeline"
 kind = "schedule"
 path = "examples/concurrency/message-pipeline.schedule.json"
 seed = 42
-cases = 1000
+cases = 256

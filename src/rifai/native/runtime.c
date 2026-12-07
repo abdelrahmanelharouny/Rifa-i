@@ -104,6 +104,9 @@
 #ifndef RIF_NATIVE_WORKER_COUNT
 #define RIF_NATIVE_WORKER_COUNT ((size_t)2)
 #endif
+#ifndef RIF_NATIVE_MAX_TASKS
+#define RIF_NATIVE_MAX_TASKS ((size_t)100000)
+#endif
 
 #if defined(_WIN32)
 typedef HANDLE rif_thread_t;
@@ -345,7 +348,7 @@ static atomic_size_t rif_peak_call_depth = 0;
 
 static void rif_profile_record(const char *function, size_t line) {
 #if RIF_NATIVE_PROFILE
-    if (function == NULL) return;
+    if (function == NULL || rif_parallel_worker_active) return;
     while (atomic_flag_test_and_set_explicit(&rif_profile_lock, memory_order_acquire)) { }
     uint64_t hash = UINT64_C(1469598103934665603);
     for (const unsigned char *cursor = (const unsigned char *)function; *cursor; ++cursor) {
@@ -1022,6 +1025,9 @@ static void rif_task_scope_enter(void) {
 static void rif_task_scope_register(rif_object *object) {
     rif_task_scope *scope = rif_task_scope_top;
     if (scope == NULL) rif_fail("native task spawn requires an active scope");
+    if (scope->count >= RIF_NATIVE_MAX_TASKS) {
+        rif_fail_limit("native task count", RIF_NATIVE_MAX_TASKS);
+    }
     if (scope->count == scope->capacity) {
         size_t next = scope->capacity == 0 ? 4 : scope->capacity * 2;
         if (next < scope->capacity || next > SIZE_MAX / sizeof(rif_object *)) {

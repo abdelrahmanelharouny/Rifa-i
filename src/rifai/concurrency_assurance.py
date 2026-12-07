@@ -1042,7 +1042,7 @@ def explore_schedules(
     if type(minimize) is not bool:
         raise ScheduleExplorationError("minimize must be a boolean.")
     shrink_budget = _bounded_int(minimize_budget, "minimize_budget", 0, 100_000)
-    run = _Exploration(scenario, seed, schedule_limit, state_limit, por, set(), set(), {}, set())
+    run = _Exploration(scenario, seed, schedule_limit, state_limit, por, set(), set(), {}, [], set())
     run.visit(_copy_state(scenario.initial_state), frozenset(), [], 0)
 
     first_failure = run.first_failure

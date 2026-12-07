@@ -244,6 +244,11 @@ class ScheduleOperation:
             values.add(self.target)
         if self.kind in {"send", "receive"} and self.queue:
             values.add(self.queue)
+        if self._when_tree is not None:
+            values.update(
+                node.id for node in ast.walk(self._when_tree)
+                if isinstance(node, ast.Name) and node.id not in {"len", "true", "false", "null"}
+            )
         return frozenset(values)
 
     @property
@@ -298,6 +303,7 @@ class ScheduleScenario:
         if not isinstance(initial, dict):
             raise ScheduleExplorationError("initial_state must be a JSON object.")
         _json_value(initial)
+        initial = json.loads(json.dumps(initial, ensure_ascii=False, allow_nan=False))
         for key in initial:
             _name(key, "initial_state key")
 
@@ -479,7 +485,7 @@ def _read_value(operation: ScheduleOperation, state: Mapping[str, Any]) -> Any:
         if operation.source not in state:
             raise ScheduleExplorationError(f"Operation {operation.operation_id!r} reads missing state {operation.source!r}.")
         return state[operation.source]
-    return operation.value
+    return json.loads(_canonical(operation.value))
 
 
 def _is_enabled(operation: ScheduleOperation, state: Mapping[str, Any]) -> bool:
@@ -505,7 +511,7 @@ def _apply(operation: ScheduleOperation, state: Mapping[str, Any]) -> dict[str, 
     updated = _copy_state(state)
     target = operation.target
     if operation.kind == "set":
-        updated[target or ""] = operation.value
+        updated[target or ""] = json.loads(_canonical(operation.value))
     elif operation.kind == "copy":
         if operation.source not in updated:
             raise ScheduleExplorationError(f"Operation {operation.operation_id!r} reads missing state {operation.source!r}.")

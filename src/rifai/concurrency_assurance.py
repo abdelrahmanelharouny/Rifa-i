@@ -722,7 +722,7 @@ def _replay_selected(
                 "operation": operation.operation_id,
                 "message": str(exc),
                 "state": _copy_state(state),
-                "schedule": list(schedule[:len(done)] + (operation_id,)),
+                "schedule": list(schedule[:len(done)]) + [operation_id],
             }
         done.add(operation_id)
         failure = _check_invariants(candidate, state, terminal=False)

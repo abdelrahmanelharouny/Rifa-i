@@ -73,6 +73,8 @@ _SUPPORTED_OPCODES = frozenset(
         Opcode.ARRAY_SET, Opcode.LENGTH, Opcode.ARRAY_PUSH, Opcode.ARRAY_POP,
         Opcode.STRUCT_NEW, Opcode.FIELD_GET, Opcode.FIELD_SET,
         Opcode.ENUM_NEW, Opcode.ENUM_NEW_PAYLOAD, Opcode.ENUM_IS, Opcode.ENUM_GET,
+        Opcode.TASK_SCOPE_ENTER, Opcode.TASK_SCOPE_EXIT, Opcode.TASK_SPAWN,
+        Opcode.TASK_AWAIT, Opcode.TASK_CANCEL,
     }
 )
 _NUMERIC_TYPES = frozenset({"int", "float"})
@@ -365,6 +367,8 @@ class NativeCompiler:
         gc_threshold: int = 512,
         gc_enabled: bool = True,
         profile_runtime: bool = False,
+        worker_count: int | None = None,
+        sanitizers: tuple[str, ...] = (),
     ) -> None:
         if type(compile_timeout) is not int or compile_timeout < 1:
             raise ValueError("compile_timeout must be a positive integer.")
@@ -374,6 +378,16 @@ class NativeCompiler:
             raise ValueError("gc_enabled must be a boolean.")
         if type(profile_runtime) is not bool:
             raise ValueError("profile_runtime must be a boolean.")
+        if worker_count is None:
+            worker_count = min(64, max(2, os.cpu_count() or 2))
+        if type(worker_count) is not int or not 1 <= worker_count <= 64:
+            raise ValueError("worker_count must be an integer between 1 and 64.")
+        if not isinstance(sanitizers, tuple) or any(
+            item not in {"address", "undefined", "thread"} for item in sanitizers
+        ) or len(set(sanitizers)) != len(sanitizers):
+            raise ValueError("sanitizers must be a tuple of unique address, undefined, and/or thread values.")
+        if "thread" in sanitizers and "address" in sanitizers:
+            raise ValueError("ThreadSanitizer cannot be combined with AddressSanitizer.")
         limits = {
             "max_steps": max_steps,
             "max_stack_depth": max_stack_depth,
@@ -426,6 +440,8 @@ class NativeCompiler:
         self.gc_threshold = gc_threshold
         self.gc_enabled = gc_enabled
         self.profile_runtime = profile_runtime
+        self.worker_count = worker_count
+        self.sanitizers = sanitizers
         for root in (
             self.capability_policy.file_read_root,
             self.capability_policy.file_write_root,
@@ -447,7 +463,7 @@ class NativeCompiler:
                 "Actor isolation and message dispatch are currently supported by the Python VM only; "
                 "native actor execution is reserved for a later runtime phase."
             )
-        if any(function.is_task for function in module.functions) or any(
+        has_tasks = any(function.is_task for function in module.functions) or any(
             operation.opcode in {
                 Opcode.TASK_SCOPE_ENTER, Opcode.TASK_SCOPE_EXIT,
                 Opcode.TASK_SPAWN, Opcode.TASK_AWAIT, Opcode.TASK_CANCEL,
@@ -455,11 +471,7 @@ class NativeCompiler:
             for function in (module.main, *module.functions)
             for block in function.blocks
             for operation in block.operations
-        ):
-            raise NativeBackendUnsupported(
-                "Structured concurrency is currently supported by the Python VM only; "
-                "native task execution is reserved for a later runtime phase."
-            )
+        )
         validation = IRVerifier().verify(module)
         if not validation.is_valid:
             raise NativeBackendError(
@@ -481,6 +493,13 @@ class NativeCompiler:
             function.name: self._analyze_function(module, function)
             for function in (module.main, *module.functions)
         }
+        task_names = {
+            function.name: f"rif_task_entry_{index}"
+            for index, function in enumerate(module.functions)
+            if function.is_task
+        }
+        if has_tasks:
+            self._validate_parallel_tasks(module, function_types)
         globals_: dict[str, str] = {}
         for function in (module.main, *module.functions):
             types = function_types[function.name]
@@ -536,6 +555,7 @@ class NativeCompiler:
             f"#define RIF_NATIVE_MAX_INTEGER_BITS ((size_t){self.max_integer_bits})",
             f"#define RIF_NATIVE_MAX_ARRAY_ITEMS ((size_t){self.max_array_items})",
             f"#define RIF_NATIVE_MAX_ALLOC_BYTES ((size_t){self.max_alloc_bytes})",
+            f"#define RIF_NATIVE_WORKER_COUNT ((size_t){self.worker_count})",
             f"#define RIF_NATIVE_GC_THRESHOLD ((size_t){self.gc_threshold})",
             f"#define RIF_NATIVE_GC_ENABLED {1 if self.gc_enabled else 0}",
             f"#define RIF_NATIVE_PROFILE {1 if self.profile_runtime else 0}",
@@ -569,6 +589,13 @@ class NativeCompiler:
             source.append("")
 
         for function in module.functions:
+            if function.is_task:
+                source.extend(self._emit_task_adapter(
+                    function, function_names[function.name]
+                ))
+                source.append("")
+
+        for function in module.functions:
             source.extend(self._emit_closure_adapter(
                 function, closure_names[function.name], function_names[function.name]
             ))
@@ -583,6 +610,7 @@ class NativeCompiler:
                     global_names,
                     function_names,
                     closure_names,
+                    task_names,
                     globals_,
                     is_main=False,
                 )
@@ -597,6 +625,7 @@ class NativeCompiler:
                 global_names,
                 function_names,
                 closure_names,
+                task_names,
                 globals_,
                 is_main=True,
             )
@@ -647,6 +676,10 @@ class NativeCompiler:
                 f"-O{optimization}",
                 "-Wall",
                 "-Wextra",
+                *(
+                    [f"-fsanitize={','.join(self.sanitizers)}", "-fno-omit-frame-pointer"]
+                    if self.sanitizers else []
+                ),
                 str(temporary_source),
                 "-o",
                 str(temporary_binary),
@@ -775,6 +808,140 @@ class NativeCompiler:
                 f"'{existing}' and '{type_name}'."
             )
         mapping[name] = normalized_type
+
+    def _validate_parallel_tasks(
+        self,
+        module: IRModule,
+        function_types: dict[str, _FunctionTypes],
+    ) -> None:
+        """Fail closed unless every task call graph is allocation- and effect-free."""
+        functions = {function.name: function for function in module.functions}
+        safe_types = {"float", "bool"}
+        safe_operations = {
+            Opcode.CONSTANT, Opcode.POP, Opcode.DUP,
+            Opcode.LOAD_LOCAL, Opcode.STORE_LOCAL,
+            Opcode.NEGATE, Opcode.NOT,
+            Opcode.ADD, Opcode.SUBTRACT, Opcode.MULTIPLY, Opcode.DIVIDE,
+            Opcode.EQUAL, Opcode.NOT_EQUAL, Opcode.LESS, Opcode.LESS_EQUAL,
+            Opcode.GREATER, Opcode.GREATER_EQUAL, Opcode.AND, Opcode.OR,
+            Opcode.CALL,
+        }
+        checked: set[str] = set()
+        pending = [item.name for item in module.functions if item.is_task]
+        while pending:
+            name = pending.pop()
+            if name in checked:
+                continue
+            function = functions.get(name)
+            if function is None:
+                raise NativeBackendUnsupported(
+                    f"Parallel task call graph references missing function '{name}'."
+                )
+            checked.add(name)
+            if function.capture_types:
+                raise NativeBackendUnsupported(
+                    f"Native parallel function '{name}' cannot capture values."
+                )
+            if function.effects:
+                raise NativeBackendUnsupported(
+                    f"Native parallel function '{name}' has side effects: {', '.join(function.effects)}."
+                )
+            if any(item not in safe_types for item in function.parameter_types):
+                raise NativeBackendUnsupported(
+                    f"Native parallel function '{name}' accepts only float and bool parameters."
+                )
+            if function.return_type not in safe_types | {"void"}:
+                raise NativeBackendUnsupported(
+                    f"Native parallel function '{name}' must return float, bool, or void."
+                )
+            types = function_types[name]
+            if any(item not in safe_types for item in types.locals.values()):
+                raise NativeBackendUnsupported(
+                    f"Native parallel function '{name}' has a local outside the float/bool subset."
+                )
+            if any(item not in safe_types for item in types.values.values()):
+                raise NativeBackendUnsupported(
+                    f"Native parallel function '{name}' creates a value outside the float/bool subset."
+                )
+            for block in function.blocks:
+                for operation in block.operations:
+                    if operation.opcode not in safe_operations:
+                        raise NativeBackendUnsupported(
+                            f"Native parallel function '{name}' uses {operation.opcode.value}; "
+                            "parallel tasks currently permit only allocation-free float/bool computation."
+                        )
+                    if operation.opcode is Opcode.CONSTANT:
+                        value = module.constants[operation.operand]
+                        if type(value) not in (float, bool):
+                            raise NativeBackendUnsupported(
+                                f"Native parallel function '{name}' uses a non-float/bool constant."
+                            )
+                    elif operation.opcode is Opcode.CALL:
+                        target_name = str(operation.operand)
+                        target = functions.get(target_name)
+                        if target is None:
+                            raise NativeBackendUnsupported(
+                                f"Native parallel function '{name}' calls host or builtin function "
+                                f"'{target_name}', which is not allowed."
+                            )
+                        if target.is_task:
+                            raise NativeBackendUnsupported(
+                                f"Native parallel function '{name}' cannot call another task directly."
+                            )
+                        pending.append(target_name)
+                    for value_id in operation.inputs:
+                        if types.values.get(value_id) not in safe_types:
+                            raise NativeBackendUnsupported(
+                                f"Native parallel function '{name}' passes a non-float/bool value."
+                            )
+        for function in (module.main, *module.functions):
+            types = function_types[function.name]
+            for block in function.blocks:
+                for operation in block.operations:
+                    if operation.opcode is Opcode.TASK_SPAWN:
+                        target = functions.get(str(operation.operand))
+                        if target is None or not target.is_task:
+                            raise NativeBackendUnsupported(
+                                "TASK_SPAWN must target a verified native task function."
+                            )
+                        if len(operation.inputs) != len(target.parameter_types):
+                            raise NativeBackendUnsupported(
+                                f"Native task spawn for '{target.name}' has invalid arity."
+                            )
+                        if any(
+                            types.values.get(value_id) != expected
+                            for value_id, expected in zip(operation.inputs, target.parameter_types)
+                        ):
+                            raise NativeBackendUnsupported(
+                                f"Native task spawn for '{target.name}' has incompatible arguments."
+                            )
+                        result_type = target.return_type
+                        if result_type not in safe_types | {"void"}:
+                            raise NativeBackendUnsupported(
+                                f"Native task '{target.name}' has an unsupported result type."
+                            )
+
+    @staticmethod
+    def _emit_task_adapter(function: IRFunction, function_name: str) -> list[str]:
+        parameters = []
+        for index, type_name in enumerate(function.parameter_types):
+            unbox = "rif_value_float" if type_name == "float" else "rif_value_bool"
+            c_type = "double" if type_name == "float" else "bool"
+            parameters.append(f"{c_type} arg{index} = {unbox}(rif_arguments[{index}]);")
+        call = f"{function_name}({', '.join(f'arg{i}' for i in range(len(parameters)))})"
+        lines = [
+            f"static void {function_name.replace('rif_fn_', 'rif_task_entry_')}(rif_object *rif_task) {{",
+            "    const rif_value *rif_arguments = rif_task_arguments(rif_task);",
+            *[f"    {line}" for line in parameters],
+        ]
+        if function.return_type == "void":
+            lines.append(f"    (void){call};")
+            lines.append("    rif_task_complete(rif_task, rif_box_bool(false));")
+        else:
+            lines.append(f"    {_c_type(function.return_type)} rif_result = {call};")
+            lines.append("    rif_task_complete(rif_task, " + _box_expression(function.return_type, "rif_result") + ");")
+        lines.append("}")
+        return lines
 
     def _analyze_function(
         self,
@@ -1295,6 +1462,7 @@ class NativeCompiler:
         globals_: dict[str, str],
         function_names: dict[str, str],
         closure_names: dict[str, str],
+        task_names: dict[str, str],
         global_types: dict[str, str],
         *,
         is_main: bool,
@@ -1463,6 +1631,7 @@ class NativeCompiler:
                         globals_,
                         function_names,
                         closure_names,
+                        task_names,
                     )
                 )
             term = block.terminator
@@ -1588,6 +1757,7 @@ class NativeCompiler:
         globals_: dict[str, str],
         function_names: dict[str, str],
         closure_names: dict[str, str],
+        task_names: dict[str, str],
     ) -> list[str]:
         opcode = operation.opcode
         inputs = operation.inputs
@@ -1829,6 +1999,35 @@ class NativeCompiler:
             enum_name, variant, index_text, payload_type = str(operation.operand).split("|", 3)
             expression = f"rif_enum_get(v{inputs[0]}, {_c_string(enum_name)}, {_c_string(variant)}, {int(index_text)})"
             return [f"v{output_id} = {_unbox_expression(payload_type, expression)};"]
+
+        if opcode is Opcode.TASK_SCOPE_ENTER:
+            return ["rif_task_scope_enter();"]
+        if opcode is Opcode.TASK_SCOPE_EXIT:
+            return ["rif_task_scope_exit();"]
+        if opcode is Opcode.TASK_SPAWN:
+            target = str(operation.operand)
+            entry = task_names.get(target)
+            if entry is None:
+                raise NativeBackendUnsupported(f"Native task target '{target}' is not supported.")
+            arguments = [
+                _box_expression(value_types[value_id], f"v{value_id}")
+                for value_id in inputs
+            ]
+            values = f"(const rif_value[]){{{', '.join(arguments)}}}" if arguments else "NULL"
+            result_type = output_type[5:-1]
+            return [
+                f'v{output_id} = rif_task_spawn({entry}, {values}, {len(arguments)}, {_c_string(result_type)});'
+            ]
+        if opcode is Opcode.TASK_AWAIT:
+            handle = f"v{inputs[0]}"
+            if output_id is None:
+                return [f"rif_task_wait({handle});"]
+            return [
+                f"rif_task_wait({handle});",
+                f"v{output_id} = {_unbox_expression(output_type or '', f'rif_task_result({handle})')};",
+            ]
+        if opcode is Opcode.TASK_CANCEL:
+            return [f"rif_task_cancel(v{inputs[0]});"]
 
         if opcode is Opcode.MAKE_CLOSURE:
             target = str(operation.operand)

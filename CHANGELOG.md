@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.59.0 — Phase 58: Native Parallel Execution
+
+- Added a native C11 worker pool using POSIX threads on Linux/macOS and Win32 threads on Windows, with bounded worker count, synchronized job publication, draining shutdown, and worker activity metrics.
+- Added Native lowering and execution for structured task scopes, spawn, await, and cancel. Each scope joins all children; task results and worker failures are synchronized and propagated deterministically in scope order.
+- Enabled only statically verified allocation-free float/bool task call graphs with no captures, mutable globals, I/O, built-ins, external C calls, closures, aggregate values, or nested task operations. Unsupported task graphs fail closed rather than sharing the process-global managed heap unsafely.
+- Made native call-frame roots, source coordinates, instruction counters, and task-scope stacks thread-local. Managed allocation and mark-and-sweep remain owned by the main runtime thread; worker safe points never invoke the collector. Scope-owned task handles remain explicit GC roots until joined.
+- Added task result/error synchronization, queued cancellation, per-task failure trapping, POSIX/Win32 mutex and condition-variable abstractions, and concurrent execution profiling metrics.
+- Serialized exported Native FFI calls using a process-wide atomic gate. Native FFI modules reject task/actor bytecode, and NativeInterop modules with external bindings reject parallel task graphs.
+- Added NativeCompiler(worker_count=..., sanitizers=...), native parallel regression tests, threaded FFI tests, and AddressSanitizer/UndefinedBehaviorSanitizer/ThreadSanitizer CI coverage where the toolchain supports them.
+- Native Actor opcodes and mailbox execution remain explicitly unsupported in the Native C11 backend; the ActorSystem remains a serialized Python VM runtime. This phase does not claim a general concurrent mark-and-sweep heap or arbitrary shared-object transfer across Workers.
+- Preserved source syntax, Bytecode v11, Native ABI v1, and FFI ABI v1.
+
+
 ## 0.58.0 — Phase 57: Deterministic Record & Replay
 
 - Added versioned `rifai-event-trace` v1 JSON traces with canonical encoding, ordered logical events, SHA-256 per-event checksum chaining, root integrity checks, strict sequence validation, duplicate-key rejection, and bounded trace/event sizes.

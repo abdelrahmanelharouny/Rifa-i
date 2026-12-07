@@ -122,7 +122,8 @@ typedef SRWLOCK rif_rwlock_t;
 static rif_rwlock_t rif_heap_world_lock = SRWLOCK_INIT;
 static void rif_world_read_lock(void) { AcquireSRWLockShared(&rif_heap_world_lock); }
 static void rif_world_write_lock(void) { AcquireSRWLockExclusive(&rif_heap_world_lock); }
-static void rif_world_unlock(void) { ReleaseSRWLockExclusive(&rif_heap_world_lock); }
+static void rif_world_read_unlock(void) { ReleaseSRWLockShared(&rif_heap_world_lock); }
+static void rif_world_write_unlock(void) { ReleaseSRWLockExclusive(&rif_heap_world_lock); }
 static void rif_mutex_init(rif_mutex_t *mutex) { InitializeCriticalSection(mutex); }
 static void rif_mutex_destroy(rif_mutex_t *mutex) { DeleteCriticalSection(mutex); }
 static void rif_mutex_lock(rif_mutex_t *mutex) { EnterCriticalSection(mutex); }
@@ -142,7 +143,8 @@ typedef pthread_rwlock_t rif_rwlock_t;
 static rif_rwlock_t rif_heap_world_lock = PTHREAD_RWLOCK_INITIALIZER;
 static void rif_world_read_lock(void) { (void)pthread_rwlock_rdlock(&rif_heap_world_lock); }
 static void rif_world_write_lock(void) { (void)pthread_rwlock_wrlock(&rif_heap_world_lock); }
-static void rif_world_unlock(void) { (void)pthread_rwlock_unlock(&rif_heap_world_lock); }
+static void rif_world_read_unlock(void) { (void)pthread_rwlock_unlock(&rif_heap_world_lock); }
+static void rif_world_write_unlock(void) { (void)pthread_rwlock_unlock(&rif_heap_world_lock); }
 static void rif_mutex_init(rif_mutex_t *mutex) { (void)pthread_mutex_init(mutex, NULL); }
 static void rif_mutex_destroy(rif_mutex_t *mutex) { (void)pthread_mutex_destroy(mutex); }
 static void rif_mutex_lock(rif_mutex_t *mutex) { (void)pthread_mutex_lock(mutex); }
@@ -615,7 +617,7 @@ static void rif_gc_collect(void) {
     rif_world_write_lock();
     if (rif_allocation_count == 0) {
         rif_allocations_since_gc = 0;
-        rif_world_unlock();
+        rif_world_write_unlock();
         return;
     }
     qsort(
@@ -746,7 +748,7 @@ static void rif_gc_collect(void) {
     rif_allocated_bytes = live_bytes;
     rif_allocations_since_gc = 0;
     ++rif_profile_gc_runs;
-    rif_world_unlock();
+    rif_world_write_unlock();
 #endif
 }
 
@@ -1333,7 +1335,7 @@ static void rif_actor_dispatch(void *argument) {
                 message->argument_count, &reply, &has_reply
             );
         }
-        rif_world_unlock();
+        rif_world_read_unlock();
 
         if (failed != 0) {
             rif_mutex_lock(&actor->mutex);

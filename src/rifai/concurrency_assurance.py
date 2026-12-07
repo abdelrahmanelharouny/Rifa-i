@@ -980,17 +980,6 @@ def _shrink_failure(
 
     if not schedule:
         return schedule, blocked, 0
-    observed: set[str] = set()
-    for invariant in scenario.invariants:
-        observed.update(
-            node.id for node in ast.walk(invariant._tree)
-            if isinstance(node, ast.Name) and node.id not in {"len", "true", "false", "null"}
-        )
-    protected = {
-        operation.operation_id
-        for operation in scenario.operations
-        if (operation.reads | operation.writes).intersection(observed)
-    }
     attempts = 0
     granularity = 2
     current = schedule[:]

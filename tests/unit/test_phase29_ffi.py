@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import ctypes
+import os
+from pathlib import Path
 import shutil
 
 import pytest
@@ -30,10 +32,26 @@ def _build(source: str, tmp_path):
     compilation = Compiler().compile(source, source_name="ffi-test.rif")
     assert compilation.is_success, compilation.diagnostics
     assert compilation.ir_module is not None
+    library_name = "rifai_ffi.dll" if os.name == "nt" else "librifai_ffi.so"
     result = NativeFFICompiler().compile_shared_library(
-        compilation.ir_module, tmp_path / "librifai_ffi.so"
+        compilation.ir_module, tmp_path / library_name
     )
-    library = ctypes.CDLL(str(result.library_path))
+    # A MinGW DLL may depend on runtime DLLs located beside gcc.exe.
+    # Add that toolchain directory only while Windows loads the shared module.
+    dll_directory = None
+    if os.name == "nt" and hasattr(os, "add_dll_directory"):
+        configured = os.environ.get("CC")
+        compiler_name = configured.split()[0] if configured and configured.split() else "gcc"
+        compiler_path = shutil.which(compiler_name)
+        if compiler_path is not None:
+            dll_directory = os.add_dll_directory(
+                str(Path(compiler_path).resolve().parent)
+            )
+    try:
+        library = ctypes.CDLL(str(result.library_path))
+    finally:
+        if dll_directory is not None:
+            dll_directory.close()
     return result, library
 
 
@@ -90,6 +108,33 @@ fn divide(value: int) -> int { return 10 % value; }
     status, output = _call(library, "too_big", [])
     assert status == 4  # RIFAI_E_RANGE
 
+    # The exported ABI serializes access to the process-global native Runtime
+    # State. Exercise the same entry point from independent host threads.
+    from concurrent.futures import ThreadPoolExecutor
+
+    concurrent_add = getattr(library, NativeFFICompiler._symbol("add"))
+    concurrent_add.argtypes = [
+        ctypes.POINTER(_Value),
+        ctypes.c_size_t,
+        ctypes.POINTER(_Value),
+    ]
+    concurrent_add.restype = ctypes.c_int32
+
+    def add_from_host_thread(value: int) -> int:
+        first, second = _Value(), _Value()
+        first.kind, first.as_.integer = 1, value
+        second.kind, second.as_.integer = 1, 100
+        array_type = _Value * 2
+        arguments = array_type(first, second)
+        output_value = _Value()
+        status_code = concurrent_add(arguments, 2, ctypes.byref(output_value))
+        assert status_code == 0
+        return output_value.as_.integer
+
+    with ThreadPoolExecutor(max_workers=8) as executor:
+        results = list(executor.map(add_from_host_thread, range(64)))
+    assert results == [value + 100 for value in range(64)]
+
     zero = _Value()
     zero.kind, zero.as_.integer = 1, 0
     status, output = _call(library, "divide", [zero])
@@ -136,21 +181,32 @@ def test_rifai_can_bind_a_typed_function_to_an_external_c_symbol(tmp_path):
     )
     generated = tmp_path / "program.c"
     helper = tmp_path / "host.c"
-    executable = tmp_path / "program"
+    executable = tmp_path / ("program.exe" if os.name == "nt" else "program")
     generated.write_text(source, encoding="utf-8")
     helper.write_text(
         "#include <stdint.h>\n"
         "int64_t host_abs_impl(int64_t value) { return value < 0 ? -value : value; }\n",
         encoding="utf-8",
     )
-    compiler = next(
-        (shutil.which(name) for name in ("clang", "gcc", "cc") if shutil.which(name)),
-        None,
+    configured = os.environ.get("CC")
+    compiler = (
+        shutil.which(configured.split()[0])
+        if configured and configured.split()
+        else None
     )
+    if compiler is None:
+        compiler = next(
+            (shutil.which(name) for name in ("clang", "gcc", "cc") if shutil.which(name)),
+            None,
+        )
     if compiler is None:
         pytest.skip("Clang/GCC C compiler is not installed")
     built = subprocess.run(
-        [compiler, "-std=c11", "-O0", str(generated), str(helper), "-lm", "-o", str(executable)],
+        [
+            compiler, "-std=c11", "-O0", str(generated), str(helper),
+            *(["-lm"] if os.name != "nt" else []),
+            "-o", str(executable),
+        ],
         check=False, capture_output=True, text=True, encoding="utf-8",
     )
     assert built.returncode == 0, built.stderr

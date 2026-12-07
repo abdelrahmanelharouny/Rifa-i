@@ -136,6 +136,9 @@ def _operation_type(
         return "float" if types[0] in ("int", "float") and types[0] == types[1] else None
     if opcode in _BINARY:
         return types[0] if types[0] == types[1] else None
+    if opcode is Opcode.TASK_SPAWN:
+        target = functions.get(instruction.operand)
+        return None if target is None else f"Task<{target.return_type}>"
     if opcode is Opcode.MAKE_CLOSURE:
         target = functions.get(instruction.operand)
         if target is None:

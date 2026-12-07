@@ -46,6 +46,19 @@ class NativeFFICompiler:
     def _validate(module: IRModule) -> None:
         if not isinstance(module, IRModule):
             raise TypeError("module must be an IRModule.")
+        if any(function.is_task for function in module.functions) or any(
+            operation.opcode in {
+                Opcode.TASK_SCOPE_ENTER, Opcode.TASK_SCOPE_EXIT,
+                Opcode.TASK_SPAWN, Opcode.TASK_AWAIT, Opcode.TASK_CANCEL,
+                Opcode.ACTOR_NEW, Opcode.ACTOR_SEND, Opcode.ACTOR_ASK,
+            }
+            for function in (module.main, *module.functions)
+            for block in function.blocks
+            for operation in block.operations
+        ):
+            raise NativeBackendUnsupported(
+                "The process-global C FFI runtime is serialized and cannot be combined with native tasks or actors."
+            )
         # Generated native globals are initialized by main(). A shared library
         # does not execute main(), so exposing functions that read/write globals
         # would expose uninitialized process-global state.
@@ -149,14 +162,15 @@ class NativeFFICompiler:
                 "    const rifai_ffi_value *args, size_t argc, rifai_ffi_value *out) {",
                 "    if (out == NULL) return RIFAI_E_ARGUMENT;",
                 "    out->kind = RIFAI_VALUE_INVALID;",
-                f"    if (argc != {len(function.parameter_types)}u) return RIFAI_E_ARITY;",
-                "    if (argc != 0u && args == NULL) return RIFAI_E_ARGUMENT;",
+                "    while (atomic_flag_test_and_set_explicit(&rif_ffi_lock, memory_order_acquire)) { }",
+                f"    if (argc != {len(function.parameter_types)}u) {{ atomic_flag_clear_explicit(&rif_ffi_lock, memory_order_release); return RIFAI_E_ARITY; }}",
+                "    if (argc != 0u && args == NULL) { atomic_flag_clear_explicit(&rif_ffi_lock, memory_order_release); return RIFAI_E_ARGUMENT; }",
             ])
             for arg_index, type_name in enumerate(function.parameter_types):
                 expected = {"int": 1, "float": 2, "bool": 3, "string": 4}[type_name]
-                lines.append(f"    if (args[{arg_index}].kind != {expected}) return RIFAI_E_TYPE;")
+                lines.append(f"    if (args[{arg_index}].kind != {expected}) {{ atomic_flag_clear_explicit(&rif_ffi_lock, memory_order_release); return RIFAI_E_TYPE; }}")
                 if type_name == "string":
-                    lines.append(f"    if (args[{arg_index}].as.string == NULL) return RIFAI_E_ARGUMENT;")
+                    lines.append(f"    if (args[{arg_index}].as.string == NULL) {{ atomic_flag_clear_explicit(&rif_ffi_lock, memory_order_release); return RIFAI_E_ARGUMENT; }}")
             lines.extend([
                 "    rif_executed_steps = 0;",
                 "    rif_ffi_jump_active = true;",
@@ -165,6 +179,7 @@ class NativeFFICompiler:
                 "        rif_root_top = NULL; rif_call_depth = 0;",
                 "        rif_active_stack_slots = 0; rif_executed_steps = 0;",
                 "        out->kind = RIFAI_VALUE_INVALID;",
+                "        atomic_flag_clear_explicit(&rif_ffi_lock, memory_order_release);",
                 "        return RIFAI_E_RUNTIME;",
                 "    }",
             ])
@@ -194,7 +209,7 @@ class NativeFFICompiler:
                         "    errno = 0; char *rif_ffi_end = NULL;",
                         "    long long rif_ffi_integer = strtoll(rif_ffi_decimal, &rif_ffi_end, 10);",
                         "    if (errno == ERANGE || rif_ffi_end == rif_ffi_decimal || *rif_ffi_end != '\\0') {",
-                        "        rif_ffi_jump_active = false; out->kind = RIFAI_VALUE_INVALID; return RIFAI_E_RANGE;",
+                        "        rif_ffi_jump_active = false; out->kind = RIFAI_VALUE_INVALID; atomic_flag_clear_explicit(&rif_ffi_lock, memory_order_release); return RIFAI_E_RANGE;",
                         "    }",
                         "    out->as.integer = (int64_t)rif_ffi_integer; out->kind = RIFAI_VALUE_INT;",
                     ])
@@ -206,16 +221,24 @@ class NativeFFICompiler:
                     lines.extend([
                         "    size_t rif_ffi_length = strlen(rif_ffi_result);",
                         "    char *rif_ffi_copy = (char *)malloc(rif_ffi_length + 1u);",
-                        "    if (rif_ffi_copy == NULL) { rif_ffi_jump_active = false; return RIFAI_E_MEMORY; }",
+                        "    if (rif_ffi_copy == NULL) { rif_ffi_jump_active = false; atomic_flag_clear_explicit(&rif_ffi_lock, memory_order_release); return RIFAI_E_MEMORY; }",
                         "    memcpy(rif_ffi_copy, rif_ffi_result, rif_ffi_length + 1u);",
                         "    out->as.string = rif_ffi_copy; out->kind = RIFAI_VALUE_STRING;",
                     ])
-            lines.extend(["    rif_ffi_jump_active = false;", "    return RIFAI_OK;", "}"])
+            lines.extend([
+                "    rif_ffi_jump_active = false;",
+                "    atomic_flag_clear_explicit(&rif_ffi_lock, memory_order_release);",
+                "    return RIFAI_OK;",
+                "}",
+            ])
         return "\n".join(lines) + "\n"
 
     @staticmethod
     def _prepare_source(source: str) -> str:
-        source = "#include <setjmp.h>\n" + source
+        # runtime.c defines its POSIX feature-test macros before all system
+        # headers. Prepending an include here would make pthread_rwlock_t
+        # unavailable on strict C11 toolchains, so rely on runtime.c's own
+        # ordered <setjmp.h> include instead.
         marker = "static void rif_fail(const char *message) {"
         start = source.find(marker)
         if start < 0:
@@ -259,6 +282,14 @@ class NativeFFICompiler:
             shared_flags = ["-dynamiclib"]
         else:
             shared_flags = ["-shared"] + ([] if os.name == "nt" else ["-fPIC"])
+        # MinGW-built DLLs otherwise commonly depend on libgcc_s_seh-1.dll.
+        # Keep the C ABI library self-contained when the selected Windows
+        # toolchain is GCC; Clang/MSVC toolchains retain their native defaults.
+        windows_runtime_flags = (
+            ["-static-libgcc"]
+            if os.name == "nt" and "gcc" in Path(compiler_command[0]).name.lower()
+            else []
+        )
         with tempfile.TemporaryDirectory(prefix=".rifai-ffi-", dir=str(output.parent.resolve())) as temp:
             temp_dir = Path(temp)
             source_path = temp_dir / "rifai_ffi.c"
@@ -266,6 +297,8 @@ class NativeFFICompiler:
             source_path.write_text(source, encoding="utf-8", newline="\n")
             command = [
                 *compiler_command, "-std=c11", f"-O{optimization}", "-Wall", "-Wextra",
+                *(["-pthread"] if os.name != "nt" else []),
+                *windows_runtime_flags,
                 *shared_flags, str(source_path), "-o", str(binary_path), "-lm",
             ]
             try:
@@ -438,6 +471,21 @@ class NativeInteropCompiler(NativeCompiler):
         return prototype + "\n" + "\n".join(lines)
 
     def emit_c(self, module: IRModule) -> str:
+        has_parallel_runtime = any(function.is_task for function in module.functions) or any(
+            operation.opcode in {
+                Opcode.TASK_SCOPE_ENTER, Opcode.TASK_SCOPE_EXIT,
+                Opcode.TASK_SPAWN, Opcode.TASK_AWAIT, Opcode.TASK_CANCEL,
+                Opcode.ACTOR_NEW, Opcode.ACTOR_SEND, Opcode.ACTOR_ASK,
+            }
+            for function in (module.main, *module.functions)
+            for block in function.blocks
+            for operation in block.operations
+        )
+        if has_parallel_runtime and self.external_functions:
+            raise NativeBackendUnsupported(
+                "External C symbols cannot be invoked from native task or actor workers; "
+                "the shared Runtime State remains serialized."
+            )
         source = super().emit_c(module)
         if not self.external_functions:
             return source

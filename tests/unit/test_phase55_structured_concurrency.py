@@ -355,7 +355,7 @@ scope {
         VirtualMachine().execute(forged)
 
 
-def test_native_backend_rejects_task_programs_with_explicit_boundary() -> None:
+def test_native_backend_rejects_non_scalar_task_programs_with_explicit_boundary() -> None:
     compiled = _compile(
         """
 task fn child() -> int { return 1; }
@@ -366,5 +366,5 @@ scope {
 """
     )
 
-    with pytest.raises(NativeBackendUnsupported, match="Python VM only"):
+    with pytest.raises(NativeBackendUnsupported, match="float, bool, or void"):
         NativeCompiler().emit_c(compiled.ir_module)

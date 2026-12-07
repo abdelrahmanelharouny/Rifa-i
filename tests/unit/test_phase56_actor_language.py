@@ -303,7 +303,27 @@ print(ask counter.current());
     assert any("unknown actor" in item.message.lower() for item in validation.diagnostics)
 
 
-def test_native_backend_rejects_actor_bytecode_ir_with_an_explicit_boundary() -> None:
+def test_native_backend_accepts_scalar_actor_ir_with_an_explicit_safe_subset() -> None:
+    compiled = _compile(
+        """
+actor Counter {
+    state value: float = 0.0;
+    fn add(self: Self, amount: float) -> float {
+        self.value = self.value + amount;
+        return self.value;
+    }
+}
+let counter = spawn Counter();
+print(ask counter.add(2.0));
+"""
+    )
+    generated = NativeCompiler(worker_count=2).emit_c(compiled.ir_module)
+    assert "rif_actor_handler_0" in generated
+    assert "rif_actor_ask" in generated
+    assert "rif_actor_drain_all" in generated
+
+
+def test_native_backend_rejects_non_scalar_actor_state_and_messages() -> None:
     compiled = _compile(
         """
 actor Counter {
@@ -314,7 +334,7 @@ let counter = spawn Counter();
 print(ask counter.current());
 """
     )
-    with pytest.raises(NativeBackendUnsupported, match="actor"):
+    with pytest.raises(NativeBackendUnsupported, match="float/bool state fields"):
         NativeCompiler().emit_c(compiled.ir_module)
 
 

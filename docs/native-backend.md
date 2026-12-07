@@ -40,6 +40,9 @@ after a successful temporary build.
   Unicode-code-point-aware `substring` and `len`.
 - Sandboxed file built-ins: `read_text`, `write_text`, and `file_exists`,
   when the file capability is explicitly enabled.
+- Native structured tasks over statically verified allocation-free float/bool
+  call graphs, with a native worker pool, spawn, await, cancel, and lexical
+  scope joins (Phase 58).
 
 The generated program uses direct C functions, typed locals, native branches,
 and reference objects. There is no bytecode dispatch loop. The complete C
@@ -204,16 +207,19 @@ within each backend; they are not cross-backend wall-clock or byte-for-byte
 equivalence guarantees.
 
 The source compiler currently emits bytecode format v11; its serializer,
-verifier, Python VM, debugger, and default `rifai compile` / `rifai run`
-workflows form the reference execution contract. The native target compiles a
-verified subset of the same typed IR directly to C11; it does not execute the
-Python VM bytecode container. The Phase 32 closure metadata and operations are
-supported by the native target. Phase 55 task-bearing IR and Phase 56
-actor-bearing IR are explicitly rejected with `NativeBackendUnsupported`;
-they are not emitted as sequential code and do not silently fall back to VM
-execution. Traits, associated types, Result propagation, and Iterator loops
+verifier, Python VM, debugger, and default rifai compile / rifai run workflows
+form the reference execution contract. The native target compiles a verified
+subset of the same typed IR directly to C11; it does not execute the Python VM
+bytecode container. The Phase 32 closure metadata and operations are supported
+by the native target. Phase 58 adds native structured tasks only for
+allocation-free float/bool task call graphs with no captures, effects, globals,
+I/O, built-ins, external C calls, closures, aggregate values, or nested task
+operations. Other task-bearing IR is rejected with NativeBackendUnsupported;
+it is never silently emitted as sequential code or run through the VM. Native
+Actor opcodes remain rejected and execute only through the Python VM
+ActorSystem. Traits, associated types, Result propagation, and Iterator loops
 are resolved before IR generation and therefore do not add runtime bytecode
-operations. Native compilation is opt-in through `rifai native`.
+operations. Native compilation is opt-in through rifai native.
 
 ## API errors
 
@@ -235,8 +241,10 @@ arbitrary precision. C input strings are borrowed UTF-8; strings returned to
 C are copied and must be released with rifai_string_free. Strings returned
 from external C functions must remain valid while Rifa'i uses them. Stateful
 exports and aggregate ABI values are not supported in ABI v1. Runtime traps
-crossing the C-to-Rifa'i boundary are reported as status codes. FFI calls are
-serialized because the native runtime state is process-global.
+crossing the C-to-Rifa'i boundary are reported as status codes. FFI calls are serialized by a process-wide atomic gate because the native
+runtime state, allocator, and trap boundary are process-global. FFI exports
+reject task- and actor-bearing modules. NativeInterop external bindings are
+also rejected when a module has a parallel task graph.
 
 See docs/phase29-report.md for complete examples and the ABI contract.
 
@@ -272,6 +280,40 @@ described above. Unsupported native operations fail explicitly with
 `NativeBackendUnsupported`; the native target never falls back to the VM.
 
 
-## Structured concurrency boundary (Phase 55)
+## Native parallel task boundary (Phase 58)
 
-The language frontend and Python VM support task fn, scope, spawn, await, and cancel. The Native C11 backend deliberately does not accept task-bearing IR in Phase 55. It raises NativeBackendUnsupported with an explicit explanation before emitting C. This avoids representing a structured task program as an ordinary function call with different lifetime or failure semantics. Native scheduling and any future parallel execution require a separate runtime design and compatibility phase; no Native ABI change is made here.
+The Native C11 backend now runs eligible task fn bodies on a real worker pool.
+The default worker count is selected from the build host CPU count and capped
+at 64; NativeCompiler(worker_count=N) configures it explicitly.
+
+Eligibility is intentionally narrow and checked over the complete transitive
+call graph: task parameters, locals, intermediate values, arguments, and
+non-void results must be float or bool; functions may not capture values,
+use effects or globals, perform I/O, call built-ins or external C symbols,
+create closures or aggregates, allocate managed heap values, or spawn nested
+tasks. This restriction is what makes parallel execution safe with the current
+process-global native heap: workers carry no managed pointers and cannot
+allocate. Any unsupported graph fails before C emission.
+
+Each lexical task scope owns its handles as GC roots until all children have
+joined. The main runtime thread remains the sole owner of the allocation
+registry and mark-and-sweep collection. Worker safe points do not invoke GC;
+the collector may run on the owning thread while scalar-only workers execute.
+Task inputs become immutable when submitted; task status, result, cancellation,
+and error state are published under per-task mutexes and condition variables.
+await joins a task; scope exit joins all children in spawn order and reports
+the first failure in that deterministic order. Cancellation prevents a queued
+task from starting but does not interrupt a task already running.
+
+The runtime uses POSIX threads on Linux/macOS and Win32 threads on Windows.
+NativeCompiler(sanitizers=("address", "undefined")) enables AddressSanitizer
+and UndefinedBehaviorSanitizer; sanitizers=("thread",) enables ThreadSanitizer
+when supported by the compiler/platform. ThreadSanitizer cannot be combined
+with AddressSanitizer.
+
+Native Actors are supported for the restricted float/bool contract documented
+in docs/native-parallel-execution.md. Each mailbox is FIFO and serial per
+actor, while different actor mailboxes can run on different workers. The Python
+VM ActorSystem retains its broader Sendable/copy-isolated runtime. Native FFI
+exports are serialized and cannot be combined with task/actor IR. The native
+Task/Actor runtime keeps the existing Native ABI v1 and bytecode v11 unchanged.

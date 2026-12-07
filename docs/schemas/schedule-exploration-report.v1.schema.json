@@ -1,0 +1,43 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://rifai.dev/schemas/schedule-exploration-report.v1.schema.json",
+  "title": "Rifa'i Schedule Exploration Report v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["format", "version", "scenario", "source", "seed", "limits", "summary", "findings", "first_failure"],
+  "properties": {
+    "format": {"const": "rifai.schedule-exploration.report.v1"},
+    "version": {"const": 1},
+    "scenario": {"type": "string", "minLength": 1},
+    "source": {"type": ["string", "null"]},
+    "seed": {"type": "integer", "minimum": 0},
+    "limits": {
+      "type": "object",
+      "required": ["max_depth", "max_states", "max_schedules"],
+      "properties": {
+        "max_depth": {"type": "integer", "minimum": 1},
+        "max_states": {"type": "integer", "minimum": 1},
+        "max_schedules": {"type": "integer", "minimum": 1}
+      },
+      "additionalProperties": false
+    },
+    "summary": {
+      "type": "object",
+      "required": ["status", "states_visited", "schedules_explored", "terminal_states", "deadlocks", "findings", "partial_order_reduction", "pruned_branches", "truncated"],
+      "properties": {
+        "status": {"enum": ["PASS", "FAIL", "INCOMPLETE"]},
+        "states_visited": {"type": "integer", "minimum": 0},
+        "schedules_explored": {"type": "integer", "minimum": 0},
+        "terminal_states": {"type": "integer", "minimum": 0},
+        "deadlocks": {"type": "integer", "minimum": 0},
+        "findings": {"type": "integer", "minimum": 0},
+        "partial_order_reduction": {"type": "boolean"},
+        "pruned_branches": {"type": "integer", "minimum": 0},
+        "truncated": {"type": "boolean"}
+      },
+      "additionalProperties": false
+    },
+    "findings": {"type": "array", "items": {"type": "object"}},
+    "first_failure": {"type": ["object", "null"]}
+  }
+}

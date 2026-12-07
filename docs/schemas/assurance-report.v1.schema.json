@@ -363,7 +363,8 @@
             "enum": [
               "language-tests",
               "source",
-              "twinspec"
+              "twinspec",
+              "schedule"
             ]
           },
           "status": {

@@ -1,0 +1,38 @@
+{
+  "format": "rifai.concurrent-scenario.v1",
+  "name": "consumer waiting on an empty mailbox",
+  "initial_state": {
+    "mailbox": [],
+    "received": null,
+    "unrelated": 0
+  },
+  "operations": [
+    {
+      "id": "noise.set",
+      "task": "noise",
+      "kind": "set",
+      "target": "unrelated",
+      "value": 1
+    },
+    {
+      "id": "consumer.receive",
+      "task": "consumer",
+      "kind": "receive",
+      "queue": "mailbox",
+      "target": "received"
+    }
+  ],
+  "invariants": [
+    {
+      "name": "message_was_received",
+      "expression": "received != null",
+      "terminal_only": true
+    }
+  ],
+  "options": {
+    "max_depth": 8,
+    "max_states": 1000,
+    "max_schedules": 32,
+    "partial_order_reduction": true
+  }
+}

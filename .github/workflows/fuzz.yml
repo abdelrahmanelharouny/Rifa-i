@@ -17,6 +17,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: rifai-fuzz-${{ github.head_ref || github.ref_name }}
+  cancel-in-progress: true
+
 jobs:
   fuzz:
     name: Isolated source and bytecode fuzz smoke

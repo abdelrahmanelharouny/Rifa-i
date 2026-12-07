@@ -1,0 +1,105 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://rifai.dev/schemas/concurrent-scenario.v1.schema.json",
+  "title": "Rifa'i Concurrent Scenario v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["format", "name", "initial_state", "operations"],
+  "properties": {
+    "format": {"const": "rifai.concurrent-scenario.v1"},
+    "name": {"type": "string", "minLength": 1, "maxLength": 128},
+    "initial_state": {
+      "type": "object",
+      "propertyNames": {"pattern": "^[A-Za-z_][A-Za-z0-9_]{0,63}$"},
+      "additionalProperties": true
+    },
+    "operations": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 256,
+      "items": {"$ref": "#/$defs/operation"}
+    },
+    "invariants": {
+      "type": "array",
+      "maxItems": 64,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "expression"],
+        "properties": {
+          "name": {"type": "string", "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,63}$"},
+          "expression": {"type": "string", "minLength": 1, "maxLength": 1024},
+          "terminal_only": {"type": "boolean"}
+        }
+      }
+    },
+    "options": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "max_depth": {"type": "integer", "minimum": 1, "maximum": 256},
+        "max_states": {"type": "integer", "minimum": 1, "maximum": 250000},
+        "max_schedules": {"type": "integer", "minimum": 1, "maximum": 50000},
+        "partial_order_reduction": {"type": "boolean"},
+        "require_consistent_results": {"type": "boolean"}
+      }
+    }
+  },
+  "$defs": {
+    "operation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "task", "kind"],
+      "properties": {
+        "id": {"type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_.-]{0,95}$"},
+        "task": {"type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,63}$"},
+        "kind": {"enum": ["set", "copy", "add", "append", "send", "receive"]},
+        "target": {"type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,63}$"},
+        "queue": {"type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,63}$"},
+        "source": {"type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,63}$"},
+        "value": {},
+        "capacity": {"type": "integer", "minimum": 1, "maximum": 1000000},
+        "after": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {"type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_.-]{0,95}$"}
+        },
+        "when": {"type": "string", "minLength": 1, "maxLength": 1024}
+      },
+      "allOf": [
+        {
+          "if": {"properties": {"kind": {"const": "set"}}, "required": ["kind"]},
+          "then": {"required": ["target", "value"], "not": {"anyOf": [{"required": ["queue"]}, {"required": ["source"]}, {"required": ["capacity"]}]}}
+        },
+        {
+          "if": {"properties": {"kind": {"const": "copy"}}, "required": ["kind"]},
+          "then": {"required": ["target", "source"], "not": {"anyOf": [{"required": ["queue"]}, {"required": ["value"]}, {"required": ["capacity"]}]}}
+        },
+        {
+          "if": {"properties": {"kind": {"const": "add"}}, "required": ["kind"]},
+          "then": {"required": ["target", "value"], "properties": {"value": {"type": "number"}}, "not": {"anyOf": [{"required": ["queue"]}, {"required": ["source"]}, {"required": ["capacity"]}]}}
+        },
+        {
+          "if": {"properties": {"kind": {"const": "append"}}, "required": ["kind"]},
+          "then": {
+            "required": ["target"],
+            "not": {"anyOf": [{"required": ["queue"]}, {"required": ["capacity"]}]},
+            "oneOf": [{"required": ["value"], "not": {"required": ["source"]}}, {"required": ["source"], "not": {"required": ["value"]}}]
+          }
+        },
+        {
+          "if": {"properties": {"kind": {"const": "send"}}, "required": ["kind"]},
+          "then": {
+            "required": ["queue"],
+            "not": {"required": ["target"]},
+            "oneOf": [{"required": ["value"], "not": {"required": ["source"]}}, {"required": ["source"], "not": {"required": ["value"]}}]
+          }
+        },
+        {
+          "if": {"properties": {"kind": {"const": "receive"}}, "required": ["kind"]},
+          "then": {"required": ["queue", "target"], "not": {"anyOf": [{"required": ["source"]}, {"required": ["value"]}, {"required": ["capacity"]}]}}
+        }
+      ]
+    }
+  }
+}

@@ -235,3 +235,18 @@ The JSON Schema intentionally leaves the provenance metadata property
 optional for v1 compatibility. New Phase 53 CI output is expected to include
 it, and CI validates each emitted report against the schema as well as the
 semantic validator.
+
+
+## Concurrent schedule checks
+
+The Assurance Engine also discovers and runs bounded declarative concurrency
+models stored as *.schedule.json files below tests, examples, or assurance.
+A manifest can include a check with kind = "schedule"; its seed is deterministic
+and its cases value overrides the maximum number of terminal/deadlock/failure
+schedules. Reports are retained under .rifai/assurance/schedules/.
+
+A schedule check is PASS only when exploration completes within its configured
+bounds and every invariant holds. A reproduced deadlock, invariant violation,
+operation error, or inconsistent terminal state is FAIL. Reaching a state,
+depth, or schedule budget is BLOCKED/INCOMPLETE, never silently successful.
+See phase59-concurrency-assurance.md for the format and the model's limits.

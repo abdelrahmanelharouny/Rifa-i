@@ -1,0 +1,74 @@
+{
+  "format": "rifai.concurrent-scenario.v1",
+  "name": "bounded FIFO message pipeline",
+  "initial_state": {
+    "mailbox": [],
+    "sent": [],
+    "received_first": null,
+    "received_second": null
+  },
+  "operations": [
+    {
+      "id": "producer.record_first",
+      "task": "producer",
+      "kind": "append",
+      "target": "sent",
+      "value": "job-1"
+    },
+    {
+      "id": "producer.send_first",
+      "task": "producer",
+      "kind": "send",
+      "queue": "mailbox",
+      "value": "job-1",
+      "capacity": 2
+    },
+    {
+      "id": "producer.record_second",
+      "task": "producer",
+      "kind": "append",
+      "target": "sent",
+      "value": "job-2"
+    },
+    {
+      "id": "producer.send_second",
+      "task": "producer",
+      "kind": "send",
+      "queue": "mailbox",
+      "value": "job-2",
+      "capacity": 2
+    },
+    {
+      "id": "consumer.receive_first",
+      "task": "consumer",
+      "kind": "receive",
+      "queue": "mailbox",
+      "target": "received_first"
+    },
+    {
+      "id": "consumer.receive_second",
+      "task": "consumer",
+      "kind": "receive",
+      "queue": "mailbox",
+      "target": "received_second"
+    }
+  ],
+  "invariants": [
+    {
+      "name": "mailbox_capacity",
+      "expression": "len(mailbox) <= 2",
+      "terminal_only": true
+    },
+    {
+      "name": "fifo_delivery_and_no_lost_messages",
+      "expression": "len(sent) == 2 and len(mailbox) == 0 and received_first == sent[0] and received_second == sent[1]",
+      "terminal_only": true
+    }
+  ],
+  "options": {
+    "max_depth": 16,
+    "max_states": 10000,
+    "max_schedules": 256,
+    "partial_order_reduction": true
+  }
+}

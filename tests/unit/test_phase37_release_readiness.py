@@ -28,6 +28,7 @@ def test_python_distribution_versions_and_scripts_are_consistent() -> None:
         "rifai-test",
         "rifai-twinspec",
         "rifai-assure",
+        "rifai-schedule-explore",
     }
     assert project["urls"]["Repository"].endswith("/Rifa-i")
 

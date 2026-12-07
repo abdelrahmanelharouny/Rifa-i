@@ -1530,9 +1530,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     assure_parser = subparsers.add_parser(
         "assure",
-        help="Run unified compiler, language-test, and TwinSpec assurance checks.",
+        help="Run configured language, source, TwinSpec, and concurrent-schedule assurance checks.",
     )
-    assure_parser.add_argument("path", nargs="?", type=Path, default=Path("."), help="Project directory, .rif file, or TwinSpec suite.")
+    assure_parser.add_argument("path", nargs="?", type=Path, default=Path("."), help="Project directory, .rif file, TwinSpec suite, or *.schedule.json scenario.")
     assure_parser.add_argument("--manifest", type=Path, help="Use a project-local rifai-assurance.toml manifest.")
     assure_parser.add_argument("--targets", help="Override execution targets: vm,native (default: manifest/discovery).")
     assure_parser.add_argument("--seed", type=int, help="Override the deterministic property-test seed.")
@@ -1561,6 +1561,20 @@ def build_parser() -> argparse.ArgumentParser:
     twinspec_parser.add_argument("--json-output", type=Path, help="Write a machine-readable suite report to this path.")
     twinspec_parser.add_argument("--no-minimize", action="store_true", help="Do not minimize the first failing case in each property.")
     twinspec_parser.add_argument("--minimize-budget", type=int, default=64, help="Maximum shrink attempts per failing property.")
+
+    schedule_parser = subparsers.add_parser(
+        "schedule-explore",
+        help="Explore bounded concurrent schedules and check model invariants.",
+    )
+    schedule_parser.add_argument("scenario", type=Path, help="Path to a .schedule.json scenario.")
+    schedule_parser.add_argument("--seed", type=int, default=42, help="Deterministic exploration seed.")
+    schedule_parser.add_argument("--max-schedules", type=int, help="Maximum terminal/deadlock/failure schedules.")
+    schedule_parser.add_argument("--max-states", type=int, help="Maximum unique execution states.")
+    schedule_parser.add_argument("--no-por", action="store_true", help="Disable partial-order reduction.")
+    schedule_parser.add_argument("--no-minimize", action="store_true", help="Disable failing-schedule shrinking.")
+    schedule_parser.add_argument("--minimize-budget", type=int, default=64, help="Maximum schedule-shrink attempts.")
+    schedule_parser.add_argument("--format", choices=("text", "json"), default="text", help="Exploration report format.")
+    schedule_parser.add_argument("-o", "--output", type=Path, help="Write the report to this path.")
 
     subparsers.add_parser("debug-adapter", help="Start the Rifa'i Debug Adapter Protocol server over stdio.")
     subparsers.add_parser("lsp", help="Start the Rifa'i Language Server over stdio.")
@@ -1817,6 +1831,21 @@ def main(argv: Sequence[str] | None = None) -> int:
             failures_dir=args.failures_dir,
             json_output=args.json_output,
         )
+    if args.command == "schedule-explore":
+        from rifai.concurrency_assurance import main as schedule_main
+        forwarded = [str(args.scenario), "--seed", str(args.seed)]
+        if args.max_schedules is not None:
+            forwarded.extend(["--max-schedules", str(args.max_schedules)])
+        if args.max_states is not None:
+            forwarded.extend(["--max-states", str(args.max_states)])
+        if args.no_por:
+            forwarded.append("--no-por")
+        if args.no_minimize:
+            forwarded.append("--no-minimize")
+        forwarded.extend(["--minimize-budget", str(args.minimize_budget), "--format", args.format])
+        if args.output is not None:
+            forwarded.extend(["--output", str(args.output)])
+        return schedule_main(forwarded)
     if args.command == "debug-adapter":
         from rifai.vm.dap import serve
         return serve()

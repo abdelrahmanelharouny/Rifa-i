@@ -336,6 +336,20 @@ def test_scenario_rejects_unsafe_expression_and_dependency_cycle() -> None:
         ScheduleScenario.from_document(cyclic)
 
 
+def test_direct_scenario_api_rejects_unhashable_field_types_cleanly() -> None:
+    base = {
+        "format": "rifai.concurrent-scenario.v1",
+        "name": "malformed direct input",
+        "initial_state": {},
+        "operations": [{"id": "op", "task": "worker", "kind": [], "target": "value", "value": 1}],
+    }
+    with pytest.raises(ScheduleExplorationError, match="unsupported kind"):
+        ScheduleScenario.from_document(base)
+
+    with pytest.raises(ScheduleExplorationError, match="keys must be strings"):
+        ScheduleScenario.from_document({**base, 7: "unexpected"})
+
+
 def test_scenario_rejects_duplicate_json_keys(tmp_path: Path) -> None:
     path = tmp_path / "duplicate.schedule.json"
     path.write_text(

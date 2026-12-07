@@ -118,13 +118,13 @@ The Bytecode disassembler lists actor state layouts and message signatures.
 
 ## Native backend boundary
 
-Phase 56 actor execution is implemented in the Python VM only. The Native C11
-backend explicitly rejects actor-bearing IR; it does not silently generate
-sequential code or claim worker-thread execution. Phase 58 adds a restricted
-scalar Native Task worker pool, but does not implement native Actor mailboxes
-or actor handler execution. Actor message scheduling remains serialized in
-the Python VM until a dedicated native actor isolation and mailbox design is
-implemented.
+Phase 56 introduced the broader Actor language and the Python VM's
+copy-isolated FIFO ActorSystem. Phase 58 adds a restricted Native C11 Actor
+runtime: float/bool state and messages, FIFO mailbox execution, one active
+handler per actor, and parallel execution across different actors. Native
+handlers cannot use I/O, FFI, built-ins, closures, aggregates, nested Tasks, or
+nested actor messages. Other actor programs are rejected before native code
+generation; the Python VM continues to support the broader Sendable contract.
 
 ## Current language limits
 
@@ -132,6 +132,8 @@ implemented.
 - Actor state fields currently use primitive or primitive-array types.
 - Message parameters and non-void responses may use Sendable primitive, array,
   struct, or enum values.
-- Actors run cooperatively and serially in one ActorSystem.
-- Remote actors, durable mailboxes, supervision/restart strategies, timeouts,
-  and native parallel actor execution are not implemented in Phase 56.
+- The Python VM ActorSystem runs cooperatively and serially; the Native C11
+  runtime serializes messages per actor while allowing different actors to run
+  concurrently for the restricted scalar contract.
+- Remote actors, durable mailboxes, supervision/restart strategies, and
+  timeouts are not implemented.

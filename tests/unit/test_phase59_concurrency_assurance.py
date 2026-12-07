@@ -11,6 +11,7 @@ from rifai.cli import main as rifai_main
 from rifai.concurrency_assurance import (
     ScheduleExplorationError,
     ScheduleScenario,
+    _replay_terminal_state,
     explore_schedules,
     load_scenario,
     run_schedule_file,
@@ -125,6 +126,22 @@ def test_inconsistent_terminal_results_include_a_minimized_schedule_pair() -> No
     assert len(failure["minimized_schedules"]) == 2
     assert all("noise.set" not in schedule for schedule in failure["minimized_schedules"])
     assert failure["minimized_reproduced"] is True
+
+
+def test_terminal_witness_replay_rejects_candidates_violating_invariants() -> None:
+    scenario = ScheduleScenario.from_document({
+        "format": "rifai.concurrent-scenario.v1",
+        "name": "terminal witness must preserve its invariant",
+        "initial_state": {"value": 0},
+        "operations": [
+            {"id": "write.negative", "task": "writer", "kind": "set", "target": "value", "value": -1}
+        ],
+        "invariants": [
+            {"name": "nonnegative", "expression": "value >= 0", "terminal_only": True}
+        ],
+    })
+
+    assert _replay_terminal_state(scenario, ["write.negative"]) is None
 
 
 def test_operation_errors_are_replayed_and_shrunk() -> None:

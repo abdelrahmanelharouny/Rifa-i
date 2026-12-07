@@ -4,6 +4,8 @@ from pathlib import Path
 
 import pytest
 
+from rifai.assurance import run_assurance
+from rifai.cli import main as rifai_main
 from rifai.concurrency_assurance import (
     ScheduleExplorationError,
     ScheduleScenario,
@@ -168,6 +170,44 @@ def test_scenario_rejects_duplicate_json_keys(tmp_path: Path) -> None:
     )
     with pytest.raises(ScheduleExplorationError, match="Duplicate JSON key"):
         load_scenario(path)
+
+
+def test_assurance_manifest_executes_schedule_checks_and_writes_evidence(tmp_path: Path) -> None:
+    scenario = ROOT / "examples" / "concurrency" / "message-pipeline.schedule.json"
+    (tmp_path / "message-pipeline.schedule.json").write_text(
+        scenario.read_text(encoding="utf-8"), encoding="utf-8"
+    )
+    (tmp_path / "rifai-assurance.toml").write_text(
+        '[assurance]\nversion = 1\nname = "schedule assurance test"\nseed = 42\n'
+        '[[checks]]\nname = "message pipeline"\nkind = "schedule"\n'
+        'path = "message-pipeline.schedule.json"\n',
+        encoding="utf-8",
+    )
+    report_path = tmp_path / "assurance.json"
+    exit_code = run_assurance(
+        tmp_path,
+        output_format="json",
+        output_path=report_path,
+        output_fn=lambda _message: None,
+    )
+
+    assert exit_code == 0
+    report = __import__("json").loads(report_path.read_text(encoding="utf-8"))
+    assert report["summary"]["status"] == "PASS"
+    assert report["checks"][0]["kind"] == "schedule"
+    evidence_path = tmp_path / report["checks"][0]["evidence"]["report_path"]
+    assert evidence_path.is_file()
+
+
+def test_schedule_explore_is_available_through_the_main_cli(capsys: pytest.CaptureFixture[str]) -> None:
+    scenario = ROOT / "examples" / "concurrency" / "message-pipeline.schedule.json"
+    exit_code = rifai_main([
+        "schedule-explore", str(scenario), "--seed", "12", "--format", "json"
+    ])
+
+    captured = capsys.readouterr()
+    assert exit_code == 0
+    assert __import__("json").loads(captured.out)["summary"]["status"] == "PASS"
 
 
 def test_schedule_file_api_loads_versioned_scenario() -> None:

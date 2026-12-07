@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import ctypes
+import os
 import shutil
 
 import pytest
@@ -30,8 +31,9 @@ def _build(source: str, tmp_path):
     compilation = Compiler().compile(source, source_name="ffi-test.rif")
     assert compilation.is_success, compilation.diagnostics
     assert compilation.ir_module is not None
+    library_name = "rifai_ffi.dll" if os.name == "nt" else "librifai_ffi.so"
     result = NativeFFICompiler().compile_shared_library(
-        compilation.ir_module, tmp_path / "librifai_ffi.so"
+        compilation.ir_module, tmp_path / library_name
     )
     library = ctypes.CDLL(str(result.library_path))
     return result, library
@@ -163,21 +165,32 @@ def test_rifai_can_bind_a_typed_function_to_an_external_c_symbol(tmp_path):
     )
     generated = tmp_path / "program.c"
     helper = tmp_path / "host.c"
-    executable = tmp_path / "program"
+    executable = tmp_path / ("program.exe" if os.name == "nt" else "program")
     generated.write_text(source, encoding="utf-8")
     helper.write_text(
         "#include <stdint.h>\n"
         "int64_t host_abs_impl(int64_t value) { return value < 0 ? -value : value; }\n",
         encoding="utf-8",
     )
-    compiler = next(
-        (shutil.which(name) for name in ("clang", "gcc", "cc") if shutil.which(name)),
-        None,
+    configured = os.environ.get("CC")
+    compiler = (
+        shutil.which(configured.split()[0])
+        if configured and configured.split()
+        else None
     )
+    if compiler is None:
+        compiler = next(
+            (shutil.which(name) for name in ("clang", "gcc", "cc") if shutil.which(name)),
+            None,
+        )
     if compiler is None:
         pytest.skip("Clang/GCC C compiler is not installed")
     built = subprocess.run(
-        [compiler, "-std=c11", "-O0", str(generated), str(helper), "-lm", "-o", str(executable)],
+        [
+            compiler, "-std=c11", "-O0", str(generated), str(helper),
+            *(["-lm"] if os.name != "nt" else []),
+            "-o", str(executable),
+        ],
         check=False, capture_output=True, text=True, encoding="utf-8",
     )
     assert built.returncode == 0, built.stderr

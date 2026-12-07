@@ -676,6 +676,7 @@ class NativeCompiler:
                 f"-O{optimization}",
                 "-Wall",
                 "-Wextra",
+                *(["-pthread"] if os.name != "nt" else []),
                 *(
                     [f"-fsanitize={','.join(self.sanitizers)}", "-fno-omit-frame-pointer"]
                     if self.sanitizers else []

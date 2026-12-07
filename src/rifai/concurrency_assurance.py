@@ -533,7 +533,7 @@ def _apply(operation: ScheduleOperation, state: Mapping[str, Any]) -> dict[str, 
     elif operation.kind == "copy":
         if operation.source not in updated:
             raise ScheduleExplorationError(f"Operation {operation.operation_id!r} reads missing state {operation.source!r}.")
-        updated[target or ""] = updated[operation.source or ""]
+        updated[target or ""] = json.loads(_canonical(updated[operation.source or ""]))
     elif operation.kind == "add":
         current = updated.get(target or "")
         if type(current) not in (int, float):

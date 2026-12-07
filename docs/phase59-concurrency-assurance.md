@@ -111,9 +111,13 @@ deadlocked. The report includes the minimized schedule, minimized blocked
 operations, shrink-attempt count, and explicit reproduction confirmation.
 
 Reports use rifai.schedule-exploration.report.v1. They include the seed,
-limits, visited state count, explored schedule count, terminal-state count,
-deadlocks, POR-pruned branches, findings, and first failure. Reports are JSON
-and contain concrete state snapshots for diagnosis.
+limits, visited state count, explored schedule outcome count, terminal-state
+count, deadlocks, POR-pruned branches, total distinct findings, whether the
+100-finding detail cap was reached, and the first failure. State memoization
+coalesces different execution prefixes that reach the same completed-operation
+set and state; the schedule count therefore reports unique explored terminal
+or failing outcomes, not every raw permutation. Reports are JSON and retain
+state snapshots for the first 100 distinct findings.
 
 ## Usage
 

@@ -497,6 +497,8 @@ class NativeCompiler:
             if function.is_task
         }
         if has_tasks:
+            for function in (module.main, *module.functions):
+                self._validate_task_scope_flow(function)
             self._validate_parallel_tasks(module, function_types)
         actor_names = {
             actor.name: f"rif_actor_new_{index}"
@@ -599,12 +601,13 @@ class NativeCompiler:
                 ))
                 source.append("")
 
-        for actor_index, actor in enumerate(module.actor_definitions):
-            source.extend(self._emit_actor_handler(
-                actor, actor_index, function_names, module.functions
-            ))
-            source.extend(self._emit_actor_factory(actor, actor_index))
-            source.append("")
+        if has_actors:
+            for actor_index, actor in enumerate(module.actor_definitions):
+                source.extend(self._emit_actor_handler(
+                    actor, actor_index, function_names, module.functions
+                ))
+                source.extend(self._emit_actor_factory(actor, actor_index))
+                source.append("")
 
         for function in module.functions:
             source.extend(self._emit_closure_adapter(
@@ -822,6 +825,76 @@ class NativeCompiler:
                 f"'{existing}' and '{type_name}'."
             )
         mapping[name] = normalized_type
+
+    @staticmethod
+    def _validate_task_scope_flow(function: IRFunction) -> None:
+        """Require balanced lexical task scopes along every reachable IR path."""
+        blocks = {block.block_id: block for block in function.blocks}
+        if 0 not in blocks:
+            raise NativeBackendUnsupported(
+                f"Native task function '{function.name}' has no entry block."
+            )
+        incoming_depth = {0: 0}
+        pending = [0]
+        cursor = 0
+        while cursor < len(pending):
+            block_id = pending[cursor]
+            cursor += 1
+            block = blocks[block_id]
+            depth = incoming_depth[block_id]
+            for operation in block.operations:
+                if operation.opcode is Opcode.TASK_SCOPE_ENTER:
+                    depth += 1
+                elif operation.opcode is Opcode.TASK_SCOPE_EXIT:
+                    if depth == 0:
+                        raise NativeBackendUnsupported(
+                            f"Native function '{function.name}' exits a Task scope that was not entered."
+                        )
+                    depth -= 1
+                elif operation.opcode in {
+                    Opcode.TASK_SPAWN, Opcode.TASK_AWAIT, Opcode.TASK_CANCEL,
+                } and depth == 0:
+                    raise NativeBackendUnsupported(
+                        f"Native function '{function.name}' performs {operation.opcode.value} "
+                        "outside an active lexical Task scope."
+                    )
+
+            term = block.terminator
+            if isinstance(term, (IRReturn, IRHalt)):
+                if depth != 0:
+                    raise NativeBackendUnsupported(
+                        f"Native function '{function.name}' leaves a Task scope open at function exit."
+                    )
+                successors: tuple[int, ...] = ()
+            elif isinstance(term, IRJump):
+                successors = (term.target,)
+            elif isinstance(term, IRBranch):
+                successors = tuple(dict.fromkeys((term.false_target, term.true_target)))
+            else:
+                raise NativeBackendUnsupported(
+                    f"Native function '{function.name}' has an unsupported Task control-flow terminator."
+                )
+
+            for successor in successors:
+                if successor not in blocks:
+                    raise NativeBackendUnsupported(
+                        f"Native function '{function.name}' branches to a missing IR block."
+                    )
+                previous_depth = incoming_depth.get(successor)
+                if previous_depth is None:
+                    incoming_depth[successor] = depth
+                    pending.append(successor)
+                elif previous_depth != depth:
+                    raise NativeBackendUnsupported(
+                        f"Native function '{function.name}' reaches block {successor} "
+                        "with inconsistent Task scope depth."
+                    )
+
+        for block in function.blocks:
+            if block.reachable and block.block_id not in incoming_depth:
+                raise NativeBackendUnsupported(
+                    f"Native function '{function.name}' has a reachable block with no Task scope-flow state."
+                )
 
     def _validate_parallel_tasks(
         self,

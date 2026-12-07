@@ -65,7 +65,7 @@ Rifa'i (.rif) is a custom statically typed programming language with a Python-ho
 
 ## Releases
 
-The current development version is **0.58.0**. Release tags use the form `vX.Y.Z`; see [the release process](docs/release-process.md) for building, verifying, and publishing Python distributions and the VS Code extension. The package requires Python 3.11 or newer. Phase 56 establishes the frozen pre-1.0 language/runtime baseline, including closed effect rows, structured concurrency, actor isolation, and the Sendable transfer capability. Phase 57 adds event-level replay tooling without changing that baseline. See the [effect and capability guide](docs/effects-and-capabilities.md), [structured-concurrency guide](docs/structured-concurrency.md), and [Actor Model guide](docs/actor-model.md). Bytecode v1–v11 remain readable; Native ABI v1 and package protocol v1 remain unchanged.
+The current development version is **0.59.0**. Release tags use the form `vX.Y.Z`; see [the release process](docs/release-process.md) for building, verifying, and publishing Python distributions and the VS Code extension. The package requires Python 3.11 or newer. Phase 56 establishes the frozen pre-1.0 language/runtime baseline, including closed effect rows, structured concurrency, actor isolation, and the Sendable transfer capability. Phase 57 adds event-level replay tooling without changing that baseline. See the [effect and capability guide](docs/effects-and-capabilities.md), [structured-concurrency guide](docs/structured-concurrency.md), and [Actor Model guide](docs/actor-model.md). Bytecode v1–v11 remain readable; Native ABI v1 and package protocol v1 remain unchanged.
 
 ## License
 

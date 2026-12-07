@@ -206,6 +206,143 @@ def test_native_parallel_tasks_pass_address_and_undefined_sanitizers(tmp_path: P
     assert "runtime error:" not in completed.stderr
 
 
+
+
+def _parallel_actor_program(iterations: int = 240_000) -> str:
+    return f"""
+actor Accumulator {{
+    state total: float = 0.0;
+
+    fn work(self: Self, rounds: float) -> float {{
+        let index: float = 0.0;
+        let value: float = 0.0;
+        while (index < {float(iterations):.1f}) {{
+            value = value + index;
+            index = index + 1.0;
+        }}
+        self.total = value + rounds;
+        return self.total;
+    }}
+
+    fn current(self: Self) -> float {{
+        return self.total;
+    }}
+}}
+
+let first = spawn Accumulator();
+let second = spawn Accumulator();
+send first.work(1.0);
+send second.work(2.0);
+print(ask first.current());
+print(ask second.current());
+"""
+
+
+@pytest.mark.skipif(not _has_native_compiler(), reason="Clang/GCC C compiler is not installed")
+def test_native_actor_mailboxes_are_fifo_isolated_and_execute_on_multiple_workers(tmp_path: Path):
+    _native, completed, profile_path = _build_and_run(
+        _parallel_actor_program(),
+        tmp_path,
+        worker_count=4,
+        max_steps=10_000_000,
+        gc_threshold=1,
+        profile_runtime=True,
+    )
+
+    assert completed.returncode == 0, completed.stderr
+    assert completed.stdout.splitlines() == [
+        str((240_000 - 1) * 240_000 / 2 + 1),
+        str((240_000 - 1) * 240_000 / 2 + 2),
+    ]
+    summary = json.loads(profile_path.read_text(encoding="utf-8"))["summary"]
+    assert summary["configured_workers"] == 4
+    assert summary["parallel_actor_jobs_completed"] == 2
+    assert summary["peak_parallel_workers"] >= 2
+
+
+@pytest.mark.skipif(not _has_native_compiler(), reason="Clang/GCC C compiler is not installed")
+def test_native_actor_one_way_message_failure_is_propagated_at_program_exit(tmp_path: Path):
+    source = """
+actor Fragile {
+    state value: float = 0.0;
+    fn fail(self: Self) -> float {
+        return 1.0 / 0.0;
+    }
+}
+let actor = spawn Fragile();
+send actor.fail();
+"""
+    _native, completed, _profile = _build_and_run(
+        source, tmp_path, worker_count=2
+    )
+    assert completed.returncode == 70
+    assert "Native actor failed" in completed.stderr
+
+
+def test_native_actors_reject_non_scalar_state_and_message_contracts():
+    invalid_sources = (
+        """
+actor Counter {
+    state value: int = 0;
+    fn current(self: Self) -> int { return self.value; }
+}
+let actor = spawn Counter();
+print(ask actor.current());
+""",
+        """
+actor Counter {
+    state value: float = 0.0;
+    fn get(self: Self, name: string) -> float { return self.value; }
+}
+let actor = spawn Counter();
+print(ask actor.get("value"));
+""",
+    )
+    for source in invalid_sources:
+        compiled = _compile(source)
+        with pytest.raises(NativeBackendUnsupported, match="float/bool"):
+            NativeCompiler().emit_c(compiled.ir_module)
+
+
+def test_native_interop_rejects_actor_handlers_that_could_enter_external_c_symbols():
+    compiled = _compile(
+        """
+fn host(value: float) -> float { return value; }
+actor Counter {
+    state value: float = 0.0;
+    fn add(self: Self, amount: float) -> float {
+        self.value = host(self.value + amount);
+        return self.value;
+    }
+}
+let actor = spawn Counter();
+print(ask actor.add(1.0));
+"""
+    )
+    from rifai.native import NativeInteropCompiler
+
+    with pytest.raises(NativeBackendUnsupported, match="actor workers"):
+        NativeInteropCompiler({"host": "host_impl"}).emit_c(compiled.ir_module)
+
+
+@pytest.mark.skipif(not _has_native_compiler(), reason="Clang/GCC C compiler is not installed")
+def test_native_actor_mailboxes_pass_address_and_undefined_sanitizers(tmp_path: Path):
+    try:
+        _native, completed, _profile = _build_and_run(
+            _parallel_actor_program(iterations=60_000),
+            tmp_path,
+            worker_count=4,
+            max_steps=4_000_000,
+            sanitizers=("address", "undefined"),
+        )
+    except NativeBackendError as exc:
+        pytest.skip(f"Address/UndefinedBehaviorSanitizer is not supported by this toolchain: {exc}")
+
+    assert completed.returncode == 0, completed.stderr
+    assert "ERROR: AddressSanitizer" not in completed.stderr
+    assert "runtime error:" not in completed.stderr
+
+
 @pytest.mark.skipif(
     os.environ.get("RIFAI_RUN_TSAN") != "1",
     reason="ThreadSanitizer is enabled in the dedicated native-sanitizer CI job",

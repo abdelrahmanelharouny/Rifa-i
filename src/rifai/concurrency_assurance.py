@@ -614,6 +614,8 @@ class _Exploration:
     terminal_states: set[str]
     terminal_witnesses: dict[str, list[str]]
     findings: list[dict[str, Any]]
+    finding_keys: set[tuple[Any, ...]]
+    findings_total: int = 0
     states_visited: int = 0
     schedules: int = 0
     deadlocks: int = 0
@@ -621,14 +623,24 @@ class _Exploration:
     truncated: bool = False
     first_failure: dict[str, Any] | None = None
 
-    def fail(self, failure: dict[str, Any], schedule: list[str]) -> None:
-        self.schedules += 1
-        failure = {**failure, "schedule": list(schedule)}
-        key = (failure.get("kind"), failure.get("invariant"), failure.get("operation"))
-        if not any((item.get("kind"), item.get("invariant"), item.get("operation")) == key for item in self.findings):
-            self.findings.append(failure)
+    def record_finding(self, failure: dict[str, Any]) -> None:
+        key = (
+            failure.get("kind"),
+            failure.get("invariant"),
+            failure.get("operation"),
+            tuple(failure.get("blocked_operations", [])),
+        )
+        if key not in self.finding_keys:
+            self.finding_keys.add(key)
+            self.findings_total += 1
+            if len(self.findings) < 100:
+                self.findings.append(failure)
         if self.first_failure is None:
             self.first_failure = failure
+
+    def fail(self, failure: dict[str, Any], schedule: list[str]) -> None:
+        self.schedules += 1
+        self.record_finding({**failure, "schedule": list(schedule)})
 
     def visit(self, state: dict[str, Any], done: frozenset[str], path: list[str], depth: int) -> None:
         if self.schedules >= self.max_schedules or self.states_visited >= self.max_states:
@@ -649,11 +661,9 @@ class _Exploration:
             self.schedules += 1
             terminal_violation = _check_invariants(self.scenario, state, terminal=True)
             if terminal_violation is not None:
-                terminal_violation["schedule"] = list(path)
-                if self.first_failure is None:
-                    self.first_failure = terminal_violation
-                self.findings.append(terminal_violation)
+                self.fail(terminal_violation, path)
             else:
+                self.schedules += 1
                 state_hash = _digest(state)
                 self.terminal_states.add(state_hash)
                 if (
@@ -1039,7 +1049,7 @@ def explore_schedules(
     if type(minimize) is not bool:
         raise ScheduleExplorationError("minimize must be a boolean.")
     shrink_budget = _bounded_int(minimize_budget, "minimize_budget", 0, 100_000)
-    run = _Exploration(scenario, seed, schedule_limit, state_limit, por, set(), set(), {}, [])
+    run = _Exploration(scenario, seed, schedule_limit, state_limit, por, set(), set(), {}, set())
     run.visit(_copy_state(scenario.initial_state), frozenset(), [], 0)
 
     first_failure = run.first_failure
@@ -1054,9 +1064,8 @@ def explore_schedules(
             "terminal_state_hashes": sorted(run.terminal_states),
             "witnesses": witnesses,
         }
-        run.findings.append(finding)
-        if first_failure is None:
-            first_failure = finding
+        run.record_finding(finding)
+        first_failure = run.first_failure
 
     minimized_schedule: list[str] | None = None
     minimized_blocked_operations: list[str] = []
@@ -1085,7 +1094,8 @@ def explore_schedules(
         "schedules_explored": run.schedules,
         "terminal_states": len(run.terminal_states),
         "deadlocks": run.deadlocks,
-        "findings": len(run.findings),
+        "findings": run.findings_total,
+        "findings_truncated": run.findings_total > len(run.findings),
         "partial_order_reduction": por,
         "pruned_branches": run.pruned,
         "truncated": run.truncated,

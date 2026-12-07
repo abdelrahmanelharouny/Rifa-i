@@ -273,6 +273,47 @@ def test_committed_scenarios_validate_against_the_versioned_json_schema() -> Non
         validator.validate(document)
 
 
+def test_numeric_overflow_is_reported_as_a_replayable_operation_error() -> None:
+    scenario = ScheduleScenario.from_document({
+        "format": "rifai.concurrent-scenario.v1",
+        "name": "floating point overflow",
+        "initial_state": {"amount": 1.7e308},
+        "operations": [
+            {"id": "overflow", "task": "worker", "kind": "add", "target": "amount", "value": 1.7e308}
+        ],
+    })
+    result = explore_schedules(scenario, seed=4)
+
+    assert result.report["summary"]["status"] == "FAIL"
+    failure = result.report["first_failure"]
+    assert failure["kind"] == "operation_error"
+    assert failure["operation"] == "overflow"
+    assert failure["minimized_schedule"] == ["overflow"]
+    assert failure["minimized_reproduced"] is True
+
+
+def test_invariant_evaluation_errors_are_reported_and_replayed() -> None:
+    scenario = ScheduleScenario.from_document({
+        "format": "rifai.concurrent-scenario.v1",
+        "name": "missing state in terminal invariant",
+        "initial_state": {"unrelated": 0},
+        "operations": [
+            {"id": "noise", "task": "noise", "kind": "set", "target": "unrelated", "value": 1}
+        ],
+        "invariants": [
+            {"name": "missing_value", "expression": "missing > 0", "terminal_only": True}
+        ],
+    })
+    result = explore_schedules(scenario, seed=5)
+
+    assert result.report["summary"]["status"] == "FAIL"
+    failure = result.report["first_failure"]
+    assert failure["kind"] == "invariant_error"
+    assert failure["invariant"] == "missing_value"
+    assert failure["minimized_schedule"] == []
+    assert failure["minimized_reproduced"] is True
+
+
 def test_scenario_rejects_unsafe_expression_and_dependency_cycle() -> None:
     base = {
         "format": "rifai.concurrent-scenario.v1",

@@ -567,6 +567,7 @@ def collect_findings(
     schedule_manifest = _read(root, "rifai-assurance.toml") or ""
     schedule_docs = _read(root, "docs/phase59-concurrency-assurance.md") or ""
     schedule_schema = root / "docs/schemas/schedule-exploration-report.v1.schema.json"
+    scenario_schema = root / "docs/schemas/concurrent-scenario.v1.schema.json"
     schedule_tests = root / "tests/unit/test_phase59_concurrency_assurance.py"
     schedule_example = root / "examples/concurrency/message-pipeline.schedule.json"
     phase59_ok = (
@@ -580,6 +581,7 @@ def collect_findings(
         and schedule_tests.is_file()
         and schedule_example.is_file()
         and schedule_schema.is_file()
+        and scenario_schema.is_file()
         and bool(schedule_docs)
     )
     if phase59_ok:

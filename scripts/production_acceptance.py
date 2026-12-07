@@ -270,10 +270,11 @@ def collect_findings(
         "tests/unit/test_phase54_effects_capabilities.py",
         "tests/unit/test_phase55_structured_concurrency.py",
         "tests/unit/test_phase57_record_replay.py",
+        "tests/unit/test_phase59_concurrency_assurance.py",
     ]
     missing_tests = [item for item in required_tests if not (root / item).is_file()]
     if not missing_tests:
-        add("quality.regression_suites", "PASS", "repository", "TwinSpec, security, observability, performance, production-acceptance, Phase 51 collections, Phase 52/53 Assurance/consolidation, Phase 54 effects/capabilities, Phase 55 structured concurrency, Phase 56 actors, and Phase 57 deterministic record/replay regressions are present.")
+        add("quality.regression_suites", "PASS", "repository", "TwinSpec, security, observability, performance, production-acceptance, Phase 51 collections, Phase 52/53 Assurance/consolidation, Phase 54 effects/capabilities, Phase 55 structured concurrency, Phase 56 actors, Phase 57 deterministic record/replay, and Phase 59 concurrent schedule assurance regressions are present.")
     else:
         add("quality.regression_suites", "FAIL", "repository", f"Missing regression suites: {missing_tests}")
 
@@ -558,6 +559,42 @@ def collect_findings(
             "FAIL",
             "repository",
             "One or more Phase 57 trace format, integrity, compatibility, VM effect/scheduler hooks, CLI/debugger, schema, tests, or documentation integrations are missing.",
+        )
+
+    schedule_engine = _read(root, "src/rifai/concurrency_assurance.py") or ""
+    schedule_assurance = _read(root, "src/rifai/assurance.py") or ""
+    schedule_cli = _read(root, "src/rifai/cli.py") or ""
+    schedule_manifest = _read(root, "rifai-assurance.toml") or ""
+    schedule_docs = _read(root, "docs/phase59-concurrency-assurance.md") or ""
+    schedule_schema = root / "docs/schemas/schedule-exploration-report.v1.schema.json"
+    schedule_tests = root / "tests/unit/test_phase59_concurrency_assurance.py"
+    schedule_example = root / "examples/concurrency/message-pipeline.schedule.json"
+    phase59_ok = (
+        "def explore_schedules(" in schedule_engine
+        and "def _shrink_failure(" in schedule_engine
+        and "def _independent(" in schedule_engine
+        and '"schedule"' in schedule_assurance.split("SUPPORTED_CHECKS", 1)[1].split("\n", 1)[0]
+        and '"schedule-explore"' in schedule_cli
+        and 'rifai-schedule-explore = "rifai.concurrency_assurance:main"' in (_read(root, "pyproject.toml") or "")
+        and 'kind = "schedule"' in schedule_manifest
+        and schedule_tests.is_file()
+        and schedule_example.is_file()
+        and schedule_schema.is_file()
+        and bool(schedule_docs)
+    )
+    if phase59_ok:
+        add(
+            "quality.phase59_concurrency_assurance",
+            "PASS",
+            "repository",
+            "Deterministic bounded schedule exploration, conservative partial-order reduction, guard-aware dependencies, state invariants, queue/deadlock checks, replayable and minimized invariant/deadlock/operation-error traces, CLI and Assurance integration, versioned report schema, scenario examples, and regression tests are present.",
+        )
+    else:
+        add(
+            "quality.phase59_concurrency_assurance",
+            "FAIL",
+            "repository",
+            "One or more Phase 59 schedule-exploration, sound POR, failure shrinking, CLI, Assurance manifest, schema, test, or documentation integrations are missing.",
         )
 
     release_docs = _read(root, "docs/release-process.md") or ""

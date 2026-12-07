@@ -197,6 +197,7 @@ The current implementation is the result of the following milestones:
 - **Phase 54 — Effects and capability security (bytecode v9):** Closed effect rows, host-controlled file capabilities, and matching VM/Native guards.
 - **Phase 55 — Structured concurrency (bytecode v10):** Scope-owned Task<T> handles, deterministic cooperative task scheduling, joining, cancellation, and failure propagation in the Python VM.
 - **Phase 56 — Actor model and safe data isolation (bytecode v11):** Actor<T> references, private actor state, bounded FIFO mailboxes, Sendable message-transfer checks, copy isolation, and debugger/GC integration in the Python VM.
+- **Phase 57 — Deterministic Record & Replay:** Versioned Event-Level traces, SHA-256 event-chain integrity, strict source/runtime/lockfile compatibility, replayed VM file-effect results, host-effect hooks, and deterministic Task/Actor scheduling diagnostics. This is Python-VM tooling/runtime instrumentation; it preserves Bytecode v11 and the frozen source-language contract.
 
 ## 13. Native C11 Backend
 

@@ -11,13 +11,12 @@ import platform
 import re
 import sys
 from collections.abc import Callable, Mapping
-from typing import Any
 
 TRACE_FORMAT = "rifai-event-trace"
 TRACE_VERSION = 1
 MAX_TRACE_EVENTS = 1_000_000
 MAX_TRACE_BYTES = 64 * 1024 * 1024
-MAX_EVENT_BYTES = 1024 * 1024
+MAX_EVENT_BYTES = 8 * 1024 * 1024
 _ZERO_CHECKSUM = "0" * 64
 
 _SECRET_TEXT = re.compile(
@@ -69,7 +68,10 @@ class ReplayDivergenceError(TraceError):
         self.sequence = sequence
         self.expected = expected
         self.actual = actual
-        super().__init__(f"Replay diverged at event #{sequence}: {message}")
+        detail = f"Replay diverged at event #{sequence}: {message}"
+        if expected is not None or actual is not None:
+            detail += f" Expected={expected!r}; actual={actual!r}."
+        super().__init__(detail)
 
 
 def _canonical_bytes(value: object) -> bytes:
@@ -164,10 +166,15 @@ def _redact_value(value: object, *, redact_sensitive: bool, sensitive: bool = Fa
         protected: dict[str, object] = {}
         for key, item in encoded.items():
             key_is_sensitive = _SENSITIVE_KEY.search(key) is not None
+            path_is_sensitive = (
+                key.casefold() in {"path", "file", "filename"}
+                and isinstance(item, str)
+                and _SENSITIVE_PATH.search(item) is not None
+            )
             protected[key] = _redact_value(
                 item,
                 redact_sensitive=True,
-                sensitive=key_is_sensitive,
+                sensitive=key_is_sensitive or path_is_sensitive,
             )
         return protected
     return encoded
@@ -194,6 +201,10 @@ def _raise_recorded_error(error: object) -> None:
         "OSError": OSError,
         "FileNotFoundError": FileNotFoundError,
         "PermissionError": PermissionError,
+        "TimeoutError": TimeoutError,
+        "ConnectionError": ConnectionError,
+        "IndexError": IndexError,
+        "KeyError": KeyError,
         "ValueError": ValueError,
         "TypeError": TypeError,
         "RuntimeError": RuntimeError,
@@ -261,6 +272,7 @@ class RuntimeTraceSession:
         document: Mapping[str, object],
         expected_identity: Mapping[str, object],
     ) -> RuntimeTraceSession:
+        cls.verify_document(document)
         actual = document.get("identity")
         if not isinstance(actual, dict):
             raise TraceIntegrityError("Trace identity is missing or malformed.")
@@ -306,10 +318,27 @@ class RuntimeTraceSession:
                     f"Trace exceeds the maximum size of {MAX_TRACE_BYTES} bytes."
                 )
             raw = trace_path.read_bytes()
+            if len(raw) > MAX_TRACE_BYTES:
+                raise TraceIntegrityError(
+                    f"Trace exceeds the maximum size of {MAX_TRACE_BYTES} bytes."
+                )
         except OSError as exc:
             raise TraceIntegrityError(f"Could not read trace {trace_path}: {exc}") from exc
+        def unique_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
+            result: dict[str, object] = {}
+            for key, value in pairs:
+                if key in result:
+                    raise TraceIntegrityError(
+                        f"Trace JSON contains duplicate object key {key!r}."
+                    )
+                result[key] = value
+            return result
+
         try:
-            document = json.loads(raw.decode("utf-8"))
+            document = json.loads(
+                raw.decode("utf-8"),
+                object_pairs_hook=unique_object,
+            )
         except (UnicodeDecodeError, json.JSONDecodeError) as exc:
             raise TraceIntegrityError(f"Trace is not valid UTF-8 JSON: {exc}") from exc
         if not isinstance(document, dict):
@@ -319,35 +348,115 @@ class RuntimeTraceSession:
 
     @staticmethod
     def verify_document(document: Mapping[str, object]) -> None:
+        expected_root_keys = {
+            "format", "trace_version", "identity", "program",
+            "events", "outcome", "checksum",
+        }
+        if set(document) != expected_root_keys:
+            raise TraceIntegrityError("Trace root contains missing or unknown fields.")
         if document.get("format") != TRACE_FORMAT:
             raise TraceIntegrityError("Unknown trace format identifier.")
-        if document.get("trace_version") != TRACE_VERSION:
+        if type(document.get("trace_version")) is not int or document.get("trace_version") != TRACE_VERSION:
             raise TraceIntegrityError(
                 f"Unsupported trace version {document.get('trace_version')!r}; "
                 f"this runtime supports version {TRACE_VERSION}."
             )
+
         identity = document.get("identity")
         program = document.get("program")
         events = document.get("events")
         outcome = document.get("outcome")
         if not isinstance(identity, dict) or not isinstance(program, dict):
             raise TraceIntegrityError("Trace identity or program metadata is malformed.")
+
+        identity_keys = {
+            "source_hash", "package_lock_hash", "compiler_version",
+            "runtime_version", "bytecode_version", "environment",
+            "optimized", "capability_grants", "file_read_root_hash",
+            "file_write_root_hash",
+        }
+        if set(identity) != identity_keys:
+            raise TraceIntegrityError("Trace identity contains missing or unknown fields.")
+        if not isinstance(identity.get("source_hash"), str) or re.fullmatch(
+            r"[a-f0-9]{64}", identity["source_hash"]
+        ) is None:
+            raise TraceIntegrityError("Trace source_hash must be a lowercase SHA-256 digest.")
+        lock_hash = identity.get("package_lock_hash")
+        if lock_hash is not None and (
+            not isinstance(lock_hash, str)
+            or re.fullmatch(r"[a-f0-9]{64}", lock_hash) is None
+        ):
+            raise TraceIntegrityError("Trace package_lock_hash must be null or a lowercase SHA-256 digest.")
+        for field in ("compiler_version", "runtime_version"):
+            if not isinstance(identity.get(field), str) or not identity[field]:
+                raise TraceIntegrityError(f"Trace {field} must be a non-empty string.")
+        if type(identity.get("bytecode_version")) is not int or identity["bytecode_version"] < 1:
+            raise TraceIntegrityError("Trace bytecode_version must be a positive integer.")
+        environment = identity.get("environment")
+        environment_keys = {"python_implementation", "python_minor", "platform", "machine"}
+        if (
+            not isinstance(environment, dict)
+            or set(environment) != environment_keys
+            or any(not isinstance(environment.get(key), str) or not environment[key]
+                   for key in environment_keys)
+        ):
+            raise TraceIntegrityError("Trace environment fingerprint is malformed.")
+        if type(identity.get("optimized")) is not bool:
+            raise TraceIntegrityError("Trace optimized identity flag must be a boolean.")
+        grants = identity.get("capability_grants")
+        if (
+            not isinstance(grants, list)
+            or any(not isinstance(item, str) or not item for item in grants)
+            or grants != sorted(set(grants))
+        ):
+            raise TraceIntegrityError("Trace capability_grants must be unique sorted strings.")
+        for field in ("file_read_root_hash", "file_write_root_hash"):
+            value = identity.get(field)
+            if value is not None and (
+                not isinstance(value, str)
+                or re.fullmatch(r"[a-f0-9]{64}", value) is None
+            ):
+                raise TraceIntegrityError(f"Trace {field} must be null or a lowercase SHA-256 digest.")
+
+        if (
+            set(program) != {"filename", "kind", "optimized", "backend"}
+            or not isinstance(program.get("filename"), str)
+            or not program["filename"]
+            or not isinstance(program.get("kind"), str)
+            or program.get("kind") not in {"source", "bytecode"}
+            or type(program.get("optimized")) is not bool
+            or program.get("optimized") != identity["optimized"]
+            or program.get("backend") != "python-vm"
+        ):
+            raise TraceIntegrityError("Trace program metadata is malformed or unsupported.")
+
         if not isinstance(events, list) or len(events) > MAX_TRACE_EVENTS:
             raise TraceIntegrityError("Trace event collection is invalid or exceeds its limit.")
-        if not isinstance(outcome, dict):
+        if (
+            not isinstance(outcome, dict)
+            or set(outcome) != {"status", "diagnostic"}
+            or not isinstance(outcome.get("status"), str)
+            or outcome.get("status") not in {"success", "error", "aborted"}
+            or not isinstance(outcome.get("diagnostic"), dict)
+        ):
             raise TraceIntegrityError("Trace outcome is missing or malformed.")
         previous = _ZERO_CHECKSUM
         for index, event in enumerate(events, start=1):
-            if not isinstance(event, dict):
-                raise TraceIntegrityError(f"Trace event #{index} is malformed.")
+            if not isinstance(event, dict) or set(event) != {
+                "sequence", "kind", "payload", "previous_checksum", "checksum"
+            }:
+                raise TraceIntegrityError(f"Trace event #{index} is malformed or has unknown fields.")
             sequence = event.get("sequence")
             kind = event.get("kind")
             payload = event.get("payload")
             prior = event.get("previous_checksum")
             checksum = event.get("checksum")
-            if sequence != index or not isinstance(kind, str) or not kind:
+            if (
+                type(sequence) is not int or sequence != index
+                or not isinstance(kind, str) or not kind or len(kind) > 128
+            ):
                 raise TraceIntegrityError(f"Trace event #{index} has invalid ordering or kind.")
-            if prior != previous or not isinstance(checksum, str):
+            if prior != previous or not isinstance(checksum, str) or re.fullmatch(r"[a-f0-9]{64}", checksum) is None:
                 raise TraceIntegrityError(f"Trace event #{index} breaks the checksum chain.")
             core = {
                 "sequence": sequence,
@@ -368,7 +477,10 @@ class RuntimeTraceSession:
             "events": events,
             "outcome": outcome,
         }
-        if document.get("checksum") != _digest(root):
+        root_checksum = document.get("checksum")
+        if not isinstance(root_checksum, str) or re.fullmatch(r"[a-f0-9]{64}", root_checksum) is None:
+            raise TraceIntegrityError("Trace root checksum is malformed.")
+        if root_checksum != _digest(root):
             raise TraceIntegrityError("Trace root checksum mismatch.")
 
     @property
@@ -490,7 +602,14 @@ class RuntimeTraceSession:
                     "status": "error",
                     "error": {"type": type(exc).__name__, "message": str(exc)},
                 }
-                payload = {"request": safe_request, "outcome": outcome}
+                payload = {
+                    "request": safe_request,
+                    "outcome": _redact_value(
+                        outcome,
+                        redact_sensitive=self.redact_sensitive,
+                        sensitive=sensitive,
+                    ),
+                }
                 self._append(kind, payload)
                 raise
             outcome = {
@@ -619,17 +738,22 @@ class RuntimeTraceSession:
             "events": self._events,
             "outcome": self._outcome,
         }
-        return {**root, "checksum": _digest(root)}
+        document = {**root, "checksum": _digest(root)}
+        self.verify_document(document)
+        return document
 
-    def write(self, path: str | Path) -> None:
+    def write(self, path: str | Path, *, compact: bool = False) -> None:
+        if type(compact) is not bool:
+            raise ValueError("compact must be a boolean.")
         target = Path(path)
         document = self.to_document()
+        formatting = {"separators": (",", ":")} if compact else {"indent": 2}
         rendered = json.dumps(
             document,
             ensure_ascii=False,
-            indent=2,
             sort_keys=True,
             allow_nan=False,
+            **formatting,
         ) + "\n"
         if len(rendered.encode("utf-8")) > MAX_TRACE_BYTES:
             raise TraceIntegrityError(

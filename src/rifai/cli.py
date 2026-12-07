@@ -28,7 +28,6 @@ from rifai.vm.machine import VirtualMachine
 from rifai.vm.observability import RuntimeProfiler
 from rifai.vm.recording import (
     RuntimeTraceSession,
-    ReplayDivergenceError,
     TraceCompatibilityError,
     TraceError,
     TraceIntegrityError,
@@ -643,6 +642,12 @@ def _trace_identity(
     if lock_path is not None:
         lock_hash = hashlib.sha256(lock_path.read_bytes()).hexdigest()
 
+    def root_fingerprint(root: Path | None) -> str | None:
+        return (
+            hashlib.sha256(str(root).encode("utf-8")).hexdigest()
+            if root is not None else None
+        )
+
     return {
         "source_hash": hashlib.sha256(raw).hexdigest(),
         "package_lock_hash": lock_hash,
@@ -652,8 +657,8 @@ def _trace_identity(
         "environment": RuntimeTraceSession.environment_fingerprint(),
         "optimized": optimize,
         "capability_grants": sorted(capabilities.grants),
-        "file_read_root": str(capabilities.file_read_root) if capabilities.file_read_root else None,
-        "file_write_root": str(capabilities.file_write_root) if capabilities.file_write_root else None,
+        "file_read_root_hash": root_fingerprint(capabilities.file_read_root),
+        "file_write_root_hash": root_fingerprint(capabilities.file_write_root),
     }
 
 
@@ -668,8 +673,23 @@ def _load_trace_program(
     filename = metadata.get("filename")
     kind = metadata.get("kind")
     optimized = metadata.get("optimized")
-    if not isinstance(filename, str) or not filename or kind not in {"source", "bytecode"} or type(optimized) is not bool:
+    if (
+        not isinstance(filename, str)
+        or not filename
+        or not isinstance(kind, str)
+        or kind not in {"source", "bytecode"}
+        or type(optimized) is not bool
+    ):
         raise TraceIntegrityError("Trace program metadata is invalid.")
+    if (
+        filename in {".", ".."}
+        or "/" in filename
+        or "\\" in filename
+        or ":" in filename
+        or "\\x00" in filename
+        or Path(filename).name != filename
+    ):
+        raise TraceIntegrityError("Trace program filename must be a plain basename, not a path.")
 
     candidate = program_override
     if candidate is None:
@@ -702,21 +722,59 @@ def _load_trace_program(
     return candidate, module, source
 
 
-def _policy_from_trace_identity(identity: dict[str, object]) -> CapabilityPolicy:
+def _policy_from_trace_identity(
+    identity: dict[str, object],
+    *,
+    file_read_root: Path | None = None,
+    file_write_root: Path | None = None,
+) -> CapabilityPolicy:
     grants = identity.get("capability_grants")
-    read_root = identity.get("file_read_root")
-    write_root = identity.get("file_write_root")
     if not isinstance(grants, list) or not all(isinstance(item, str) for item in grants):
         raise TraceIntegrityError("Trace capability metadata is malformed.")
+
+    def validate_root(
+        effect: str,
+        supplied: Path | None,
+        expected_hash: object,
+    ) -> Path | None:
+        flag = "--file-read-root" if effect == "FileRead" else "--file-write-root"
+        if effect not in grants:
+            if supplied is not None:
+                raise TraceCompatibilityError(
+                    f"{flag} was supplied but the trace did not record {effect}."
+                )
+            if expected_hash is not None:
+                raise TraceIntegrityError(f"Trace has a root fingerprint without {effect}.")
+            return None
+        if supplied is None:
+            raise TraceCompatibilityError(
+                f"Replay requires the original {flag}; "
+                "the trace stores only its privacy-preserving fingerprint."
+            )
+        try:
+            resolved = supplied.expanduser().resolve()
+        except OSError as exc:
+            raise TraceCompatibilityError(f"Could not resolve the {effect} root: {exc}") from exc
+        if not resolved.is_dir():
+            raise TraceCompatibilityError(f"The supplied {effect} root is not an existing directory.")
+        actual_hash = hashlib.sha256(str(resolved).encode("utf-8")).hexdigest()
+        if not isinstance(expected_hash, str) or actual_hash != expected_hash:
+            raise TraceCompatibilityError(
+                f"The supplied {effect} root does not match the recorded root fingerprint."
+            )
+        return resolved
+
+    read_root = validate_root("FileRead", file_read_root, identity.get("file_read_root_hash"))
+    write_root = validate_root("FileWrite", file_write_root, identity.get("file_write_root_hash"))
     try:
         return CapabilityPolicy(
             grants=frozenset(grants),
-            file_read_root=Path(read_root) if isinstance(read_root, str) else None,
-            file_write_root=Path(write_root) if isinstance(write_root, str) else None,
+            file_read_root=read_root,
+            file_write_root=write_root,
         )
     except (OSError, ValueError) as exc:
         raise TraceCompatibilityError(
-            f"Recorded capability roots are unavailable or invalid: {exc}"
+            f"Recorded capability policy is unavailable or invalid: {exc}"
         ) from exc
 
 
@@ -726,7 +784,6 @@ def _diagnostic_from_runtime_error(exc: VMRuntimeError) -> dict[str, object]:
         "message": exc.diagnostic.message,
         "line": exc.diagnostic.line,
         "column": exc.diagnostic.column,
-        "stack_trace": exc.format_stack_trace(),
     }
 
 
@@ -737,7 +794,15 @@ def _run_record_command(
     optimize: bool,
     capabilities: CapabilityPolicy,
     redact_sensitive: bool = True,
+    compact: bool = False,
 ) -> int:
+    try:
+        if output_path.resolve() == file_path.resolve():
+            print("[record] Trace output must not overwrite the source/bytecode input.", file=sys.stderr)
+            return 2
+    except OSError as exc:
+        print(f"[record] Could not resolve trace output path: {exc}", file=sys.stderr)
+        return 2
     if file_path.suffix.lower() == ".rif":
         module, _, _ = _compile_source_file(file_path, optimize=optimize)
     elif file_path.suffix.lower() == ".rbc":
@@ -795,7 +860,7 @@ def _run_record_command(
 
     try:
         session.finish(status, diagnostic)
-        session.write(output_path)
+        session.write(output_path, compact=compact)
     except TraceError as exc:
         print(f"[record] Could not finalize trace: {exc}", file=sys.stderr)
         return 1
@@ -813,6 +878,9 @@ def _run_record_command(
 def _run_replay_command(
     trace_path: Path,
     program_override: Path | None = None,
+    *,
+    file_read_root: Path | None = None,
+    file_write_root: Path | None = None,
 ) -> int:
     try:
         document = RuntimeTraceSession.read_document(trace_path)
@@ -825,7 +893,11 @@ def _run_replay_command(
         assert isinstance(identity_doc, dict)
         optimize = metadata["optimized"]
         assert type(optimize) is bool
-        capabilities = _policy_from_trace_identity(identity_doc)
+        capabilities = _policy_from_trace_identity(
+            identity_doc,
+            file_read_root=file_read_root,
+            file_write_root=file_write_root,
+        )
         current_identity = _trace_identity(
             program_path,
             module,
@@ -848,7 +920,8 @@ def _run_replay_command(
     except VMRuntimeError as exc:
         status = "error"
         diagnostic = _diagnostic_from_runtime_error(exc)
-        _print_runtime_error(exc, str(program_path))
+        if session.divergence is None:
+            _print_runtime_error(exc, str(program_path))
     except BytecodeValidationError as exc:
         status = "error"
         diagnostic = {
@@ -859,7 +932,8 @@ def _run_replay_command(
     except TraceError as exc:
         status = "error"
         diagnostic = {"phase": "trace", "message": str(exc)}
-        print(f"[replay] {exc}", file=sys.stderr)
+        if session.divergence is None:
+            print(f"[replay] {exc}", file=sys.stderr)
     except Exception as exc:
         status = "error"
         diagnostic = {
@@ -901,6 +975,9 @@ def _run_debug_replay_command(
     trace_path: Path,
     program_override: Path | None,
     breakpoints: Sequence[int],
+    *,
+    file_read_root: Path | None = None,
+    file_write_root: Path | None = None,
 ) -> int:
     try:
         document = RuntimeTraceSession.read_document(trace_path)
@@ -912,7 +989,11 @@ def _run_debug_replay_command(
         assert isinstance(metadata, dict) and isinstance(identity_doc, dict)
         optimize = metadata["optimized"]
         assert type(optimize) is bool
-        capabilities = _policy_from_trace_identity(identity_doc)
+        capabilities = _policy_from_trace_identity(
+            identity_doc,
+            file_read_root=file_read_root,
+            file_write_root=file_write_root,
+        )
         current_identity = _trace_identity(
             program_path, module, optimize=optimize, capabilities=capabilities
         )
@@ -936,8 +1017,15 @@ def _run_debug_replay_command(
     )
     try:
         outcome = debugger.run()
+    except TraceError as exc:
+        if session.divergence is not None:
+            print(f"[debug] {session.divergence}", file=sys.stderr)
+        else:
+            print(f"[debug] {exc}", file=sys.stderr)
+        return 1
     except VMRuntimeError as exc:
-        print(exc.diagnostic.format(str(program_path)), file=sys.stderr)
+        if session.divergence is None:
+            print(exc.diagnostic.format(str(program_path)), file=sys.stderr)
         if session.divergence is None:
             try:
                 session.finish(
@@ -1411,6 +1499,7 @@ def build_parser() -> argparse.ArgumentParser:
     record_parser.add_argument("-o", "--output", type=Path, required=True, help="Output .rtrace trace file.")
     record_parser.add_argument("--no-optimize", action="store_true", help="Disable compiler optimizations for source programs.")
     record_parser.add_argument("--no-redact-sensitive", action="store_true", help="Keep sensitive effect arguments/results in the trace; use only in trusted environments.")
+    record_parser.add_argument("--compact", action="store_true", help="Write compact JSON while preserving every logical event.")
     _add_capability_arguments(record_parser)
 
     replay_parser = subparsers.add_parser(
@@ -1419,6 +1508,8 @@ def build_parser() -> argparse.ArgumentParser:
     )
     replay_parser.add_argument("trace", type=Path, help="Path to a .rtrace trace file.")
     replay_parser.add_argument("--program", type=Path, help="Override the source/bytecode path stored in the trace.")
+    replay_parser.add_argument("--file-read-root", type=Path, help="Supply the original FileRead root fingerprint match.")
+    replay_parser.add_argument("--file-write-root", type=Path, help="Supply the original FileWrite root fingerprint match.")
 
     repl_parser = subparsers.add_parser("repl", help="Start the interactive Rifa'i REPL.")
     repl_parser.add_argument("--no-optimize", action="store_true", help="Disable compiler optimizations.")
@@ -1603,9 +1694,15 @@ def main(argv: Sequence[str] | None = None) -> int:
             optimize=not args.no_optimize,
             capabilities=policy,
             redact_sensitive=not args.no_redact_sensitive,
+            compact=args.compact,
         )
     if args.command == "replay":
-        return _run_replay_command(args.trace, args.program)
+        return _run_replay_command(
+            args.trace,
+            args.program,
+            file_read_root=args.file_read_root,
+            file_write_root=args.file_write_root,
+        )
     if args.command == "profile":
         try:
             policy = _cli_capability_policy(
@@ -1643,7 +1740,13 @@ def main(argv: Sequence[str] | None = None) -> int:
             output_format=args.format,
         )
     if args.command == "debug" and args.replay is not None:
-        return _run_debug_replay_command(args.replay, args.file, args.breakpoint)
+        return _run_debug_replay_command(
+            args.replay,
+            args.file,
+            args.breakpoint,
+            file_read_root=args.file_read_root,
+            file_write_root=args.file_write_root,
+        )
     if args.command == "debug" and args.file is None:
         print("[debug] Provide a source file or --replay <trace>.", file=sys.stderr)
         return 2

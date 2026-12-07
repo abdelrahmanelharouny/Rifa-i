@@ -840,7 +840,7 @@ class VirtualMachine:
                 trace.observe("task.schedule", {
                     "task_id": handle.task_id,
                     "function": handle.function_name,
-                    "arguments": [format_value(value) for value in handle.arguments],
+                    "argument_count": len(handle.arguments),
                 })
             target = functions.get(handle.function_name)
             if target is None or not target.is_task:
@@ -961,7 +961,7 @@ class VirtualMachine:
                     "actor_id": actor_system.current_actor_id,
                     "actor_type": actor_name,
                     "method": method_name,
-                    "arguments": [format_value(value) for value in arguments],
+                    "argument_count": len(arguments),
                 })
             if actor_system is None:
                 raise ActorRuntimeError("Actor bytecode requires an active ActorSystem.")
@@ -1616,7 +1616,7 @@ class VirtualMachine:
                         "actor_id": reference.actor_id,
                         "actor_type": actor_name,
                         "method": method_name,
-                        "arguments": [format_value(value) for value in arguments],
+                        "argument_count": argument_count,
                     })
                 try:
                     if opcode is Opcode.ACTOR_SEND:
@@ -1682,7 +1682,7 @@ class VirtualMachine:
                             "task_id": handle.task_id,
                             "scope_id": handle.owner_scope_id,
                             "function": handle.function_name,
-                            "arguments": [format_value(value) for value in arguments],
+                            "argument_count": len(arguments),
                         })
                 except (TypeError, ValueError, RuntimeError) as exc:
                     raise fault(str(exc), instruction) from None

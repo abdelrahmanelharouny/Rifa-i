@@ -269,10 +269,11 @@ def collect_findings(
         "tests/unit/test_phase53_consolidated.py",
         "tests/unit/test_phase54_effects_capabilities.py",
         "tests/unit/test_phase55_structured_concurrency.py",
+        "tests/unit/test_phase57_record_replay.py",
     ]
     missing_tests = [item for item in required_tests if not (root / item).is_file()]
     if not missing_tests:
-        add("quality.regression_suites", "PASS", "repository", "TwinSpec, security, observability, performance, production-acceptance, Phase 51 collections, Phase 52/53 Assurance/consolidation, Phase 54 effect/capability, Phase 55 structured-concurrency, and Phase 56 actor-isolation regressions are present.")
+        add("quality.regression_suites", "PASS", "repository", "TwinSpec, security, observability, performance, production-acceptance, Phase 51 collections, Phase 52/53 Assurance/consolidation, Phase 54 effects/capabilities, Phase 55 structured concurrency, Phase 56 actors, and Phase 57 deterministic record/replay regressions are present.")
     else:
         add("quality.regression_suites", "FAIL", "repository", f"Missing regression suites: {missing_tests}")
 
@@ -513,6 +514,48 @@ def collect_findings(
             "FAIL",
             "repository",
             "One or more Phase 56 ActorSystem, language syntax, semantic checks, actor IR/bytecode/VM, Sendable, verifier, regression, exports, or documentation requirements are missing.",
+        )
+
+
+    trace_runtime = _read(root, "src/rifai/vm/recording.py") or ""
+    trace_vm = _read(root, "src/rifai/vm/machine.py") or ""
+    trace_cli = _read(root, "src/rifai/cli.py") or ""
+    trace_debugger = _read(root, "src/rifai/vm/debugger.py") or ""
+    trace_guide = _read(root, "docs/deterministic-record-replay.md") or ""
+    trace_report = _read(root, "docs/phase57-report.md") or ""
+    trace_schema = _read(root, "docs/schemas/runtime-trace.v1.schema.json") or ""
+    trace_tests = root / "tests/unit/test_phase57_record_replay.py"
+    phase57_ok = (
+        "TRACE_VERSION = 1" in trace_runtime
+        and "def verify_document" in trace_runtime
+        and "previous_checksum" in trace_runtime
+        and "ReplayDivergenceError" in trace_runtime
+        and "def external_effect" in trace_runtime
+        and "trace.exchange(" in trace_vm
+        and "task.schedule" in trace_vm
+        and "actor.schedule" in trace_vm
+        and "trace=self.trace" in trace_debugger
+        and '"record"' in trace_cli
+        and '"replay"' in trace_cli
+        and "--replay" in trace_cli
+        and trace_tests.is_file()
+        and bool(trace_guide)
+        and bool(trace_report)
+        and bool(trace_schema)
+    )
+    if phase57_ok:
+        add(
+            "quality.phase57_deterministic_record_replay",
+            "PASS",
+            "repository",
+            "Versioned event-level traces, SHA-256 event/root integrity, strict runtime/source/lockfile compatibility, sensitive-data redaction, replayable file effects, task/actor scheduling events, first-divergence diagnostics, record/replay/debug CLI, formal schema, and Phase 57 regressions are present.",
+        )
+    else:
+        add(
+            "quality.phase57_deterministic_record_replay",
+            "FAIL",
+            "repository",
+            "One or more Phase 57 trace format, integrity, compatibility, VM effect/scheduler hooks, CLI/debugger, schema, tests, or documentation integrations are missing.",
         )
 
     release_docs = _read(root, "docs/release-process.md") or ""

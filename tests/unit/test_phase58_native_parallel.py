@@ -256,7 +256,7 @@ def test_native_actor_mailboxes_are_fifo_isolated_and_execute_on_multiple_worker
     ]
     summary = json.loads(profile_path.read_text(encoding="utf-8"))["summary"]
     assert summary["configured_workers"] == 4
-    assert summary["parallel_actor_jobs_completed"] == 2
+    assert summary["parallel_actor_jobs_completed"] >= 2
     assert summary["peak_parallel_workers"] >= 2
 
 

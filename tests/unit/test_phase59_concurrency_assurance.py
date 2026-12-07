@@ -26,7 +26,7 @@ def _race_scenario() -> ScheduleScenario:
         "name": "two-task lost update",
         "initial_state": {"counter": 0, "a_local": None, "b_local": None, "unused": 0},
         "operations": [
-            {"id": "a.read", "task": "task_a", "kind": "copy", "target": "a_local", "source": "counter", "after": ["noise.set"]},
+            {"id": "a.read", "task": "task_a", "kind": "copy", "target": "a_local", "source": "counter"},
             {"id": "a.increment", "task": "task_a", "kind": "add", "target": "a_local", "value": 1},
             {"id": "a.write", "task": "task_a", "kind": "copy", "target": "counter", "source": "a_local"},
             {"id": "b.read", "task": "task_b", "kind": "copy", "target": "b_local", "source": "counter"},
@@ -133,7 +133,7 @@ def test_operation_errors_are_replayed_and_shrunk() -> None:
         "name": "invalid numeric state",
         "initial_state": {"count": "not-a-number", "unrelated": 0},
         "operations": [
-            {"id": "increase", "task": "worker", "kind": "add", "target": "count", "value": 1, "after": ["noise.set"]},
+            {"id": "increase", "task": "worker", "kind": "add", "target": "count", "value": 1},
             {"id": "noise.set", "task": "noise", "kind": "set", "target": "unrelated", "value": 99},
         ],
     })
@@ -145,6 +145,27 @@ def test_operation_errors_are_replayed_and_shrunk() -> None:
     assert failure["operation"] == "increase"
     assert failure["minimized_schedule"] == ["increase"]
     assert failure["minimized_reproduced"] is True
+
+
+def test_transition_invariants_disable_unsound_partial_order_reduction() -> None:
+    scenario = ScheduleScenario.from_document({
+        "format": "rifai.concurrent-scenario.v1",
+        "name": "intermediate invariant depends on order",
+        "initial_state": {"x": 0, "y": 0},
+        "operations": [
+            {"id": "set_x", "task": "task_x", "kind": "set", "target": "x", "value": 1},
+            {"id": "set_y", "task": "task_y", "kind": "set", "target": "y", "value": 1},
+        ],
+        "invariants": [
+            {"name": "x_never_exceeds_y", "expression": "x <= y"}
+        ],
+        "options": {"partial_order_reduction": True},
+    })
+    result = explore_schedules(scenario, seed=11)
+
+    assert result.report["summary"]["partial_order_reduction"] is False
+    assert result.report["summary"]["status"] == "FAIL"
+    assert result.report["first_failure"]["invariant"] == "x_never_exceeds_y"
 
 
 def test_partial_order_reduction_prunes_only_commuting_enabled_operations() -> None:

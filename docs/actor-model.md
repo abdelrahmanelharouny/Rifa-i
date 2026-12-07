@@ -120,9 +120,11 @@ The Bytecode disassembler lists actor state layouts and message signatures.
 
 Phase 56 actor execution is implemented in the Python VM only. The Native C11
 backend explicitly rejects actor-bearing IR; it does not silently generate
-sequential code or claim worker-thread execution. Native parallel execution
-and synchronized shared-runtime services are part of the subsequent roadmap
-phase.
+sequential code or claim worker-thread execution. Phase 58 adds a restricted
+scalar Native Task worker pool, but does not implement native Actor mailboxes
+or actor handler execution. Actor message scheduling remains serialized in
+the Python VM until a dedicated native actor isolation and mailbox design is
+implemented.
 
 ## Current language limits
 

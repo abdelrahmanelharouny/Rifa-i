@@ -215,11 +215,27 @@ by the native target. Phase 58 adds native structured tasks only for
 allocation-free float/bool task call graphs with no captures, effects, globals,
 I/O, built-ins, external C calls, closures, aggregate values, or nested task
 operations. Other task-bearing IR is rejected with NativeBackendUnsupported;
-it is never silently emitted as sequential code or run through the VM. Native
-Actor opcodes remain rejected and execute only through the Python VM
-ActorSystem. Traits, associated types, Result propagation, and Iterator loops
-are resolved before IR generation and therefore do not add runtime bytecode
-operations. Native compilation is opt-in through rifai native.
+it is never silently emitted as sequential code or run through the VM.
+
+Native Actor operations are implemented for actors whose state fields,
+message parameters, and non-void responses are float or bool. Each actor owns
+private state and a bounded FIFO mailbox; only one dispatcher runs for one
+actor at a time, while different actors may execute on separate workers.
+Actor handlers can call only transitively verified scalar helper functions.
+They cannot allocate managed objects, use I/O, built-ins, closures, nested
+Tasks, nested actor messaging, or external C symbols. A shared/exclusive
+heap-world lock prevents mark-and-sweep from tracing actor state while a
+handler mutates it. The actor registry keeps each state object rooted.
+
+Native FFI exports remain serialized through a process-wide atomic gate.
+Modules containing parallel Task or Actor operations are rejected by the
+exported FFI compiler, and NativeInteropCompiler rejects external bindings on
+parallel graphs. This keeps the process-global allocator and trap boundary
+outside worker execution.
+
+Traits, associated types, Result propagation, and Iterator loops are resolved
+before IR generation and therefore do not add runtime bytecode operations.
+Native compilation is opt-in through rifai native.
 
 ## API errors
 
@@ -280,7 +296,7 @@ described above. Unsupported native operations fail explicitly with
 `NativeBackendUnsupported`; the native target never falls back to the VM.
 
 
-## Native parallel task boundary (Phase 58)
+## Native parallel Tasks and Actors (Phase 58)
 
 The Native C11 backend now runs eligible task fn bodies on a real worker pool.
 The default worker count is selected from the build host CPU count and capped

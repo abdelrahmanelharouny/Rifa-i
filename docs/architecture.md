@@ -1,6 +1,6 @@
 # Rifa'i Compiler Architecture
 
-Rifa'i is a statically typed programming language with a Python-hosted compiler, a versioned bytecode VM, and an optional native C11 compilation target. The normal source pipeline lowers through typed IR; verified programs can be emitted as bytecode v11 for the reference Python VM or compiled to a standalone native executable when their features are supported by the Native backend. The VM additionally provides structured cooperative tasks and isolated actors; task- or actor-bearing IR is explicitly rejected by the Native C11 backend in the current release.
+Rifa'i is a statically typed programming language with a Python-hosted compiler, a versioned bytecode VM, and an optional native C11 compilation target. The normal source pipeline lowers through typed IR; verified programs can be emitted as bytecode v11 for the reference Python VM or compiled to a standalone native executable when their features are supported by the Native backend. The Python VM provides the full structured cooperative Task and isolated Actor runtimes. Phase 58 adds a statically restricted Native parallel subset with real OS worker threads for eligible Tasks and scalar Actors; unsupported task/actor contracts remain rejected explicitly.
 
 ## 1. Complete Pipeline
 
@@ -198,6 +198,7 @@ The current implementation is the result of the following milestones:
 - **Phase 55 — Structured concurrency (bytecode v10):** Scope-owned Task<T> handles, deterministic cooperative task scheduling, joining, cancellation, and failure propagation in the Python VM.
 - **Phase 56 — Actor model and safe data isolation (bytecode v11):** Actor<T> references, private actor state, bounded FIFO mailboxes, Sendable message-transfer checks, copy isolation, and debugger/GC integration in the Python VM.
 - **Phase 57 — Deterministic Record & Replay:** Versioned Event-Level traces, SHA-256 event-chain integrity, strict source/runtime/lockfile compatibility, replayed VM file-effect results, host-effect hooks, and deterministic Task/Actor scheduling diagnostics. This is Python-VM tooling/runtime instrumentation; it preserves Bytecode v11 and the frozen source-language contract.
+- **Phase 58 — Native Parallel Execution:** POSIX/Win32 worker pool, native structured Tasks and isolated Actors for a verified float/bool subset, synchronized actor mailboxes, GC world-lock coordination, serialized FFI boundaries, and sanitizer-backed concurrency tests.
 
 ## 13. Native C11 Backend
 
@@ -214,7 +215,7 @@ bounds; arrays including nested and nominal-element arrays; structs; unit and
 payload enums; enum matching including guarded arms; generalized iterators;
 typed Result propagation; Unicode-aware string operations; and capability-
 gated file operations. The implementation details and complete list are
-maintained in `docs/native-backend.md`. Structured tasks and actor message dispatch are currently Python-VM-only; the Native C11 backend rejects task-bearing or actor-bearing IR explicitly rather than generating sequential code or silently falling back to interpretation.
+maintained in `docs/native-backend.md`. Phase 58 adds native Tasks and Actors for a restricted float/bool subset. Task call graphs must be allocation-free and effect-free; actor state and messages remain private scalar data coordinated with the collector. Unsupported graphs fail with `NativeBackendUnsupported`; the backend never silently lowers parallel operations to sequential code or falls back to interpretation. See `docs/native-parallel-execution.md`.
 
 Native memory management uses tracing mark-and-sweep collection with
 liveness-aware roots. Resource limits are configurable. File I/O is disabled

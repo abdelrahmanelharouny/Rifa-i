@@ -84,8 +84,12 @@ operation, and invariant limits.
 - State memoization avoids re-exploring an identical completed-operation set
   and state pair.
 - Partial-order reduction collapses a choice only when every currently enabled
-  pair of operations has disjoint read/write footprints. Operation footprints
-  are derived from the declarative operation kind.
+  pair of operations has disjoint read/write footprints. Guard-expression reads
+  are included in those footprints.
+- If the scenario contains an invariant checked after every transition, POR is
+  conservatively disabled: an intermediate invariant can depend on operation
+  order even when the operations write disjoint variables. Terminal-only
+  invariants do not require this restriction.
 - Invariants can be checked after every transition or only at terminal states.
 - A state with pending operations and no enabled transition is reported as a
   deadlock with blocked operation IDs and a state snapshot.
@@ -99,7 +103,8 @@ operation, and invariant limits.
 
 The explorer uses bounded delta debugging over the failing operation sequence.
 A candidate is retained only when it reproduces the same failure kind and
-invariant/operation identity. For deadlocks, it separately retains the
+invariant/operation identity. Explicit and same-task program-order dependencies
+are preserved when replaying reduced schedules. For deadlocks, it separately retains the
 completed execution prefix and the still-blocked operation set; it can remove
 irrelevant completed or blocked operations only when the reduced model remains
 deadlocked. The report includes the minimized schedule, minimized blocked

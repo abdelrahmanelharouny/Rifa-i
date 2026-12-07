@@ -345,6 +345,20 @@ class ScheduleScenario:
             capacity = raw.get("capacity")
             if capacity is not None and (type(capacity) is not int or not 1 <= capacity <= 1_000_000):
                 raise ScheduleExplorationError(f"Operation {operation_id!r} capacity must be between 1 and 1000000.")
+            if target is not None and kind not in {"set", "copy", "add", "append", "receive"}:
+                raise ScheduleExplorationError(f"target is not valid for {kind} operation {operation_id!r}.")
+            if queue is not None and kind not in {"send", "receive"}:
+                raise ScheduleExplorationError(f"queue is not valid for {kind} operation {operation_id!r}.")
+            if source is not None and kind not in {"copy", "append", "send"}:
+                raise ScheduleExplorationError(f"source is not valid for {kind} operation {operation_id!r}.")
+            if "value" in raw and kind not in {"set", "add", "append", "send"}:
+                raise ScheduleExplorationError(f"value is not valid for {kind} operation {operation_id!r}.")
+            if kind == "append" and source == target:
+                raise ScheduleExplorationError(f"append operation {operation_id!r} cannot append a collection to itself.")
+            if kind == "send" and source == queue:
+                raise ScheduleExplorationError(f"send operation {operation_id!r} cannot enqueue a queue into itself.")
+            if kind == "receive" and target == queue:
+                raise ScheduleExplorationError(f"receive operation {operation_id!r} must store its message outside the queue.")
             if kind == "set" and (target is None or "value" not in raw):
                 raise ScheduleExplorationError(f"set operation {operation_id!r} needs target and value.")
             if kind == "copy" and (target is None or source is None):
@@ -975,7 +989,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         result = run_schedule_file(
             args.scenario, seed=args.seed, max_schedules=args.max_schedules,
             max_states=args.max_states,
-            partial_order_reduction=not args.no_por,
+            partial_order_reduction=False if args.no_por else None,
             minimize=not args.no_minimize, minimize_budget=args.minimize_budget,
         )
     except (ScheduleExplorationError, OSError) as exc:

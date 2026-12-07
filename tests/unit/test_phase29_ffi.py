@@ -35,7 +35,22 @@ def _build(source: str, tmp_path):
     result = NativeFFICompiler().compile_shared_library(
         compilation.ir_module, tmp_path / library_name
     )
-    library = ctypes.CDLL(str(result.library_path))
+    # A MinGW DLL may depend on runtime DLLs located beside gcc.exe.
+    # Add that toolchain directory only while Windows loads the shared module.
+    dll_directory = None
+    if os.name == "nt" and hasattr(os, "add_dll_directory"):
+        configured = os.environ.get("CC")
+        compiler_name = configured.split()[0] if configured and configured.split() else "gcc"
+        compiler_path = shutil.which(compiler_name)
+        if compiler_path is not None:
+            dll_directory = os.add_dll_directory(
+                str(Path(compiler_path).resolve().parent)
+            )
+    try:
+        library = ctypes.CDLL(str(result.library_path))
+    finally:
+        if dll_directory is not None:
+            dll_directory.close()
     return result, library
 
 

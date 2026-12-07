@@ -989,9 +989,6 @@ def _shrink_failure(
         for start in range(0, len(current), chunk_size):
             if attempts >= budget:
                 break
-            removed = current[start:start + chunk_size]
-            if any(operation_id in protected for operation_id in removed):
-                continue
             candidate = current[:start] + current[start + chunk_size:]
             attempts += 1
             reproduced = _replay_selected(scenario, candidate)

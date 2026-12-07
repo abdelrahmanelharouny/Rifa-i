@@ -32,6 +32,16 @@ from rifai.bytecode import (
     disassemble,
 )
 from rifai.compiler import CompilationResult, Compiler
+from rifai.concurrency_assurance import (
+    ScheduleExplorationError,
+    ScheduleExplorationResult,
+    ScheduleInvariant,
+    ScheduleOperation,
+    ScheduleScenario,
+    explore_schedules,
+    load_scenario,
+    run_schedule_file,
+)
 from rifai.capabilities import CapabilityError, CapabilityPolicy, CORE_EFFECTS
 from rifai.frontend.effect_system import EffectAnalysis, EffectAnalyzer
 from rifai.ir import (
@@ -265,6 +275,14 @@ __all__ = [
     "NativeCompiler",
     "NativeFFIBuildResult",
     "NativeInteropCompiler",
+    "ScheduleExplorationError",
+    "ScheduleExplorationResult",
+    "ScheduleInvariant",
+    "ScheduleOperation",
+    "ScheduleScenario",
+    "explore_schedules",
+    "load_scenario",
+    "run_schedule_file",
     "Instruction",
     "InstructionSnapshot",
     "InteractiveDebugger",

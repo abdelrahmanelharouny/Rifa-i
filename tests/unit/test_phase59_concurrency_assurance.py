@@ -22,7 +22,7 @@ def _race_scenario() -> ScheduleScenario:
         "name": "two-task lost update",
         "initial_state": {"counter": 0, "a_local": None, "b_local": None, "unused": 0},
         "operations": [
-            {"id": "a.read", "task": "task_a", "kind": "copy", "target": "a_local", "source": "counter"},
+            {"id": "a.read", "task": "task_a", "kind": "copy", "target": "a_local", "source": "counter", "after": ["noise.set"]},
             {"id": "a.increment", "task": "task_a", "kind": "add", "target": "a_local", "value": 1},
             {"id": "a.write", "task": "task_a", "kind": "copy", "target": "counter", "source": "a_local"},
             {"id": "b.read", "task": "task_b", "kind": "copy", "target": "b_local", "source": "counter"},

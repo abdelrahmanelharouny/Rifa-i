@@ -574,6 +574,9 @@ def collect_findings(
         "def explore_schedules(" in schedule_engine
         and "def _shrink_failure(" in schedule_engine
         and "def _independent(" in schedule_engine
+        and "has_transition_invariants" in schedule_engine
+        and "item.after, item.when" in schedule_engine
+        and "def _shrink_consistency_pair(" in schedule_engine
         and '"schedule"' in schedule_assurance.split("SUPPORTED_CHECKS", 1)[1].split("\n", 1)[0]
         and '"schedule-explore"' in schedule_cli
         and 'rifai-schedule-explore = "rifai.concurrency_assurance:main"' in (_read(root, "pyproject.toml") or "")

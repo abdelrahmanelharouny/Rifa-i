@@ -438,6 +438,7 @@ class BytecodeOptimizer:
                 return_type=function.return_type,
                 capture_types=function.capture_types,
                 effects=function.effects,
+                is_task=function.is_task,
             )
             for function in functions
         )
@@ -449,6 +450,7 @@ class BytecodeOptimizer:
             functions=compact_functions,
             debug_info=module.debug_info,
             required_effects=module.required_effects,
+            actor_definitions=module.actor_definitions,
         )
 
         final_validation = BytecodeVerifier().verify(optimized)

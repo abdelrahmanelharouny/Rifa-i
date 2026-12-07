@@ -21,6 +21,20 @@ FIXTURE = ROOT / "examples/assurance/phase60_trace_acceptance.rif"
 SCENARIO = ROOT / "examples/concurrency/message-pipeline.schedule.json"
 
 
+def test_optimized_bytecode_preserves_task_and_actor_descriptors() -> None:
+    from rifai import Compiler
+    from rifai.bytecode.verifier import BytecodeVerifier
+
+    compiled = Compiler(optimize=True).compile(
+        FIXTURE.read_text(encoding="utf-8"),
+        source_name=str(FIXTURE),
+    )
+    assert compiled.is_success and compiled.module is not None, compiled.diagnostics
+    assert any(item.name == "calculate" and item.is_task for item in compiled.module.functions)
+    assert any(item.name == "Counter" for item in compiled.module.actor_definitions)
+    assert BytecodeVerifier().verify(compiled.module).is_valid
+
+
 def test_record_replay_assurance_captures_task_and_actor_events(tmp_path: Path) -> None:
     source = tmp_path / "phase60_trace_acceptance.rif"
     source.write_text(FIXTURE.read_text(encoding="utf-8"), encoding="utf-8")

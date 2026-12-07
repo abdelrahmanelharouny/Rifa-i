@@ -297,6 +297,7 @@ typedef struct {
     void *memory;
     size_t size;
     bool marked;
+    bool is_object;
     size_t pending_next;
 } rif_allocation;
 
@@ -419,12 +420,17 @@ static void rif_profile_write(void) {
         "    \"live_allocated_bytes\": %zu,\n"
         "    \"peak_allocated_bytes\": %zu,\n"
         "    \"garbage_collection_runs\": %zu,\n"
-        "    \"dropped_profile_events\": %zu\n"
+        "    \"dropped_profile_events\": %zu,\n"
+        "    \"configured_workers\": %zu,\n"
+        "    \"peak_parallel_workers\": %zu,\n"
+        "    \"parallel_tasks_completed\": %zu\n"
         "  },\n  \"functions\": [",
         rif_profile_event_count, rif_profile_instruction_count,
         rif_executed_steps, atomic_load_explicit(&rif_peak_call_depth, memory_order_relaxed), rif_profile_allocation_events,
         rif_allocated_bytes, rif_peak_allocated_bytes, rif_profile_gc_runs,
-        rif_profile_dropped_events);
+        rif_profile_dropped_events, RIF_NATIVE_WORKER_COUNT,
+        atomic_load_explicit(&rif_parallel_peak_workers, memory_order_relaxed),
+        atomic_load_explicit(&rif_parallel_completed_tasks, memory_order_relaxed));
     bool first = true;
     for (size_t index = 0; index < RIF_PROFILE_TABLE_SIZE; ++index) {
         rif_profile_entry *entry = &rif_profile_table[index];
@@ -653,10 +659,13 @@ static void rif_gc_collect(void) {
             rif_allocations[write_index++] = item;
             live_bytes += item.size;
         } else {
-            rif_object *object = (rif_object *)item.memory;
-            if (object->kind == RIF_OBJECT_TASK && object->as.task != NULL) {
-                rif_condition_destroy(&object->as.task->condition);
-                rif_mutex_destroy(&object->as.task->mutex);
+            if (item.is_object) {
+                rif_object *object = (rif_object *)item.memory;
+                if (object->kind == RIF_OBJECT_TASK && object->as.task != NULL) {
+                    rif_condition_destroy(&object->as.task->condition);
+                    rif_mutex_destroy(&object->as.task->mutex);
+                    free(object->as.task);
+                }
             }
             free(item.memory);
         }
@@ -749,10 +758,13 @@ static void rif_leave_function(rif_root_frame *frame) {
 
 static void rif_cleanup(void) {
     for (size_t index = 0; index < rif_allocation_count; ++index) {
-        rif_object *object = (rif_object *)rif_allocations[index].memory;
-        if (object->kind == RIF_OBJECT_TASK && object->as.task != NULL) {
-            rif_condition_destroy(&object->as.task->condition);
-            rif_mutex_destroy(&object->as.task->mutex);
+        if (rif_allocations[index].is_object) {
+            rif_object *object = (rif_object *)rif_allocations[index].memory;
+            if (object->kind == RIF_OBJECT_TASK && object->as.task != NULL) {
+                rif_condition_destroy(&object->as.task->condition);
+                rif_mutex_destroy(&object->as.task->mutex);
+                free(object->as.task);
+            }
         }
         free(rif_allocations[index].memory);
     }
@@ -787,7 +799,7 @@ static void *rif_alloc(size_t size) {
         rif_allocations = next;
         rif_allocation_capacity = next_capacity;
     }
-    rif_allocations[rif_allocation_count++] = (rif_allocation){memory, size, false, SIZE_MAX};
+    rif_allocations[rif_allocation_count++] = (rif_allocation){memory, size, false, false, SIZE_MAX};
     rif_allocated_bytes += size;
     if (rif_allocated_bytes > rif_peak_allocated_bytes) {
         rif_peak_allocated_bytes = rif_allocated_bytes;
@@ -1038,7 +1050,8 @@ static rif_object *rif_task_spawn(
     char *stable_type_name = (char *)rif_alloc(strlen(rendered_type) + 1);
     strcpy(stable_type_name, rendered_type);
     rif_object *object = rif_object_new(RIF_OBJECT_TASK, stable_type_name);
-    rif_task_data *task = (rif_task_data *)rif_alloc(sizeof(rif_task_data));
+    rif_task_data *task = (rif_task_data *)calloc(1, sizeof(rif_task_data));
+    if (task == NULL) rif_fail("could not allocate native task state");
     rif_mutex_init(&task->mutex);
     rif_condition_init(&task->condition);
     task->entry = entry;
@@ -1916,6 +1929,10 @@ static rif_object *rif_object_new(rif_object_kind kind, const char *type_name) {
     rif_object *object = (rif_object *)rif_alloc(sizeof(rif_object));
     object->kind = kind;
     object->type_name = type_name;
+    if (rif_allocation_count == 0 || rif_allocations[rif_allocation_count - 1].memory != object) {
+        rif_fail("native object allocation registry is inconsistent");
+    }
+    rif_allocations[rif_allocation_count - 1].is_object = true;
     return object;
 }
 

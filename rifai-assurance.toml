@@ -30,3 +30,10 @@ path = "examples/twinspec/model-contracts.twinspec.toml"
 name = "Phase 51 advanced generic collections"
 kind = "source"
 path = "examples/phase51_generic_collections.rif"
+
+[[checks]]
+name = "Phase 59 concurrent message pipeline"
+kind = "schedule"
+path = "examples/concurrency/message-pipeline.schedule.json"
+seed = 42
+cases = 1000

@@ -679,6 +679,8 @@ static void rif_gc_collect(void) {
 
 static void rif_gc_safe_point(void) {
 #if RIF_NATIVE_GC_ENABLED
+    /* Parallel task functions are statically restricted to non-allocating scalar code. */
+    if (rif_parallel_worker_active) return;
     if (rif_allocations_since_gc >= RIF_NATIVE_GC_THRESHOLD ||
         rif_allocated_bytes >= (RIF_NATIVE_MAX_ALLOC_BYTES * 3U) / 4U) {
         rif_gc_collect();

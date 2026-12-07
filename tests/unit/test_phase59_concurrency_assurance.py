@@ -33,6 +33,7 @@ def _race_scenario() -> ScheduleScenario:
             {"id": "b.increment", "task": "task_b", "kind": "add", "target": "b_local", "value": 1},
             {"id": "b.write", "task": "task_b", "kind": "copy", "target": "counter", "source": "b_local"},
             {"id": "noise.set", "task": "noise_task", "kind": "set", "target": "unused", "value": 99},
+            {"id": "noise.identity", "task": "identity_task", "kind": "add", "target": "counter", "value": 0},
         ],
         "invariants": [
             {"name": "task_a_computed_update", "expression": "a_local == 1", "terminal_only": True},
@@ -95,6 +96,7 @@ def test_lost_update_is_found_with_a_reproducible_minimized_schedule() -> None:
     assert failure["minimized_schedule"]
     assert failure["minimized_reproduced"] is True
     assert "noise.set" not in failure["minimized_schedule"]
+    assert "noise.identity" not in failure["minimized_schedule"]
     assert len(failure["minimized_schedule"]) < len(failure["schedule"])
     assert result.report["summary"]["schedules_explored"] > 1
 

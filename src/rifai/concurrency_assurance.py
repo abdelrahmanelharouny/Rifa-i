@@ -715,6 +715,9 @@ def _replay_selected(
         initial_state = _copy_state(scenario.initial_state)
         violation = _check_invariants(scenario, initial_state, terminal=False)
         return {**violation, "schedule": []} if violation is not None else None
+    # A reduced trace must retain every causal predecessor of each retained op.
+    if any(not set(item.after) <= selected_ids for item in operations):
+        return None
     allowed = {item.operation_id for item in operations}
     rewritten = tuple(
         ScheduleOperation(
@@ -803,6 +806,8 @@ def _replay_terminal_state(
     selected_ids = set(schedule)
     operations = [item for item in scenario.operations if item.operation_id in selected_ids]
     if len(operations) != len(selected_ids) or len(schedule) != len(selected_ids):
+        return None
+    if any(not set(item.after) <= selected_ids for item in operations):
         return None
     allowed = {item.operation_id for item in operations}
     rewritten = tuple(
@@ -1090,6 +1095,11 @@ def explore_schedules(
                         and reproduced.get("kind") == first_failure.get("kind")
                         and reproduced.get("invariant") == first_failure.get("invariant")
                         and reproduced.get("operation") == first_failure.get("operation")
+                        and (
+                            first_failure.get("kind") != "deadlock"
+                            or set(reproduced.get("blocked_operations", []))
+                            == set(minimized_blocked_operations)
+                        )
                     )(
                         _replay_selected(
                             scenario,

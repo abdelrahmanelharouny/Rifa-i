@@ -62,47 +62,61 @@ No task is detached from its lexical owner.
 
 ## Memory management and visibility
 
-The current native mark-and-sweep collector uses a process-global allocation
-registry. Phase 58 does not pretend that registry is generally concurrent.
-Instead it enforces an allocation-free scalar task contract:
+The native mark-and-sweep collector still owns one process-wide allocation
+registry and is never run concurrently by worker threads. Phase 58 makes this
+safe through two explicit execution contracts:
 
-- Native call-frame roots, instruction counters, source coordinates, and task
-  scope stacks are thread-local.
-- Worker task functions cannot allocate or receive managed object pointers.
-- Worker safe points do not invoke the collector.
-- The main runtime thread remains the only thread that mutates the managed
-  allocation registry or runs mark-and-sweep.
-- Active task handles are retained by their lexical scope and included in the
-  main-thread collector's root traversal. Task arguments and results are
-  scalar, and task result/error publication is synchronized.
+- Native Task workers are restricted to allocation-free float/bool call
+graphs. Their arguments and results contain no managed references, and
+worker safe points never invoke GC.
+- Native Actor workers may hold a pointer to their own private state object.
+They acquire a shared heap-world lock for the complete message handler.
+The collector acquires the lock exclusively before tracing or sweeping, so
+it cannot inspect an actor's mutable state while a handler is changing it.
+- Actor instances are permanently rooted by the native Actor registry for the
+lifetime of the program. Their state objects are reached through those roots.
+- Call-frame roots, counters, source coordinates, and task scopes are
+thread-local. The main runtime thread remains the only allocator/collector
+owner; actor messages and task handles use separately synchronized control
+structures.
 
-Task submissions publish immutable inputs under the worker-queue lock.
-Per-task mutexes and condition variables publish task state, completion,
-results, cancellation, and errors. This provides defined memory-visibility
-boundaries without introducing shared mutable Rifa'i heap values into worker
-execution.
+Task inputs are published as immutable values through the worker queue.
+Actor mailboxes publish scalar messages under per-actor locks. Per-task and
+per-message mutexes and condition variables publish completion, results,
+cancellation, and errors. The shared/exclusive heap-world lock establishes
+the visibility boundary between actor state mutation and GC tracing.
 
-This is a constrained concurrency model, not a general concurrent collector
-for arbitrary managed references. Wider Task<T> support requires a later
-managed-heap ownership and GC synchronization design.
+This is not a general concurrent collector for arbitrary managed references.
+Workers cannot allocate, actor state and message types remain scalar, and no
+managed object graph may be transferred to a worker. Wider Task<T> and Actor
+support requires a later heap ownership and GC synchronization design.
 
 ## FFI boundary
 
 The exported Native FFI operates over process-global Runtime State. Every
-exported call now takes a process-wide atomic gate, keeping the shared
-allocator, roots, and setjmp/longjmp trap boundary serialized. Native FFI
-rejects task/actor-bearing modules. NativeInteropCompiler likewise rejects a
-module with parallel tasks when external C symbol bindings are configured.
-No external C call can be entered from a native task call graph.
+exported call takes a process-wide atomic gate, keeping the shared allocator,
+roots, and setjmp/longjmp trap boundary serialized. Native FFI rejects
+Task/Actor-bearing modules. NativeInteropCompiler rejects Task/Actor graphs
+when external C symbol bindings are configured. External C calls cannot be
+entered from a native Task or Actor handler.
 
-## Actors
+## Native Actor mailboxes
 
-Native ACTOR_NEW, ACTOR_SEND, and ACTOR_ASK remain unsupported. The Python VM
-ActorSystem still uses its deterministic serialized FIFO mailbox scheduler.
-This phase does not claim native parallel actors, per-actor mailbox locks,
-actor state publication, or actor failure propagation across native workers.
-Actor mailbox parallelism requires a separate native actor state/message
-ownership design.
+Native ACTOR_NEW, ACTOR_SEND, and ACTOR_ASK are implemented for a restricted
+scalar actor contract. Each actor has a bounded FIFO mailbox and at most one
+active dispatcher, so messages to one actor execute serially in enqueue order.
+Different actors can be dispatched by different native workers concurrently.
+`send` returns after enqueue; `ask` waits for the matching reply. An actor
+handler failure marks that actor failed, fails queued requests, and is
+surfaced for one-way messages before the main program exits.
+
+Native actor state fields, message parameters, and non-void replies must be
+float or bool. Handlers may read/write only their own state and call only
+transitively verified scalar helper functions. They cannot use I/O, built-ins,
+FFI, closures, aggregate payloads, nested Task operations, or actor messaging
+from inside a handler. Native actors do not share managed values across
+workers. The Python ActorSystem retains its broader Sendable/copy-isolated API
+and deterministic cooperative scheduler.
 
 ## Sanitizers and CI
 

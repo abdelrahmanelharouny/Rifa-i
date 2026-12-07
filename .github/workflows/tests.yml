@@ -368,6 +368,7 @@ jobs:
           /tmp/rifai-wheel-venv/bin/rifai --version
           /tmp/rifai-wheel-venv/bin/rifai-twinspec --help
           /tmp/rifai-wheel-venv/bin/rifai-assure --help
+          /tmp/rifai-wheel-venv/bin/rifai-schedule-explore --help
           /tmp/rifai-wheel-venv/bin/rifai profile --help
           /tmp/rifai-wheel-venv/bin/rifai analyze-profile --help
           /tmp/rifai-wheel-venv/bin/rifai compare-benchmarks --help
@@ -536,8 +537,8 @@ jobs:
           assert report["metadata"]["effective_parameters"]["native_compiler_identity"] is not None
           assert report["format"] == "rifai.assurance.report.v1"
           assert report["summary"]["status"] == "PASS", report["summary"]
-          assert report["summary"]["total"] == 5, report["summary"]
-          assert report["summary"]["pass"] == 5, report["summary"]
+          assert report["summary"]["total"] == 6, report["summary"]
+          assert report["summary"]["pass"] == 6, report["summary"]
           assert report["metadata"]["generated_at"].endswith("Z")
           assert len(report["metadata"]["configuration_sha256"]) == 64
           assert len(report["metadata"]["manifest_sha256"]) == 64
@@ -545,7 +546,18 @@ jobs:
           assert report["metadata"]["ci"]["run_id"] == "${{ github.run_id }}"
           assert "# Rifa'i Assurance Report — PASS" in markdown
           assert "source_sha256" in markdown
-          assert {item["kind"] for item in report["checks"]} == {"language-tests", "twinspec", "source"}
+          assert {item["kind"] for item in report["checks"]} == {"language-tests", "twinspec", "source", "schedule"}
+          schedule = next(item for item in report["checks"] if item["kind"] == "schedule")
+          assert schedule["status"] == "PASS"
+          assert schedule["evidence"]["summary"]["status"] == "PASS"
+          schedule_report_path = Path(schedule["evidence"]["report_path"])
+          assert schedule_report_path.is_file()
+          schedule_report = json.loads(schedule_report_path.read_text(encoding="utf-8"))
+          schedule_schema = json.loads(Path("docs/schemas/schedule-exploration-report.v1.schema.json").read_text(encoding="utf-8"))
+          Draft202012Validator.check_schema(schedule_schema)
+          Draft202012Validator(schedule_schema).validate(schedule_report)
+          assert schedule_report["summary"]["partial_order_reduction"] is True
+          assert schedule_report["summary"]["deadlocks"] == 0
           generic_collections = next(item for item in report["checks"] if item["name"] == "Phase 51 advanced generic collections")
           assert generic_collections["status"] == "PASS"
           advanced = next(item for item in report["checks"] if item["name"] == "advanced composite and stateful twinspec")

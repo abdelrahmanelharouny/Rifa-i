@@ -47,6 +47,30 @@ def _race_scenario() -> ScheduleScenario:
     })
 
 
+def test_committed_lost_update_scenario_contains_a_minimal_race_reproducer() -> None:
+    scenario = load_scenario(ROOT / "examples" / "concurrency" / "lost-update.schedule.json")
+    result = explore_schedules(scenario, seed=19, minimize=True, minimize_budget=128)
+
+    assert result.report["summary"]["status"] == "FAIL"
+    failure = result.report["first_failure"]
+    assert failure["kind"] == "invariant_violation"
+    assert failure["invariant"] == "both_increments_are_visible"
+    assert failure["minimized_reproduced"] is True
+    assert "noise.set" not in failure["minimized_schedule"]
+
+
+def test_committed_blocked_consumer_scenario_is_shrunk() -> None:
+    scenario = load_scenario(ROOT / "examples" / "concurrency" / "blocked-consumer.schedule.json")
+    result = explore_schedules(scenario, seed=3)
+
+    assert result.report["summary"]["status"] == "FAIL"
+    failure = result.report["first_failure"]
+    assert failure["kind"] == "deadlock"
+    assert failure["minimized_schedule"] == []
+    assert failure["minimized_blocked_operations"] == ["consumer.receive"]
+    assert failure["minimized_reproduced"] is True
+
+
 def test_message_pipeline_explores_schedules_without_losing_fifo_messages() -> None:
     scenario = load_scenario(ROOT / "examples" / "concurrency" / "message-pipeline.schedule.json")
     first = explore_schedules(scenario, seed=73)

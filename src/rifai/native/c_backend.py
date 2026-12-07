@@ -1154,7 +1154,6 @@ class NativeCompiler:
             "    *rif_has_reply = false;",
         ]
         for method in actor.methods:
-            target = by_name[method.function_name]
             function_name = function_names[method.function_name]
             lines.extend([
                 f"    if (strcmp(rif_method, {_c_string(method.name)}) == 0) {{",
@@ -1953,6 +1952,7 @@ class NativeCompiler:
                         lines.append("    rif_leave_function(&rif_frame);")
                     lines.append(f"    return v{term.value};")
             elif isinstance(term, IRHalt):
+                lines.append("    rif_actor_drain_all();")
                 lines.append("    return 0;")
             else:
                 raise NativeBackendError(

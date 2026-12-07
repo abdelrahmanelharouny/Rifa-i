@@ -381,7 +381,7 @@ class NativeCompiler:
         if type(profile_runtime) is not bool:
             raise ValueError("profile_runtime must be a boolean.")
         if worker_count is None:
-            worker_count = min(64, max(2, os.cpu_count() or 2))
+            worker_count = min(64, max(1, os.cpu_count() or 1))
         if type(worker_count) is not int or not 1 <= worker_count <= 64:
             raise ValueError("worker_count must be an integer between 1 and 64.")
         if not isinstance(sanitizers, tuple) or any(

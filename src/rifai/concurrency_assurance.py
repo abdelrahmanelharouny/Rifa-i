@@ -713,6 +713,17 @@ def _shrink_failure(
     if not schedule or failure.get("kind") == "deadlock" or budget <= 0:
         return schedule, 0
     target = (failure.get("kind"), failure.get("invariant"), failure.get("operation"))
+    observed: set[str] = set()
+    for invariant in scenario.invariants:
+        observed.update(
+            node.id for node in ast.walk(invariant._tree)
+            if isinstance(node, ast.Name) and node.id not in {"len", "true", "false", "null"}
+        )
+    protected = {
+        operation.operation_id
+        for operation in scenario.operations
+        if (operation.reads | operation.writes).intersection(observed)
+    }
     attempts = 0
     granularity = 2
     current = schedule[:]
@@ -722,6 +733,9 @@ def _shrink_failure(
         for start in range(0, len(current), chunk_size):
             if attempts >= budget:
                 break
+            removed = current[start:start + chunk_size]
+            if any(operation_id in protected for operation_id in removed):
+                continue
             candidate = current[:start] + current[start + chunk_size:]
             if not candidate:
                 continue

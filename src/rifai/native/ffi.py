@@ -459,18 +459,19 @@ class NativeInteropCompiler(NativeCompiler):
         return prototype + "\n" + "\n".join(lines)
 
     def emit_c(self, module: IRModule) -> str:
-        has_tasks = any(function.is_task for function in module.functions) or any(
+        has_parallel_runtime = any(function.is_task for function in module.functions) or any(
             operation.opcode in {
                 Opcode.TASK_SCOPE_ENTER, Opcode.TASK_SCOPE_EXIT,
                 Opcode.TASK_SPAWN, Opcode.TASK_AWAIT, Opcode.TASK_CANCEL,
+                Opcode.ACTOR_NEW, Opcode.ACTOR_SEND, Opcode.ACTOR_ASK,
             }
             for function in (module.main, *module.functions)
             for block in function.blocks
             for operation in block.operations
         )
-        if has_tasks and self.external_functions:
+        if has_parallel_runtime and self.external_functions:
             raise NativeBackendUnsupported(
-                "External C symbols cannot be invoked from a native parallel task graph; "
+                "External C symbols cannot be invoked from native task or actor workers; "
                 "the shared Runtime State remains serialized."
             )
         source = super().emit_c(module)

@@ -1,0 +1,87 @@
+{
+  "format": "rifai.concurrent-scenario.v1",
+  "name": "two-task non-atomic counter update",
+  "initial_state": {
+    "counter": 0,
+    "a_local": null,
+    "b_local": null,
+    "unused": 0
+  },
+  "operations": [
+    {
+      "id": "a.read",
+      "task": "task_a",
+      "kind": "copy",
+      "target": "a_local",
+      "source": "counter",
+      "after": [
+        "noise.set"
+      ]
+    },
+    {
+      "id": "a.increment",
+      "task": "task_a",
+      "kind": "add",
+      "target": "a_local",
+      "value": 1
+    },
+    {
+      "id": "a.write",
+      "task": "task_a",
+      "kind": "copy",
+      "target": "counter",
+      "source": "a_local"
+    },
+    {
+      "id": "b.read",
+      "task": "task_b",
+      "kind": "copy",
+      "target": "b_local",
+      "source": "counter"
+    },
+    {
+      "id": "b.increment",
+      "task": "task_b",
+      "kind": "add",
+      "target": "b_local",
+      "value": 1
+    },
+    {
+      "id": "b.write",
+      "task": "task_b",
+      "kind": "copy",
+      "target": "counter",
+      "source": "b_local"
+    },
+    {
+      "id": "noise.set",
+      "task": "noise_task",
+      "kind": "set",
+      "target": "unused",
+      "value": 99
+    }
+  ],
+  "invariants": [
+    {
+      "name": "task_a_incremented",
+      "expression": "a_local == 1",
+      "terminal_only": true
+    },
+    {
+      "name": "task_b_incremented",
+      "expression": "b_local == 1",
+      "terminal_only": true
+    },
+    {
+      "name": "both_increments_are_visible",
+      "expression": "counter == 2",
+      "terminal_only": true
+    }
+  ],
+  "options": {
+    "max_depth": 16,
+    "max_states": 10000,
+    "max_schedules": 1000,
+    "partial_order_reduction": true
+  }
+}

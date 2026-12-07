@@ -728,6 +728,9 @@ static void rif_gc_collect(void) {
                 rif_mark_value(object->as.task->arguments[index]);
             }
         } else if (object->kind == RIF_OBJECT_ACTOR && object->as.actor != NULL) {
+            /* Actor type names are managed strings retained by the actor
+             * object for runtime type checks and diagnostics. */
+            (void)rif_mark_pointer((void *)object->type_name);
             rif_gc_mark_object(object->as.actor->state);
         }
     }

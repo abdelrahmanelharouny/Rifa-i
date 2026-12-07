@@ -364,3 +364,25 @@ def test_native_parallel_tasks_pass_thread_sanitizer(tmp_path: Path):
     assert completed.returncode == 0, completed.stderr
     assert completed.stdout.splitlines() == ["true", "true", "true", "true"]
     assert "WARNING: ThreadSanitizer" not in completed.stderr
+
+
+@pytest.mark.skipif(
+    os.environ.get("RIFAI_RUN_TSAN") != "1",
+    reason="ThreadSanitizer is enabled in the dedicated native-sanitizer CI job",
+)
+def test_native_actor_mailboxes_pass_thread_sanitizer(tmp_path: Path):
+    try:
+        _native, completed, _profile = _build_and_run(
+            _parallel_actor_program(iterations=40_000),
+            tmp_path,
+            worker_count=4,
+            max_steps=3_000_000,
+            sanitizers=("thread",),
+        )
+    except NativeBackendError as exc:
+        pytest.skip(f"ThreadSanitizer is not supported by this compiler: {exc}")
+
+    if "ThreadSanitizer: unexpected memory mapping" in completed.stderr:
+        pytest.skip("This runner does not support the ThreadSanitizer shadow-memory layout.")
+    assert completed.returncode == 0, completed.stderr
+    assert "WARNING: ThreadSanitizer" not in completed.stderr

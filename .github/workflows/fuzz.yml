@@ -18,7 +18,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: rifai-fuzz-${{ github.head_ref || github.ref }}
+  group: rifai-fuzz-${{ github.head_ref || github.ref_name }}
   cancel-in-progress: true
 
 jobs:

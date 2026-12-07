@@ -282,6 +282,14 @@ class NativeFFICompiler:
             shared_flags = ["-dynamiclib"]
         else:
             shared_flags = ["-shared"] + ([] if os.name == "nt" else ["-fPIC"])
+        # MinGW-built DLLs otherwise commonly depend on libgcc_s_seh-1.dll.
+        # Keep the C ABI library self-contained when the selected Windows
+        # toolchain is GCC; Clang/MSVC toolchains retain their native defaults.
+        windows_runtime_flags = (
+            ["-static-libgcc"]
+            if os.name == "nt" and "gcc" in Path(compiler_command[0]).name.lower()
+            else []
+        )
         with tempfile.TemporaryDirectory(prefix=".rifai-ffi-", dir=str(output.parent.resolve())) as temp:
             temp_dir = Path(temp)
             source_path = temp_dir / "rifai_ffi.c"
@@ -290,6 +298,7 @@ class NativeFFICompiler:
             command = [
                 *compiler_command, "-std=c11", f"-O{optimization}", "-Wall", "-Wextra",
                 *(["-pthread"] if os.name != "nt" else []),
+                *windows_runtime_flags,
                 *shared_flags, str(source_path), "-o", str(binary_path), "-lm",
             ]
             try:

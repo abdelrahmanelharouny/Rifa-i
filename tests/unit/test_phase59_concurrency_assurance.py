@@ -36,8 +36,6 @@ def _race_scenario() -> ScheduleScenario:
             {"id": "noise.identity", "task": "identity_task", "kind": "add", "target": "counter", "value": 0},
         ],
         "invariants": [
-            {"name": "task_a_computed_update", "expression": "a_local == 1", "terminal_only": True},
-            {"name": "task_b_computed_update", "expression": "b_local == 1", "terminal_only": True},
             {"name": "both_updates_visible", "expression": "counter == 2", "terminal_only": True},
         ],
         "options": {

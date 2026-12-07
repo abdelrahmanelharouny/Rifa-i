@@ -720,7 +720,7 @@ def _replay_selected(
         ScheduleOperation(
             item.operation_id, item.task, item.kind, item.target, item.queue,
             item.source, item.value, item.capacity,
-            tuple(dep for dep in item.after if dep in allowed), item.when, item._when_tree,
+            item.after, item.when, item._when_tree,
         )
         for item in operations
     )
@@ -809,7 +809,7 @@ def _replay_terminal_state(
         ScheduleOperation(
             item.operation_id, item.task, item.kind, item.target, item.queue,
             item.source, item.value, item.capacity,
-            tuple(dep for dep in item.after if dep in allowed), item.when, item._when_tree,
+            item.after, item.when, item._when_tree,
         )
         for item in operations
     )
@@ -991,9 +991,13 @@ def explore_schedules(
         raise ScheduleExplorationError("seed must be an unsigned 64-bit integer.")
     schedule_limit = scenario.max_schedules if max_schedules is None else _bounded_int(max_schedules, "max_schedules", 1, _MAX_SCHEDULES)
     state_limit = scenario.max_states if max_states is None else _bounded_int(max_states, "max_states", 1, _MAX_STATES)
-    por = scenario.partial_order_reduction if partial_order_reduction is None else partial_order_reduction
-    if type(por) is not bool:
+    requested_por = scenario.partial_order_reduction if partial_order_reduction is None else partial_order_reduction
+    if type(requested_por) is not bool:
         raise ScheduleExplorationError("partial_order_reduction must be a boolean.")
+    # An invariant checked after each transition is order-sensitive even when
+    # the transitions' data footprints are disjoint. Keep all interleavings.
+    has_transition_invariants = any(not item.terminal_only for item in scenario.invariants)
+    por = requested_por and not has_transition_invariants
     if type(minimize) is not bool:
         raise ScheduleExplorationError("minimize must be a boolean.")
     shrink_budget = _bounded_int(minimize_budget, "minimize_budget", 0, 100_000)

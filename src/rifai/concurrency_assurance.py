@@ -579,7 +579,21 @@ def _check_invariants(
     for invariant in scenario.invariants:
         if invariant.terminal_only and not terminal:
             continue
-        if not _evaluate(invariant.expression, invariant._tree, state, f"invariant {invariant.name!r}"):
+        try:
+            valid = _evaluate(
+                invariant.expression,
+                invariant._tree,
+                state,
+                f"invariant {invariant.name!r}",
+            )
+        except ScheduleExplorationError as exc:
+            return {
+                "kind": "invariant_error",
+                "invariant": invariant.name,
+                "message": str(exc),
+                "state": _copy_state(state),
+            }
+        if not valid:
             return {
                 "kind": "invariant_violation",
                 "invariant": invariant.name,
@@ -731,6 +745,8 @@ def _replay_selected(
     if not operations:
         initial_state = _copy_state(scenario.initial_state)
         violation = _check_invariants(scenario, initial_state, terminal=False)
+        if violation is None:
+            violation = _check_invariants(scenario, initial_state, terminal=True)
         return {**violation, "schedule": []} if violation is not None else None
     # A reduced trace must retain every causal predecessor of each retained op.
     if any(not set(item.after) <= selected_ids for item in operations):

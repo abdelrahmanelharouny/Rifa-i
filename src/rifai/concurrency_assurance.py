@@ -712,7 +712,9 @@ def _replay_selected(
     selected_ids = set(schedule) | set(blocked)
     operations = [item for item in scenario.operations if item.operation_id in selected_ids]
     if not operations:
-        return None
+        initial_state = _copy_state(scenario.initial_state)
+        violation = _check_invariants(scenario, initial_state, terminal=False)
+        return {**violation, "schedule": []} if violation is not None else None
     allowed = {item.operation_id for item in operations}
     rewritten = tuple(
         ScheduleOperation(
@@ -792,6 +794,86 @@ def _replay_selected(
         if failure is not None:
             return {**failure, "schedule": list(schedule)}
     return None
+
+
+def _replay_terminal_state(
+    scenario: ScheduleScenario,
+    schedule: Sequence[str],
+) -> dict[str, Any] | None:
+    selected_ids = set(schedule)
+    operations = [item for item in scenario.operations if item.operation_id in selected_ids]
+    if len(operations) != len(selected_ids) or len(schedule) != len(selected_ids):
+        return None
+    allowed = {item.operation_id for item in operations}
+    rewritten = tuple(
+        ScheduleOperation(
+            item.operation_id, item.task, item.kind, item.target, item.queue,
+            item.source, item.value, item.capacity,
+            tuple(dep for dep in item.after if dep in allowed), item.when, item._when_tree,
+        )
+        for item in operations
+    )
+    by_id = {item.operation_id: item for item in rewritten}
+    state = _copy_state(scenario.initial_state)
+    done: set[str] = set()
+    for operation_id in schedule:
+        operation = by_id.get(operation_id)
+        if operation is None or not set(operation.after) <= done:
+            return None
+        try:
+            if not _is_enabled(operation, state):
+                return None
+            state = _apply(operation, state)
+        except (ScheduleExplorationError, KeyError, IndexError, TypeError, ValueError):
+            return None
+        done.add(operation_id)
+    return state if len(done) == len(rewritten) else None
+
+
+def _shrink_consistency_pair(
+    scenario: ScheduleScenario,
+    schedules: Sequence[Sequence[str]],
+    *,
+    budget: int,
+) -> tuple[list[list[str]], int]:
+    if len(schedules) != 2:
+        return [list(item) for item in schedules], 0
+    current = [list(schedules[0]), list(schedules[1])]
+    if set(current[0]) != set(current[1]) or budget <= 0:
+        return current, 0
+    attempts = 0
+    granularity = 2
+    while len(current[0]) >= 2 and attempts < budget:
+        operation_ids = current[0]
+        chunk_size = max(1, (len(operation_ids) + granularity - 1) // granularity)
+        reduced = False
+        for start in range(0, len(operation_ids), chunk_size):
+            if attempts >= budget:
+                break
+            removed = set(operation_ids[start:start + chunk_size])
+            candidate = [
+                [operation_id for operation_id in schedule if operation_id not in removed]
+                for schedule in current
+            ]
+            if not candidate[0] or not candidate[1]:
+                continue
+            attempts += 1
+            first_state = _replay_terminal_state(scenario, candidate[0])
+            second_state = _replay_terminal_state(scenario, candidate[1])
+            if (
+                first_state is not None
+                and second_state is not None
+                and _digest(first_state) != _digest(second_state)
+            ):
+                current = candidate
+                granularity = max(2, granularity - 1)
+                reduced = True
+                break
+        if not reduced:
+            if granularity >= len(current[0]):
+                break
+            granularity = min(len(current[0]), granularity * 2)
+    return current, attempts
 
 
 def _shrink_failure(

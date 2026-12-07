@@ -37,3 +37,8 @@ kind = "schedule"
 path = "examples/concurrency/message-pipeline.schedule.json"
 seed = 42
 cases = 256
+
+[[checks]]
+name = "Phase 60 VM record-replay acceptance"
+kind = "record-replay"
+path = "examples/assurance/phase60_trace_acceptance.rif"

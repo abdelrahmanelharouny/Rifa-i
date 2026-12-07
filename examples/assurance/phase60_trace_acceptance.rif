@@ -1,0 +1,20 @@
+actor Counter {
+    state value: int = 0;
+
+    fn add(self: Self, amount: int) -> int {
+        self.value = self.value + amount;
+        return self.value;
+    }
+}
+
+task fn calculate(value: int) -> int {
+    return value * 2;
+}
+
+scope {
+    let pending: Task<int> = spawn calculate(21);
+    print(await pending);
+}
+
+let counter: Actor<Counter> = spawn Counter();
+print(ask counter.add(7));

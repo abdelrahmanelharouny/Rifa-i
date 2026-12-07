@@ -148,7 +148,8 @@ inconsistent terminal state fails Assurance. A bounded run is BLOCKED, not PASS.
 The model checker validates the declared model. It does not infer the true
 read/write set of arbitrary external code, automatically instrument native
 C memory accesses, or prove that the scenario accurately represents a Rifa'i
-program. Phase 60 must connect the model and acceptance evidence to the
-reference VM, Native backend, Record & Replay, and production applications.
+program. Phase 60 connects schedule reports to the unified Assurance and
+release-evidence pipeline, alongside reference-VM Record & Replay and separately
+executed Native checks.
 Native runtime behavior remains governed by the explicitly documented
 allocation-free Task and heap-world-locked Actor restrictions from Phase 58.

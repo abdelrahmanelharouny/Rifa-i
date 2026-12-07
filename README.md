@@ -63,6 +63,7 @@ Rifa'i (.rif) is a custom statically typed programming language with a Python-ho
 - **Phase 56 — Actor Model & Safe Data Isolation (Complete):** Adds source-level actor declarations, typed Actor<T> references, send/ask messages, private actor state, deterministic bounded FIFO mailboxes, compiler-checked Sendable aggregate transfer, copy-isolated runtime boundaries, Bytecode v11 actor metadata/opcodes, and VM/debugger/GC integration. Phase 58 adds Native Actors for float/bool state and messages, synchronized FIFO mailboxes, and parallel execution across independent actors; unsupported actor contracts remain explicitly rejected. See the [Actor Model guide](docs/actor-model.md), [Phase 56 RFC](docs/phase56-actors-rfc.md), and [Phase 56 report](docs/phase56-report.md).
 - **Phase 57 — Deterministic Record & Replay (Event-Level):** Adds trace format v1 with SHA-256 event chaining, strict source/lockfile/runtime compatibility, default secret redaction, replayable VM file effects, shared task/actor scheduling events, first-divergence diagnostics, privacy-preserving capability-root fingerprints, compact trace serialization, and `rifai record`, `rifai replay`, and `rifai debug --replay` tooling. It is tooling/runtime instrumentation only: Bytecode v11, language syntax, Native ABI v1, and package protocol v1 remain unchanged. See the [Record & Replay guide](docs/deterministic-record-replay.md), [trace JSON Schema](docs/schemas/runtime-trace.v1.schema.json), and [Phase 57 report](docs/phase57-report.md).
 - **Phase 58 — Native Parallel Execution (Complete):** Adds a configurable POSIX/Win32 worker pool, native Task<T> execution for statically verified allocation-free float/bool call graphs, and Native Actors with scalar private state, synchronized FIFO mailboxes, and parallel dispatch across independent actors. The main thread remains the managed allocator/GC owner; actor handlers are coordinated with GC through a shared/exclusive world lock. Native FFI remains serialized and parallel task/actor graphs cannot enter external C symbols. Adds ASan/UBSan/TSan coverage where supported. Source syntax, Bytecode v11, Native ABI v1, and FFI ABI v1 remain unchanged. See the [Native parallel execution guide](docs/native-parallel-execution.md) and [Native backend guide](docs/native-backend.md).
+- **Phase 60 — Unified Assurance, Replay & Release Acceptance (Complete):** Adds a first-class VM record/replay acceptance check, verifies task/actor scheduler events, links checksummed traces and bounded schedule reports to a single versioned Assurance report, and makes release preflight validate the current commit, manifest, and retained evidence. External publisher, branch-protection, and local acceptance attestations remain independent owner gates. Tooling-only: no language syntax, Bytecode v11, Native ABI, or package protocol changes. See the [Phase 60 guide](docs/phase60-unified-assurance.md).
 
 ## Releases
 
@@ -207,7 +208,7 @@ python -m pytest -v
 | rifai format file.rif [--write] [--check] [-o output] | Format or validate source formatting |
 | rifai test [path] [-v] | Run Rifa'i language smoke/golden tests |
 | rifai twinspec suite.toml [--targets vm,native] [--seed N] [--cases N] | Run deterministic properties and compare selected execution backends |
-| rifai assure [path] [--targets vm,native] [--format text,json,markdown] [-o report] | Run configured language, source, TwinSpec, and concurrent schedule checks with one versioned assurance report |
+| rifai assure [path] [--targets vm,native] [--format text,json,markdown] [-o report] | Run language, source, TwinSpec, concurrent schedule, and VM record/replay checks with one versioned assurance report |
 | rifai pkg init / new / add / remove / install / update / build / publish / search / info / verify; rifai pkg workspace list / graph / check / build | Manage packages, build artifacts, dependencies, lockfiles, workspaces, and registries |
 
 ## Package Manager and Standard Library
@@ -574,3 +575,14 @@ The model checker is tooling-only. It does not claim to instrument arbitrary
 native memory accesses or prove that a model matches a program. Exploration
 bounds and read/write footprints are explicit; incomplete exploration cannot
 pass Assurance. See docs/phase59-concurrency-assurance.md.
+
+## Phase 60: Unified Assurance, Replay & Release Acceptance
+
+The project manifest now runs a VM Record & Replay acceptance fixture alongside
+the existing language, backend, TwinSpec, and bounded concurrency checks. The
+report records the trace path, event families, integrity hashes, and replay
+confirmation. Release preflight reopens the trace and schedule report, checks
+their hashes and PASS states, and binds the Assurance report to the current
+manifest and Git commit. Run `rifai assure . --targets vm,native --format json
+-o .rifai/assurance/report.json`; see
+[docs/phase60-unified-assurance.md](docs/phase60-unified-assurance.md).

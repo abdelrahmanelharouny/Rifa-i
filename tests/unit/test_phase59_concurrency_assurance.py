@@ -115,8 +115,9 @@ def test_blocked_operations_are_reported_as_deadlock_not_success() -> None:
     scenario = ScheduleScenario.from_document({
         "format": "rifai.concurrent-scenario.v1",
         "name": "consumer without producer",
-        "initial_state": {"mailbox": [], "value": None},
+        "initial_state": {"mailbox": [], "value": None, "unrelated": 0},
         "operations": [
+            {"id": "noise.set", "task": "noise", "kind": "set", "target": "unrelated", "value": 1},
             {"id": "consumer.receive", "task": "consumer", "kind": "receive", "queue": "mailbox", "target": "value"}
         ],
     })
@@ -124,6 +125,10 @@ def test_blocked_operations_are_reported_as_deadlock_not_success() -> None:
     assert result.report["summary"]["status"] == "FAIL"
     assert result.report["first_failure"]["kind"] == "deadlock"
     assert result.report["first_failure"]["blocked_operations"] == ["consumer.receive"]
+    assert result.report["first_failure"]["minimized_schedule"] == []
+    assert result.report["first_failure"]["minimized_blocked_operations"] == ["consumer.receive"]
+    assert result.report["first_failure"]["minimized_reproduced"] is True
+    assert result.report["first_failure"]["shrink_attempts"] > 0
 
 
 def test_schedule_budget_is_reported_as_incomplete_not_pass() -> None:

@@ -580,7 +580,8 @@ class _Exploration:
     max_states: int
     por: bool
     visited: set[tuple[tuple[str, ...], str]]
-    terminal_states: dict[str, dict[str, Any]]
+    terminal_states: set[str]
+    terminal_witnesses: dict[str, list[str]]
     findings: list[dict[str, Any]]
     states_visited: int = 0
     schedules: int = 0
@@ -622,7 +623,14 @@ class _Exploration:
                     self.first_failure = terminal_violation
                 self.findings.append(terminal_violation)
             else:
-                self.terminal_states[_digest(state)] = _copy_state(state)
+                state_hash = _digest(state)
+                self.terminal_states.add(state_hash)
+                if (
+                    self.scenario.require_consistent_results
+                    and state_hash not in self.terminal_witnesses
+                    and len(self.terminal_witnesses) < 2
+                ):
+                    self.terminal_witnesses[state_hash] = list(path)
             return
         if depth >= self.scenario.max_depth:
             self.truncated = True
@@ -907,7 +915,7 @@ def explore_schedules(
     if type(minimize) is not bool:
         raise ScheduleExplorationError("minimize must be a boolean.")
     shrink_budget = _bounded_int(minimize_budget, "minimize_budget", 0, 100_000)
-    run = _Exploration(scenario, seed, schedule_limit, state_limit, por, set(), {}, [])
+    run = _Exploration(scenario, seed, schedule_limit, state_limit, por, set(), set(), {}, [])
     run.visit(_copy_state(scenario.initial_state), frozenset(), [], 0)
 
     first_failure = run.first_failure

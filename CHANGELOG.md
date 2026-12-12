@@ -1,5 +1,15 @@
 # Changelog
 
+## VS Code Extension 1.2.1 (2026-12-12)
+
+- Hardened Language Server startup failure handling and added an explicit Rifa'i Extension output channel.
+- Corrected extension lifecycle handling so the LanguageClient start promise is not registered as a VS Code disposable; shutdown remains explicit.
+- Added a dependency-free manifest and asset validation script, pre-package validation, and a package ignore list for development-only files.
+- Added a CI artifact containing the verified VSIX and SHA-256 checksum on pushes and pull requests.
+- Updated release packaging to attach the VSIX directly to published GitHub Releases while preserving the separate extension/Python version tracks.
+- Expanded the installation guide with Windows virtual-environment configuration, debugger setup, native-toolchain boundaries, and troubleshooting.
+
+
 ## 0.59.0 — Phase 58: Native Parallel Execution
 
 - Added a native C11 worker pool using POSIX threads on Linux/macOS and Win32 threads on Windows, with bounded worker count, synchronized job publication, draining shutdown, and worker activity metrics.

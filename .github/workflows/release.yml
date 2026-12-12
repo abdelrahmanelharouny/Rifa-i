@@ -81,10 +81,12 @@ jobs:
         with:
           node-version: "20"
 
-      - name: Build VS Code VSIX
+      - name: Build and validate VS Code VSIX
         run: |
           npm install --global @vscode/vsce
-          npm install --omit=dev
+          npm install --omit=dev --no-audit --no-fund
+          npm run check
+          node --check extension.js
           vsce package
         working-directory: editors/vscode
 
@@ -104,13 +106,21 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
-      - name: Upload VS Code extension
+      - name: Upload VS Code extension workflow artifact
         uses: actions/upload-artifact@v4
         with:
           name: rifai-vscode-extension
           path: editors/vscode/*.vsix
           if-no-files-found: error
           retention-days: 30
+
+      - name: Attach VSIX to the published GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: |
+          gh release upload "$RELEASE_TAG" editors/vscode/*.vsix --clobber
+          gh release view "$RELEASE_TAG" --json assets --jq '.assets[].name' | grep -F "$(basename editors/vscode/*.vsix)"
 
   publish-pypi:
     name: Publish to PyPI (opt-in)

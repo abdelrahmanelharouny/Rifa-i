@@ -1,0 +1,6 @@
+.vscode/**
+scripts/**
+*.vsix
+*.log
+**/.DS_Store
+**/npm-debug.log*

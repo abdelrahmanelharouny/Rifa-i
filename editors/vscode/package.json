@@ -2,85 +2,57 @@
   "name": "rifai-language",
   "displayName": "Rifa'i Language Support",
   "description": "Language support, Language Server, and source debugger for the Rifa'i programming language.",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "publisher": "abdelrahmanelharouny",
-  "repository": { "type": "git", "url": "https://github.com/abdelrahmanelharouny/Rifa-i.git" },
+  "repository": {"type":"git","url":"https://github.com/abdelrahmanelharouny/Rifa-i.git"},
+  "homepage": "https://github.com/abdelrahmanelharouny/Rifa-i/tree/main/editors/vscode",
+  "bugs": {"url":"https://github.com/abdelrahmanelharouny/Rifa-i/issues"},
   "license": "MIT",
-  "engines": { "vscode": "^1.85.0" },
-  "categories": ["Programming Languages", "Debuggers", "Other"],
-  "keywords": ["rifai", "language", "compiler", "language-server", "debugger"],
+  "engines": {"vscode":"^1.85.0"},
+  "categories": ["Programming Languages","Debuggers","Other"],
+  "keywords": ["rifai","rifa'i","programming language","compiler","bytecode","language-server","debugger"],
   "main": "./extension.js",
-  "activationEvents": ["onLanguage:rifai", "onDebug:rifai"],
+  "activationEvents": ["onLanguage:rifai","onDebug:rifai"],
   "contributes": {
-    "languages": [
-      {
-        "id": "rifai",
-        "aliases": ["Rifa'i", "rifai"],
-        "extensions": [".rif"],
-        "configuration": "./language-configuration.json"
-      }
-    ],
-    "grammars": [
-      {
-        "language": "rifai",
-        "scopeName": "source.rifai",
-        "path": "./syntaxes/rifai.tmLanguage.json"
-      }
-    ],
-    "snippets": [
-      { "language": "rifai", "path": "./snippets/rifai.json" }
-    ],
-    "debuggers": [
-      {
-        "type": "rifai",
-        "label": "Rifa'i Debugger",
-        "languages": ["rifai"],
-        "configurationAttributes": {
-          "launch": {
-            "required": ["program"],
-            "properties": {
-              "program": {
-                "type": "string",
-                "description": "Absolute path to a .rif source file or .rbc bytecode module."
-              },
-              "stopOnEntry": {
-                "type": "boolean",
-                "default": true,
-                "description": "Pause before executing the first instruction."
-              },
-              "noOptimize": {
-                "type": "boolean",
-                "default": false,
-                "description": "Compile .rif input without bytecode optimization to preserve direct stepping."
-              }
-            }
-          }
-        },
-        "initialConfigurations": [
-          {
-            "type": "rifai",
-            "request": "launch",
-            "name": "Debug current Rifa'i file",
-            "program": "${file}",
-            "stopOnEntry": true
-          }
-        ]
-      }
-    ],
-    "breakpoints": [
-      { "language": "rifai" }
-    ],
-    "configuration": {
-      "title": "Rifa'i",
-      "properties": {
-        "rifai.serverPath": {
-          "type": "string",
-          "default": "rifai",
-          "description": "Executable used to start the Rifa'i Language Server and Debug Adapter. The extension passes lsp or debug-adapter as the subcommand."
+    "languages": [{
+      "id":"rifai","aliases":["Rifa'i","rifai"],"extensions":[".rif"],
+      "configuration":"./language-configuration.json"
+    }],
+    "grammars": [{
+      "language":"rifai","scopeName":"source.rifai","path":"./syntaxes/rifai.tmLanguage.json"
+    }],
+    "snippets": [{"language":"rifai","path":"./snippets/rifai.json"}],
+    "debuggers": [{
+      "type":"rifai","label":"Rifa'i Debugger","languages":["rifai"],
+      "configurationAttributes":{"launch":{
+        "required":["program"],
+        "properties":{
+          "program":{"type":"string","description":"Absolute path to a .rif source file or .rbc bytecode module."},
+          "stopOnEntry":{"type":"boolean","default":true,"description":"Pause before executing the first instruction."},
+          "noOptimize":{"type":"boolean","default":false,"description":"Compile .rif input without bytecode optimization to preserve direct stepping."}
+        }
+      }},
+      "initialConfigurations":[{
+        "type":"rifai","request":"launch","name":"Debug current Rifa'i file",
+        "program":"${file}","stopOnEntry":true
+      }]
+    }],
+    "breakpoints":[{"language":"rifai"}],
+    "configuration":{
+      "title":"Rifa'i",
+      "properties":{
+        "rifai.serverPath":{
+          "type":"string","default":"rifai",
+          "markdownDescription":"Path to the Rifa'i CLI executable used for both the Language Server and Debug Adapter. On Windows, use the full path to the selected Python environment's `rifai.exe` when it is not available on PATH.",
+          "scope":"resource"
         }
       }
     }
   },
-  "scripts": { "package": "vsce package" },
-  "dependencies": { "vscode-languageclient": "^9.0.1" }
+  "scripts":{
+    "check":"node ./scripts/check-package.js",
+    "vscode:prepublish":"npm run check",
+    "package":"vsce package"
+  },
+  "dependencies":{"vscode-languageclient":"9.0.1"}
 }

@@ -123,10 +123,9 @@ publisher is configured and the package name/ownership has been verified.
 
 ## VS Code extension distribution
 
-The release workflow packages
-`editors/vscode/rifai-language-<extension-version>.vsix` and uploads it as a
-separate artifact. Install and smoke-test it with **Extensions: Install from
-VSIX...** in VS Code before distributing it.
+The main CI workflow builds and validates the extension VSIX on pushes and pull requests, then uploads it as the `rifai-vscode-extension` workflow artifact for direct download. The published-release workflow independently rebuilds and validates the versioned VSIX, uploads a retained Actions artifact, and attaches the `.vsix` file to the published GitHub Release as a downloadable release asset.
+
+The extension version in `editors/vscode/package.json` is independent from the Python distribution version. Package and smoke-test the VSIX with **Extensions: Install from VSIX...** before any Marketplace distribution.
 
 Marketplace publishing is intentionally manual: it requires a Marketplace
 publisher account and a secret Personal Access Token. Use the publisher's
@@ -168,7 +167,7 @@ requires an authorized publisher account and secret token.
       preserved.
 - [ ] PyPI trusted publishing is configured before enabling the opt-in
       publishing variable.
-- [ ] VSIX is installed and smoke-tested before Marketplace distribution.
+- [ ] CI-built VSIX artifact contains the manifest, runtime entrypoint, grammar, snippets, and production language-client dependency.\n- [ ] VSIX is attached to the published GitHub Release and installs successfully in a clean VS Code profile.\n- [ ] VSIX is installed and smoke-tested before Marketplace distribution.
 
 
 ## Strict production preflight attestations

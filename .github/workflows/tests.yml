@@ -418,28 +418,59 @@ jobs:
       - name: Install VS Code packaging tools and production dependencies
         run: |
           npm install --global @vscode/vsce
-          npm install --omit=dev
+          npm install --omit=dev --no-audit --no-fund
+          npm run check
+          node --check extension.js
         working-directory: editors/vscode
 
       - name: Build and inspect the VSIX
         run: |
           vsce package
           python - <<'PY'
+          from hashlib import sha256
           from pathlib import Path
           from zipfile import ZipFile
+          import json
 
           packages = list(Path(".").glob("*.vsix"))
           assert len(packages) == 1, packages
-          assert packages[0].stat().st_size > 0
-          with ZipFile(packages[0]) as archive:
+          package = packages[0]
+          assert package.stat().st_size > 0
+          with ZipFile(package) as archive:
               names = set(archive.namelist())
-              assert "extension/package.json" in names
-              assert "extension/extension.js" in names
-              assert "extension/syntaxes/rifai.tmLanguage.json" in names
+              required = {
+                  "extension/package.json",
+                  "extension/extension.js",
+                  "extension/language-configuration.json",
+                  "extension/syntaxes/rifai.tmLanguage.json",
+                  "extension/snippets/rifai.json",
+              }
+              assert required.issubset(names), sorted(required - names)
               assert any(name.startswith("extension/node_modules/vscode-languageclient/") for name in names)
-          print(f"Verified VSIX: {packages[0]}")
+              manifest = json.loads(archive.read("extension/package.json"))
+              assert manifest["publisher"] == "abdelrahmanelharouny"
+              assert manifest["version"] == "1.2.1"
+              assert any(item.get("type") == "rifai" for item in manifest["contributes"]["debuggers"])
+              assert any(item.get("id") == "rifai" for item in manifest["contributes"]["languages"])
+              assert "extension/scripts/check-package.js" not in names
+          digest = sha256(package.read_bytes()).hexdigest()
+          package.with_suffix(package.suffix + ".sha256").write_text(
+              f"{digest}  {package.name}\\n", encoding="utf-8"
+          )
+          print(f"Verified VSIX: {package} ({package.stat().st_size} bytes)")
+          print(f"SHA-256: {digest}")
           PY
         working-directory: editors/vscode
+
+      - name: Upload VSIX artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: rifai-vscode-extension
+          path: |
+            editors/vscode/*.vsix
+            editors/vscode/*.vsix.sha256
+          if-no-files-found: error
+          retention-days: 30
 
   windows-native-runtime:
     name: Windows native runtime tests
